@@ -9,7 +9,7 @@ const router = useRouter()
 
 onMounted(() => {
   const err = route.query.login_error as string | undefined
-  if (err) ElMessage.error(decodeURIComponent(err))
+  if (err) ElMessage.error(err)
 })
 
 function login() {

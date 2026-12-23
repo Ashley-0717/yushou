@@ -79,7 +79,7 @@ public class FeishuAuthController {
 
             String target = UriComponentsBuilder.fromUriString(props.getWebBaseUrl())
                     .queryParam("token", token)
-                    .queryParam("name", name)
+                    .queryParam("name", java.net.URLEncoder.encode(name, java.nio.charset.StandardCharsets.UTF_8))
                     .build().toUriString();
             log.info("feishu login success: openId={}, name={}", openId, name);
             return ResponseEntity.status(HttpStatus.FOUND).header("Location", target).build();
@@ -91,7 +91,7 @@ public class FeishuAuthController {
 
     private ResponseEntity<Void> redirectError(String msg) {
         String target = UriComponentsBuilder.fromUriString(props.getWebBaseUrl())
-                .queryParam("login_error", msg)
+                .queryParam("login_error", java.net.URLEncoder.encode(msg, java.nio.charset.StandardCharsets.UTF_8))
                 .build().toUriString();
         return ResponseEntity.status(HttpStatus.FOUND).header("Location", target).build();
     }

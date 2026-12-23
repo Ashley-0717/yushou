@@ -28,7 +28,7 @@ const token = params.get('token')
 if (token) {
   localStorage.setItem('yushou_token', token)
   const name = params.get('name')
-  if (name) localStorage.setItem('yushou_user', decodeURIComponent(name))
+  if (name) localStorage.setItem('yushou_user', name)
   window.history.replaceState({}, '', '/')
   router.replace('/')
 }
