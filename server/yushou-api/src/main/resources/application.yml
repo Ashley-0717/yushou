@@ -33,7 +33,16 @@ yushou:
     api-key: ${QWEN_API_KEY:}
     base-url: ${QWEN_BASE_URL:https://dashscope.aliyuncs.com/compatible-mode/v1}
     model: ${QWEN_MODEL:qwen-plus}
+    # 备用模型（留空不启用）；主模型重试耗尽或熔断后自动切换，结果中 fallback=true
+    fallback-model: ${QWEN_FALLBACK_MODEL:}
     timeout-seconds: ${QWEN_TIMEOUT_SECONDS:120}
+    connect-timeout-seconds: ${QWEN_CONNECT_TIMEOUT_SECONDS:10}
+    max-retries: ${QWEN_MAX_RETRIES:2}
+    retry-backoff-millis: ${QWEN_RETRY_BACKOFF_MILLIS:500}
+    temperature: ${QWEN_TEMPERATURE:}
+    max-tokens: ${QWEN_MAX_TOKENS:}
+    circuit-breaker-failure-threshold: ${QWEN_CIRCUIT_BREAKER_FAILURE_THRESHOLD:5}
+    circuit-breaker-open-seconds: ${QWEN_CIRCUIT_BREAKER_OPEN_SECONDS:30}
 
 jwt:
   secret: ${JWT_SECRET:dev-only-secret-change-me-0123456789abcdef}

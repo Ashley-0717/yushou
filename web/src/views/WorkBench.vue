@@ -23,6 +23,7 @@ const deps = ref<Deps | null>(null)
 const messages = ref<ChatMsg[]>([])
 const input = ref('')
 const streaming = ref(false)
+const modelLabel = ref('Qwen · qwen-plus')
 const chatBox = ref<HTMLElement | null>(null)
 
 onMounted(async () => {
@@ -61,6 +62,7 @@ async function send() {
     .slice(-20)
     .map(m => ({ role: m.role, content: m.content }))
 
+  let reader: ReadableStreamDefaultReader<Uint8Array> | null = null
   try {
     const token = localStorage.getItem('yushou_token')
     const resp = await fetch('/api/chat/stream', {
@@ -72,40 +74,108 @@ async function send() {
       body: JSON.stringify({ message: text, history }),
     })
     if (!resp.ok || !resp.body) {
-      throw new Error(`HTTP ${resp.status}`)
+      let message = `请求失败（HTTP ${resp.status}）`
+      try {
+        const errBody = await resp.json()
+        message = errBody.userTip || errBody.errorMessage || message
+      } catch {
+        // 非 JSON 错误响应，保留 HTTP 状态提示
+      }
+      throw new Error(message)
     }
-    const reader = resp.body.getReader()
+    reader = resp.body.getReader()
     const decoder = new TextDecoder()
     let buffer = ''
+    let currentEvent = ''
+    let sawTerminalEvent = false
+
+    const handleLine = async (rawLine: string) => {
+      const line = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine
+      if (line === '') {
+        currentEvent = ''
+        return
+      }
+      if (line.startsWith(':')) return
+      if (line.startsWith('event:')) {
+        currentEvent = line.slice(6).trim()
+        return
+      }
+      if (!line.startsWith('data:')) return
+      const data = line.slice(5).trim()
+      if (!data) return
+      if (data === '[DONE]') {
+        sawTerminalEvent = true
+        return
+      }
+      if (currentEvent === 'error') {
+        let tip = data || '模型服务异常，请稍后重试'
+        try {
+          const payload = JSON.parse(data)
+          tip = payload.userTip || payload.errorMessage || tip
+        } catch {
+          // 兼容纯文本错误负载
+        }
+        throw new Error(tip)
+      }
+      if (currentEvent === 'done') {
+        sawTerminalEvent = true
+        try {
+          const payload = JSON.parse(data)
+          if (payload && payload.model) {
+            modelLabel.value = `Qwen · ${payload.model}${payload.fallback ? '（降级）' : ''}`
+          }
+        } catch {
+          // 结束元数据解析失败不影响已生成内容
+        }
+        return
+      }
+      // 增量事件：优先读取 {"delta":"..."}，兼容旧格式 {"reply":"..."} 或纯文本
+      try {
+        const parsed = JSON.parse(data)
+        if (parsed && typeof parsed === 'object' && 'delta' in parsed) {
+          assistantMsg.content += String(parsed.delta)
+        } else if (parsed && typeof parsed === 'object' && 'reply' in parsed) {
+          assistantMsg.content += String(parsed.reply)
+        } else {
+          assistantMsg.content += data
+        }
+      } catch {
+        assistantMsg.content += data
+      }
+      await scrollBottom()
+    }
+
     for (;;) {
       const { done, value } = await reader.read()
       if (done) break
       buffer += decoder.decode(value, { stream: true })
-      const parts = buffer.split('\n')
-      buffer = parts.pop() ?? ''
-      for (const line of parts) {
-        if (!line.startsWith('data:')) continue
-        const data = line.slice(5).trim()
-        if (data === '[DONE]') continue
-        // SSE event 行格式: "data:xxx"；错误事件无 name 时按 data 处理
-        try {
-          const parsed = JSON.parse(data)
-          if (parsed && typeof parsed === 'object' && 'reply' in parsed) {
-            assistantMsg.content += String(parsed.reply)
-          } else {
-            assistantMsg.content += data
-          }
-        } catch {
-          assistantMsg.content += data
-        }
-        await scrollBottom()
+      const lines = buffer.split('\n')
+      buffer = lines.pop() ?? ''
+      for (const rawLine of lines) {
+        await handleLine(rawLine)
       }
     }
+    buffer += decoder.decode()
+    if (buffer.trim()) {
+      await handleLine(buffer)
+    }
+    if (!assistantMsg.content && !sawTerminalEvent) {
+      assistantMsg.content = '（模型未返回内容，请重试）'
+    }
   } catch (e) {
-    assistantMsg.content = assistantMsg.content || `（请求失败：${(e as Error).message}）`
-    ElMessage.error('对话请求失败')
+    const message = (e as Error).message || '对话请求失败'
+    assistantMsg.content = assistantMsg.content || `（${message}）`
+    ElMessage.error(message)
+    if (reader) {
+      try {
+        await reader.cancel()
+      } catch {
+        // 忽略取消流失败
+      }
+    }
   } finally {
     streaming.value = false
+    await scrollBottom()
   }
 }
 </script>
@@ -150,7 +220,7 @@ async function send() {
               <el-icon><Cpu /></el-icon> 模型
             </div>
           </template>
-          <div class="status">Qwen · qwen-plus</div>
+          <div class="status">{{ modelLabel }}</div>
         </el-card>
       </el-col>
     </el-row>
