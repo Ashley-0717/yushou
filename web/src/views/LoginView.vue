@@ -1,11 +1,23 @@
 <script setup lang="ts">
-import { useRouter } from 'vue-router'
+import { onMounted } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { Connection } from '@element-plus/icons-vue'
+import { ElMessage } from 'element-plus'
 
+const route = useRoute()
 const router = useRouter()
 
+onMounted(() => {
+  const err = route.query.login_error as string | undefined
+  if (err) ElMessage.error(decodeURIComponent(err))
+})
+
 function login() {
-  // TODO(M1): 接入飞书 OIDC 授权码流程（Q-04 决策：OIDC/SAML 基线 + 钉钉/企微/飞书连接器）
+  // 后端 302 到飞书授权页；callback 成功后带 ?token= 跳回本页
+  window.location.href = '/api/auth/feishu/login'
+}
+
+function enter() {
   router.push('/')
 }
 </script>
@@ -19,7 +31,7 @@ function login() {
         <el-icon><Connection /></el-icon>
         飞书账号登录
       </el-button>
-      <div class="tip">M1 脚手架阶段：OIDC 对接待接入，当前为占位流程</div>
+      <el-button text class="dev-btn" @click="enter">开发模式直接进入（跳过登录）</el-button>
     </el-card>
   </div>
 </template>
@@ -49,9 +61,8 @@ function login() {
 .login-btn {
   width: 100%;
 }
-.tip {
-  margin-top: 16px;
-  font-size: 12px;
-  color: #c0c4cc;
+.dev-btn {
+  margin-top: 12px;
+  color: #909399;
 }
 </style>

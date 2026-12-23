@@ -23,6 +23,17 @@ mybatis-plus:
     db-config:
       id-type: auto
 
+yushou:
+  feishu:
+    app-id: ${FEISHU_APP_ID:}
+    app-secret: ${FEISHU_APP_SECRET:}
+    redirect-uri: ${FEISHU_REDIRECT_URI:http://localhost:8080/api/auth/feishu/callback}
+    web-base-url: ${WEB_BASE_URL:http://localhost:5173}
+
+jwt:
+  secret: ${JWT_SECRET:dev-only-secret-change-me-0123456789abcdef}
+  expire-hours: ${JWT_EXPIRE_HOURS:72}
+
 logging:
   level:
     com.yushou: debug

@@ -49,6 +49,15 @@ npm.cmd run dev            # http://localhost:5173
 - 模型只接国产 API / 私有化部署，数据不出境（Q-06 硬约束）
 - 数据库仅内网访问；留存策略见需求分析书表5-2
 
+## 云端部署（A 应用服务器）
+
+- 实例：阿里云 ECS `yushou-app` / `i-bp12cmsbxtb7q00mtsiq`，华东1（杭州），2C8G Ubuntu 22.04，公网 `114.55.73.253`，试用至 2027-03-23
+- SSH：`ssh -i ~/.ssh/yushou_deploy root@114.55.73.253`（密钥已注入，密码登录未启用）
+- 部署目录：`/opt/yushou`（docker-compose：postgres+pgvector / redis / api(jar) / nginx(前端dist)）
+- 访问：`http://114.55.73.253/`（HTTP，HTTPS 待域名备案后配）
+- 安全组：已放行 22/80/ICMP；443 待域名就绪后放行；PG/Redis 仅 compose 内网
+- 更新发布：本地 `mvn package` + `npm run build` → scp app.jar 与 web/dist 到 `/opt/yushou` → `docker compose up -d --build`（api/web 重建）
+
 ## 待办（M1）
 
 - [ ] 飞书 OIDC 登录（当前登录页为占位）
