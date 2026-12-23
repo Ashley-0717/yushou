@@ -10,7 +10,9 @@
 ## 代码约定
 
 - Java 17 / Spring Boot 3.3.x；包名 `com.yushou.api.*` / `com.yushou.common.*`
-- 接口统一返回 `ApiResponse`（code=0 成功）；抛 `BizException` 走全局异常处理
+- 接口统一返回 `ApiResponse`（`errorCode=00000` 成功）；错误码只用 `ErrorCode` 枚举，抛 `BizException.of(...)` 走全局异常处理；禁止手写错误码字符串/自建响应体
+- 公共接口框架见 `docs/API_FRAMEWORK.md`：分页 `PageQuery`/`PageResult`、当前用户 `AuthContext.require()`、功能权限 `@RequirePermissions`、写接口幂等 `@Idempotent`、traceId 由 `TraceIdFilter` 自动处理
+- 按章拆包，Controller 不直接注入 Mapper；跨模块只调对方 service 接口，不复制公共类（framework/common 由林杉维护）
 - 前端 Vue3 `<script setup lang="ts">` + Element Plus + Pinia；API 走 `src/api/http.ts`（已含响应拦截）
 - 不要提交 `.env`、密钥；模型 API Key、飞书 AppSecret 后续走 KMS/环境变量
 

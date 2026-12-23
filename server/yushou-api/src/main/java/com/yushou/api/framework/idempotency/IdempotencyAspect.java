@@ -1,0 +1,185 @@
+package com.yushou.api.framework.idempotency;
+
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.yushou.api.framework.auth.AuthContext;
+import com.yushou.api.framework.auth.UserPrincipal;
+import com.yushou.common.api.ApiResponse;
+import com.yushou.common.api.ErrorCode;
+import com.yushou.common.exception.BizException;
+import jakarta.servlet.ServletRequest;
+import jakarta.servlet.ServletResponse;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.aspectj.lang.ProceedingJoinPoint;
+import org.aspectj.lang.annotation.Around;
+import org.aspectj.lang.annotation.Aspect;
+import org.springframework.stereotype.Component;
+import org.springframework.validation.BindingResult;
+import org.springframework.web.context.request.RequestContextHolder;
+import org.springframework.web.context.request.ServletRequestAttributes;
+
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.HexFormat;
+import java.util.List;
+import java.util.regex.Pattern;
+
+/**
+ * {@link Idempotent} 切面实现：校验 Idempotency-Key、请求指纹、Redis 响应快照与处理中互斥锁。
+ */
+@Slf4j
+@Aspect
+@Component
+@RequiredArgsConstructor
+public class IdempotencyAspect {
+
+    public static final String HEADER = "Idempotency-Key";
+    public static final String REPLAYED_HEADER = "Idempotency-Replayed";
+
+    private static final String KEY_PREFIX = "yushou:idem:";
+    private static final String LOCK_PREFIX = "yushou:idem:lock:";
+    private static final Pattern KEY_PATTERN = Pattern.compile("[A-Za-z0-9_-]{16,64}");
+
+    private final IdempotencyStore store;
+    private final ObjectMapper objectMapper;
+
+    @Around("@annotation(idempotent)")
+    @SuppressWarnings("unchecked")
+    public Object around(ProceedingJoinPoint joinPoint, Idempotent idempotent) throws Throwable {
+        ServletRequestAttributes attributes =
+                (ServletRequestAttributes) RequestContextHolder.getRequestAttributes();
+        if (attributes == null) {
+            // 非 Web 调用（内部调用 / 单测）不启用幂等
+            return joinPoint.proceed();
+        }
+        HttpServletRequest request = attributes.getRequest();
+        HttpServletResponse response = attributes.getResponse();
+
+        String key = request.getHeader(HEADER);
+        if (key == null || key.isBlank()) {
+            throw BizException.of(ErrorCode.PARAM_MISSING, "Idempotency-Key header is required");
+        }
+        key = key.trim();
+        if (!KEY_PATTERN.matcher(key).matches()) {
+            throw BizException.of(ErrorCode.PARAM_INVALID,
+                    "Idempotency-Key must be 16~64 chars of [A-Za-z0-9_-]");
+        }
+
+        String fingerprint = fingerprint(joinPoint, request);
+        String idemKey = KEY_PREFIX + sha256(scope() + "|" + request.getMethod() + "|"
+                + request.getRequestURI() + "|" + key);
+
+        String existing = store.get(idemKey);
+        if (existing != null) {
+            IdempotencyRecord record = parseRecord(existing, idemKey);
+            if (record != null) {
+                if (!record.getFingerprint().equals(fingerprint)) {
+                    throw BizException.of(ErrorCode.IDEMPOTENCY_CONFLICT,
+                            "Idempotency-Key was already used with a different request payload");
+                }
+                if (response != null) {
+                    response.setHeader(REPLAYED_HEADER, "true");
+                }
+                return record.getResponse();
+            }
+            log.warn("ignore corrupted idempotency record, keyHash={}", sha256(idemKey).substring(0, 16));
+        }
+
+        String lockKey = LOCK_PREFIX + sha256(idemKey);
+        Duration lockTtl = Duration.ofSeconds(Math.max(1, idempotent.lockSeconds()));
+        if (!store.tryLock(lockKey, lockTtl)) {
+            throw BizException.of(ErrorCode.IDEMPOTENCY_CONFLICT,
+                    "a request with the same Idempotency-Key is still being processed");
+        }
+        try {
+            Object result = joinPoint.proceed();
+            if (result instanceof ApiResponse<?> body
+                    && ErrorCode.SUCCESS.getCode().equals(body.getErrorCode())) {
+                IdempotencyRecord record = new IdempotencyRecord();
+                record.setFingerprint(fingerprint);
+                record.setResponse((ApiResponse<Object>) body);
+                try {
+                    store.put(idemKey, objectMapper.writeValueAsString(record),
+                            Duration.ofSeconds(Math.max(1, idempotent.ttlSeconds())));
+                } catch (JsonProcessingException e) {
+                    log.warn("failed to cache idempotent response, keyHash={}, error={}",
+                            sha256(idemKey).substring(0, 16), e.getMessage());
+                }
+            }
+            return result;
+        } finally {
+            store.unlock(lockKey);
+        }
+    }
+
+    private IdempotencyRecord parseRecord(String json, String idemKey) {
+        try {
+            return objectMapper.readValue(json, IdempotencyRecord.class);
+        } catch (Exception e) {
+            log.warn("failed to parse idempotent record, keyHash={}, error={}",
+                    sha256(idemKey).substring(0, 16), e.getMessage());
+            return null;
+        }
+    }
+
+    private String scope() {
+        UserPrincipal principal = AuthContext.get();
+        return principal == null ? "anonymous" : principal.tenantId() + ":" + principal.userId();
+    }
+
+    private String fingerprint(ProceedingJoinPoint joinPoint, HttpServletRequest request) {
+        List<Object> args = new ArrayList<>();
+        for (Object arg : joinPoint.getArgs()) {
+            if (arg instanceof ServletRequest || arg instanceof ServletResponse || arg instanceof BindingResult) {
+                continue;
+            }
+            args.add(arg);
+        }
+        String payload;
+        try {
+            payload = objectMapper.writeValueAsString(args);
+        } catch (JsonProcessingException e) {
+            payload = String.valueOf(args);
+        }
+        String query = request.getQueryString() == null ? "" : request.getQueryString();
+        return sha256(request.getMethod() + "\n" + request.getRequestURI() + "\n" + query + "\n" + payload);
+    }
+
+    private static String sha256(String value) {
+        try {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            return HexFormat.of().formatHex(digest.digest(value.getBytes(StandardCharsets.UTF_8)));
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException("SHA-256 not available", e);
+        }
+    }
+
+    /** 存储在 Redis 中的幂等记录（JSON）。 */
+    public static class IdempotencyRecord {
+
+        private String fingerprint;
+        private ApiResponse<Object> response;
+
+        public String getFingerprint() {
+            return fingerprint;
+        }
+
+        public void setFingerprint(String fingerprint) {
+            this.fingerprint = fingerprint;
+        }
+
+        public ApiResponse<Object> getResponse() {
+            return response;
+        }
+
+        public void setResponse(ApiResponse<Object> response) {
+            this.response = response;
+        }
+    }
+}

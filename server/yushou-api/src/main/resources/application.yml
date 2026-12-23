@@ -24,6 +24,14 @@ mybatis-plus:
       id-type: auto
 
 yushou:
+  api:
+    # 接口版本：X-API-Version 缺省按 1.0 处理；require-version 打开后缺失返回 A0401
+    version: "1.0"
+    require-version: ${API_REQUIRE_VERSION:false}
+    version-check-enabled: true
+  auth:
+    # 过渡期默认 false（只解析不强制）；认证章节上线并同步前端后改为 true
+    enforce: ${AUTH_ENFORCE:false}
   feishu:
     app-id: ${FEISHU_APP_ID:}
     app-secret: ${FEISHU_APP_SECRET:}

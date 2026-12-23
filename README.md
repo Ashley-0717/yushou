@@ -7,9 +7,10 @@
 ```
 yushou/
 ├── server/          # 后端：Java 17 + Spring Boot 3.3.5，Maven 多模块
-│   ├── yushou-common/   # 公共模块：ApiResponse、BizException
-│   └── yushou-api/      # API 服务（HTTP/SSE 入口，端口 8080）
+│   ├── yushou-common/   # 公共模块：ApiResponse、ErrorCode、PageQuery/PageResult、BizException
+│   └── yushou-api/      # API 服务（HTTP/SSE 入口，端口 8080）+ framework 公共接口框架
 ├── web/             # 前端：Vue 3 + TS + Vite + Element Plus + Pinia（端口 5173）
+├── docs/            # 团队开发文档（接口公共框架使用指南等）
 └── deploy/          # 本地基础设施：docker-compose（PG16+pgvector、Redis）
 ```
 
@@ -43,11 +44,12 @@ npm.cmd run dev            # http://localhost:5173
 
 ## 约定
 
-- 包名前缀 `com.yushou`，统一返回体 `ApiResponse{code,message,data}`，code=0 成功
-- 业务异常抛 `BizException`，由 `GlobalExceptionHandler` 统一兜底
+- 包名前缀 `com.yushou`，统一返回体 `ApiResponse{errorCode,errorMessage,userTip,traceId,data}`，`errorCode=00000` 成功
+- **写接口前先读 [`docs/API_FRAMEWORK.md`](docs/API_FRAMEWORK.md)**：错误码用 `ErrorCode` 枚举、业务异常抛 `BizException.of(...)`、分页用 `PageQuery`/`PageResult`、当前用户取 `AuthContext.require()`、功能权限用 `@RequirePermissions`、写接口幂等用 `@Idempotent`
 - 所有飞书写操作必须走"待确认→执行"规则（架构文档 §飞书集成）
 - 模型只接国产 API / 私有化部署，数据不出境（Q-06 硬约束）
 - 数据库仅内网访问；留存策略见需求分析书表5-2
+- 公共接口框架（`com.yushou.api.framework` + `yushou-common`）由林杉统一维护，其他人不要复制公共类；缺能力提 PR
 
 ## 云端部署（A 应用服务器）
 
@@ -60,7 +62,8 @@ npm.cmd run dev            # http://localhost:5173
 
 ## 待办（M1）
 
-- [ ] 飞书 OIDC 登录（当前登录页为占位）
-- [ ] 模型网关（国产 LLM 统一接入）
-- [ ] 会话/任务接口 + SSE 流式
+- [x] 飞书 OIDC 登录基础版（`/api/auth/feishu/**`；正式第五章的 refresh/logout/me/reauth/会话版本待 B1 补齐）
+- [x] 模型网关（Qwen DashScope 兼容模式：同步/SSE、重试、备用模型、熔断、用量日志）
+- [x] 接口公共框架（错误码/统一异常/分页/TraceId/JWT 上下文/权限注解/幂等切面/时间格式，新增 41 个单测）
+- [ ] 会话/任务接口 + SSE 流式（正式契约见接口设计文档第五~九、十三~十六章）
 - [ ] pgvector 连通性验证（已建扩展，待业务表）
