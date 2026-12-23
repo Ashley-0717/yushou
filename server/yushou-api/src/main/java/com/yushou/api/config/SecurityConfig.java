@@ -17,7 +17,7 @@ import java.util.List;
 /**
  * M1 脚手架阶段放开全部接口，便于联调。
  * 跨域来源由 {@link CorsProperties}（yushou.cors.allowed-origins）配置：
- * 本地 localhost/127.0.0.1 任意端口 + 生产域名（yushou.yanlei.fun、yushou.lingsan.top）。
+ * 本地 localhost/127.0.0.1 任意端口 + 生产域名（yushou.yanlei.fun）。
  * TODO(M1): 接入飞书 OIDC 后改为 JWT 认证 + 按角色鉴权，参见需求分析书表7-2。
  */
 @Configuration

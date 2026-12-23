@@ -23,7 +23,6 @@ public class CorsProperties {
     private List<String> allowedOrigins = new ArrayList<>(List.of(
             "http://localhost:*",
             "http://127.0.0.1:*",
-            "https://yushou.yanlei.fun",
-            "https://yushou.lingsan.top"
+            "https://yushou.yanlei.fun"
     ));
 }

@@ -18,7 +18,6 @@ class SecurityConfigTest {
                 .getCorsConfiguration(new MockHttpServletRequest("OPTIONS", "/api/chat/stream"));
         assertThat(cfg).isNotNull();
         assertThat(cfg.checkOrigin("https://yushou.yanlei.fun")).isEqualTo("https://yushou.yanlei.fun");
-        assertThat(cfg.checkOrigin("https://yushou.lingsan.top")).isEqualTo("https://yushou.lingsan.top");
         assertThat(cfg.checkOrigin("http://localhost:5173")).isEqualTo("http://localhost:5173");
         assertThat(cfg.checkOrigin("https://evil.example.com")).isNull();
         assertThat(cfg.getExposedHeaders()).contains("X-Trace-Id", "Idempotency-Replayed");
