@@ -9,7 +9,7 @@
 
 ## 代码约定
 
-- Java 17 / Spring Boot 3.3.x；包名 `com.yushou.api.*` / `com.yushou.common.*`
+- JDK 21 / Spring Boot 3.3.x（全项目统一 Java 21，编译与运行环境均为 21）；包名 `com.yushou.api.*` / `com.yushou.common.*`
 - 接口统一返回 `ApiResponse`（`errorCode=00000` 成功）；错误码只用 `ErrorCode` 枚举，抛 `BizException.of(...)` 走全局异常处理；禁止手写错误码字符串/自建响应体
 - 公共接口框架见 `docs/API_FRAMEWORK.md`：分页 `PageQuery`/`PageResult`、当前用户 `AuthContext.require()`、功能权限 `@RequirePermissions`、写接口幂等 `@Idempotent`、traceId 由 `TraceIdFilter` 自动处理
 - 按章拆包，Controller 不直接注入 Mapper；跨模块只调对方 service 接口，不复制公共类（framework/common 由林杉维护）
