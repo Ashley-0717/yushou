@@ -32,6 +32,9 @@ yushou:
   auth:
     # 过渡期默认 false（只解析不强制）；认证章节上线并同步前端后改为 true
     enforce: ${AUTH_ENFORCE:false}
+  cors:
+    # 跨域来源白名单（逗号分隔，支持 * 端口通配）；新增生产域名时同步这里或 .env 的 CORS_ALLOWED_ORIGINS
+    allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:*,http://127.0.0.1:*,https://yushou.yanlei.fun,https://yushou.lingsan.top}
   feishu:
     app-id: ${FEISHU_APP_ID:}
     app-secret: ${FEISHU_APP_SECRET:}
