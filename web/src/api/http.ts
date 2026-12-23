@@ -9,14 +9,15 @@ const http = axios.create({
 http.interceptors.response.use(
   (res) => {
     const body = res.data
-    if (body && typeof body.code === 'number' && body.code !== 0) {
-      ElMessage.error(body.message || '请求失败')
-      return Promise.reject(new Error(body.message))
+    if (body && typeof body.errorCode === 'string' && body.errorCode !== '00000') {
+      ElMessage.error(body.userTip || body.errorMessage || '请求失败')
+      return Promise.reject(new Error(body.errorMessage))
     }
     return body
   },
   (err) => {
-    ElMessage.error(err.response?.data?.message || err.message || '网络异常')
+    const body = err.response?.data
+    ElMessage.error(body?.userTip || body?.errorMessage || err.message || '网络异常')
     return Promise.reject(err)
   },
 )

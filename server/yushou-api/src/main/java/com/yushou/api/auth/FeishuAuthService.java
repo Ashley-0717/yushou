@@ -37,13 +37,14 @@ public class FeishuAuthService {
         try {
             JsonNode root = objectMapper.readTree(body);
             if (root.path("code").asInt(-1) != 0) {
-                throw new BizException("飞书换取 token 失败: " + root.path("msg").asText());
+                throw BizException.thirdParty("C0201",
+                        "feishu token exchange failed: " + root.path("msg").asText());
             }
             return root.path("data").path("access_token").asText();
         } catch (BizException e) {
             throw e;
         } catch (Exception e) {
-            throw new BizException("飞书 OIDC 响应解析失败");
+            throw BizException.thirdParty("C0001", "feishu oidc response parse failed");
         }
     }
 
@@ -58,13 +59,14 @@ public class FeishuAuthService {
         try {
             JsonNode root = objectMapper.readTree(body);
             if (root.path("code").asInt(-1) != 0) {
-                throw new BizException("飞书获取用户信息失败: " + root.path("msg").asText());
+                throw BizException.thirdParty("C0201",
+                        "feishu userinfo failed: " + root.path("msg").asText());
             }
             return root.path("data");
         } catch (BizException e) {
             throw e;
         } catch (Exception e) {
-            throw new BizException("飞书用户信息响应解析失败");
+            throw BizException.thirdParty("C0001", "feishu userinfo parse failed");
         }
     }
 
