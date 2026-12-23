@@ -141,12 +141,13 @@ yushou:
 | 权限解析 `PermissionProvider` | 林杉（B1） | 实现后 `@RequirePermissions` 自动走数据库/Redis；不要在各 Controller 手写权限查询 |
 | 会话版本 `sessionVersion`、退出登录失效（jti + Redis） | 林杉（B1） | 在 `JwtAuthFilter` / 认证服务层补齐；无需改其他模块 |
 | 高危操作二次验证 `X-Reauth-Token` | 林杉（B1） | `POST /api/auth/reauths` + 拦截器；其他模块高危接口标注即可 |
-| 文件上传/下载/导出 `FileStorageService` / `ExportService` | 山君（第十四章） | 会议纪要、文档处理通过内部 Service 调用，不直接操作存储 |
-| 审计落库 `AuditRecorder`（异步、只追加） | 山君（第十五章 15.7） | 其他模块写操作统一调用，禁止各自写审计表 |
+| 文件上传/下载/导出 `FileStorageService` / `ExportService` | 林杉（第十四章） | 会议纪要、文档处理通过内部 Service 调用，不直接操作存储 |
+| 审计落库 `AuditRecorder`（异步、只追加） | 林杉（第十五章 15.7） | 其他模块写操作统一调用，禁止各自写审计表 |
 | 飞书开放平台客户端 `FeishuClient`（token、消息卡片、日历、任务、验签、事件去重） | 小魚（第十六章 + 第十章） | 登录换票、发卡片、回调验签复用同一客户端；密钥只从环境变量读 |
-| 确认单服务 `ConfirmationService` + 执行器 | 小魚（2.9） | 日程/待办/纪要分发/任务中心统一走确认单；决策接口必须带 `Idempotency-Key` |
+| 确认单服务 `ConfirmationService` + 飞书写执行适配 | 林杉（2.9 / 第十三章 13.9~13.11）；执行器调用小魚 `FeishuClient` | 日程/待办/纪要分发/任务中心统一走确认单；决策接口必须带 `Idempotency-Key` |
 | 任务编排 `TaskCenterService`（任务、步骤、事件、SSE） | 林杉（第十三章） | 场景侧（B3）只调用内部 Service 创建/推进任务，不直接写 `task_*` 表；SSE 事件见文档 2.10 |
 | 通知 `NotificationService` | 林杉（第六章） | 各场景通过内部方法发送站内通知 |
+| 实体/枚举/Mapper 基线（`domain`） | 山君（数据库设计审核 + Flyway + 实体基线） | 实体字段与表结构唯一归口；其他人只读引用，不各自建实体/Mapper |
 
 > 跨模块调用只依赖对方 `service` 接口 / DTO，不直接访问对方 Mapper；DTO 放各自模块的 `dto` 包，实体（DO）禁止跨模块暴露。
 
@@ -161,13 +162,13 @@ com.yushou.api
 ├── document/       # 第八章 文档处理（林杉）
 ├── conversation/   # 第九章 对话与知识问答（林杉）
 ├── task/           # 第十三章 任务中心与编排（林杉）
+├── confirmation/   # 2.9 确认单与执行（林杉）
+├── storage/        # 第十四章 文件与导出（林杉）
+├── admin/          # 第十五章 管理后台（林杉）
 ├── meeting/        # 第十章 会议纪要（小魚）
 ├── schedule/       # 第十一章 日程管理（小魚）
 ├── workitem/       # 第十二章 任务协同（小魚）
 ├── feishu/         # 第十六章 飞书回调与工具契约（小魚）
-├── confirmation/   # 2.9 确认单与执行器（小魚）
-├── storage/        # 第十四章 文件与导出（山君）
-├── admin/          # 第十五章 管理后台（山君）
 └── domain/         # 实体/枚举/Mapper（山君按 Flyway 基线产出，其他人只读引用）
 ```
 
