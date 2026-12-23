@@ -1,0 +1,28 @@
+spring:
+  application:
+    name: yushou-api
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/yushou}
+    username: ${DB_USERNAME:yushou}
+    password: ${DB_PASSWORD:yushou}
+    driver-class-name: org.postgresql.Driver
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+      password: ${REDIS_PASSWORD:yushou}
+      timeout: 3000ms
+
+server:
+  port: ${SERVER_PORT:8080}
+
+mybatis-plus:
+  configuration:
+    map-underscore-to-camel-case: true
+  global-config:
+    db-config:
+      id-type: auto
+
+logging:
+  level:
+    com.yushou: debug
