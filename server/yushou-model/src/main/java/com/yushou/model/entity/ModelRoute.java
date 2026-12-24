@@ -20,6 +20,8 @@ public class ModelRoute {
 
     private String scene;
 
+    private Long primaryModelId;
+
     private Long fallbackModelId;
 
     private BigDecimal temperature;

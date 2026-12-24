@@ -25,6 +25,8 @@ public class Conversation {
 
     private String title;
 
+    private String primaryScene;
+
     private String kbIds;
 
     private Integer messageCount;
