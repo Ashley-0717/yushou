@@ -1,0 +1,59 @@
+package com.yushou.model.entity;
+
+import com.baomidou.mybatisplus.annotation.IdType;
+import com.baomidou.mybatisplus.annotation.TableId;
+import com.baomidou.mybatisplus.annotation.TableName;
+import com.baomidou.mybatisplus.annotation.Version;
+import java.time.OffsetDateTime;
+
+/**
+ * 表 schedule_draft 对应的实体（按新 V1 基线生成）。
+ */
+@TableName("schedule_draft")
+public class ScheduleDraft {
+
+    @TableId(type = IdType.ASSIGN_ID)
+    private Long id;
+
+    private Long tenantId;
+
+    private Long userId;
+
+    private String source;
+
+    private String rawText;
+
+    private String timeZone;
+
+    private String title;
+
+    private OffsetDateTime startTime;
+
+    private OffsetDateTime endTime;
+
+    private String location;
+
+    private String roomId;
+
+    private String roomName;
+
+    private String attendees;
+
+    private String reminderMinutes;
+
+    private String conflicts;
+
+    private String alternatives;
+
+    private String missingFields;
+
+    private String status;
+
+    @Version
+    private Integer version;
+
+    private OffsetDateTime createdAt;
+
+    private OffsetDateTime updatedAt;
+
+}

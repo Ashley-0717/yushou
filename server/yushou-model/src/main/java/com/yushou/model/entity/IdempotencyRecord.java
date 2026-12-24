@@ -1,0 +1,41 @@
+package com.yushou.model.entity;
+
+import com.baomidou.mybatisplus.annotation.IdType;
+import com.baomidou.mybatisplus.annotation.TableId;
+import com.baomidou.mybatisplus.annotation.TableName;
+import java.time.OffsetDateTime;
+
+/**
+ * 表 idempotency_record 对应的实体（按新 V1 基线生成）。
+ */
+@TableName("idempotency_record")
+public class IdempotencyRecord {
+
+    @TableId(type = IdType.ASSIGN_ID)
+    private Long id;
+
+    private Long tenantId;
+
+    private Long userId;
+
+    private String method;
+
+    private String path;
+
+    private String idempotencyKey;
+
+    private String requestHash;
+
+    private String status;
+
+    private Integer responseCode;
+
+    private String responseBody;
+
+    private OffsetDateTime expiresAt;
+
+    private OffsetDateTime createdAt;
+
+    private OffsetDateTime updatedAt;
+
+}

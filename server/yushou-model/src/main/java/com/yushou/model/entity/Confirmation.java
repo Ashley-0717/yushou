@@ -1,0 +1,51 @@
+package com.yushou.model.entity;
+
+import com.baomidou.mybatisplus.annotation.IdType;
+import com.baomidou.mybatisplus.annotation.TableId;
+import com.baomidou.mybatisplus.annotation.TableName;
+import com.baomidou.mybatisplus.annotation.Version;
+import java.time.OffsetDateTime;
+
+/**
+ * 表 confirmation 对应的实体（按新 V1 基线生成）。
+ */
+@TableName("confirmation")
+public class Confirmation {
+
+    @TableId(type = IdType.ASSIGN_ID)
+    private Long id;
+
+    private Long tenantId;
+
+    private String confirmationType;
+
+    private Long taskId;
+
+    private Long stepId;
+
+    private Long requestedBy;
+
+    private String title;
+
+    private String summary;
+
+    private String payload;
+
+    private String riskLevel;
+
+    private String status;
+
+    @Version
+    private Integer version;
+
+    private OffsetDateTime expiresAt;
+
+    private String decision;
+
+    private String executionResult;
+
+    private OffsetDateTime createdAt;
+
+    private OffsetDateTime updatedAt;
+
+}
