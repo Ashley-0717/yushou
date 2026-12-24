@@ -2,7 +2,7 @@ package com.yushou.api.modules;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.yushou.api.modules.common.support.TimeFormat;
+import com.yushou.api.util.TimeFormat;
 import com.yushou.api.modules.meeting.dto.CreateMeetingRequest;
 import com.yushou.api.modules.meeting.vo.MeetingVO;
 import com.yushou.api.modules.meeting.vo.MinuteActionItemVO;
@@ -69,7 +69,7 @@ class VoContractTest {
         vo.setMeetingId("1938471029384756501");
         vo.setStatus("DRAFT");
         vo.setVersion(1);
-        vo.setLastGeneratedAt(TimeFormat.format(OffsetDateTime.of(2026, 12, 23, 15, 40, 12, 0,
+        vo.setLastGeneratedAt(TimeFormat.gmt(OffsetDateTime.of(2026, 12, 23, 15, 40, 12, 0,
                 ZoneOffset.ofHours(8))));
         MinuteActionItemVO item = new MinuteActionItemVO();
         item.setActionItemId("ai_1");
@@ -100,9 +100,8 @@ class VoContractTest {
     @Test
     void timeFormatConvertsOffsetToUtcAndNullToEmptyString() {
         OffsetDateTime beijing = OffsetDateTime.of(2026, 12, 23, 15, 30, 0, 0, ZoneOffset.ofHours(8));
-        assertThat(TimeFormat.format(beijing)).isEqualTo("2026-12-23 07:30:00");
-        assertThat(TimeFormat.format((OffsetDateTime) null)).isEmpty();
-        assertThat(TimeFormat.format((LocalDateTime) null)).isEmpty();
+        assertThat(TimeFormat.gmt(beijing)).isEqualTo("2026-12-23 07:30:00");
+        assertThat(TimeFormat.gmt(null)).isEmpty();
     }
 
     @Test
