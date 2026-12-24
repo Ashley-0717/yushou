@@ -1,0 +1,183 @@
+<script setup lang="ts">
+import { computed, ref } from 'vue'
+import { useRouter } from 'vue-router'
+import { toast } from '../composables/useToast'
+
+const router = useRouter()
+
+const rawName = localStorage.getItem('yushou_user') || '林晓彤'
+const userName = computed(() => rawName)
+const greeting = computed(() => {
+  const h = new Date().getHours()
+  if (h < 6) return '凌晨好'
+  if (h < 12) return '上午好'
+  if (h < 14) return '中午好'
+  if (h < 18) return '下午好'
+  return '晚上好'
+})
+
+const homeInput = ref('')
+
+const stats = [
+  { ico: '📅', bg: 'var(--primary-light)', num: '3', label: '今日日程' },
+  { ico: '⏳', bg: 'var(--orange-bg)', num: '5', label: '待办事项' },
+  { ico: '🤖', bg: 'var(--purple-bg)', num: '2', label: '进行中任务' },
+  { ico: '✋', bg: 'var(--red-bg)', num: '1', label: '待我确认' },
+]
+
+const scenes = [
+  { path: '/meeting', ico: '📝', bg: 'var(--primary-light)', name: '会议纪要', desc: '录音转写、发言人分离、结构化纪要' },
+  { path: '/kb', ico: '🔍', bg: 'var(--green-bg)', name: '知识问答', desc: '权限感知检索，答案带引用溯源' },
+  { path: '/calendar', ico: '📅', bg: 'var(--orange-bg)', name: '日程管理', desc: '自然语言创建、冲突检测、改期取消' },
+  { path: '/docs', ico: '📄', bg: 'var(--purple-bg)', name: '文档处理', desc: '解析、摘要、改写、导出 Word/PDF' },
+]
+
+const recentTasks = [
+  { name: '客户回访会议纪要', scene: '会议纪要', sceneClass: 'tag-blue', status: '待确认', statusClass: 'tag-orange' },
+  { name: 'Q4 产品方案解析', scene: '文档处理', sceneClass: 'tag-purple', status: '已完成', statusClass: 'tag-green' },
+  { name: '下周评审会议安排', scene: '日程管理', sceneClass: 'tag-orange', status: '进行中', statusClass: 'tag-blue' },
+  { name: '报销流程咨询', scene: '知识问答', sceneClass: 'tag-green', status: '已完成', statusClass: 'tag-green' },
+]
+
+const todaySchedule = [
+  { time: '14:00', title: '产品评审会', meta: '3人 · 会议室A' },
+  { time: '16:30', title: '客户回访', meta: '线上 · 45分钟' },
+  { time: '18:00', title: '部门周会', meta: '5人 · 大会议室' },
+]
+
+const homeTodos = [
+  { title: '提交 Q4 需求文档', meta: '今天截止 · 文档处理提取' },
+  { title: '回复客户邮件', meta: '明天截止 · 手动创建' },
+  { title: '准备评审材料', meta: '周五截止 · 会议纪要提取' },
+]
+
+const chips = [
+  { ico: '📝', label: '生成会议纪要', path: '/meeting' },
+  { ico: '🔍', label: '问知识库', path: '/kb' },
+  { ico: '📅', label: '创建日程', path: '/calendar' },
+  { ico: '📄', label: '处理文档', path: '/docs' },
+  { ico: '✅', label: '查看待办', path: '/todo' },
+]
+
+function go(path: string) {
+  router.push(path)
+}
+
+function goChat() {
+  const text = homeInput.value.trim()
+  router.push({ path: '/chat', query: text ? { q: text } : undefined })
+  homeInput.value = ''
+}
+
+function toolClick(name: string) {
+  toast(`${name}（原型演示）`)
+}
+</script>
+
+<template>
+  <section class="page active">
+    <div class="home-hero">
+      <h2>{{ greeting }}，{{ userName }}</h2>
+      <p>今天有 3 场会议、5 项待办、1 项任务等待你确认。试试直接告诉我你要做什么。</p>
+    </div>
+
+    <div class="card input-card">
+      <textarea
+        v-model="homeInput"
+        placeholder="描述你要做的事，例如：把昨天的周会录音转成纪要并发给参会人…"
+        @keydown.enter.exact.prevent="goChat"
+      ></textarea>
+      <div class="input-tools">
+        <div class="left">
+          <button class="tool-btn" title="上传附件" @click="toolClick('上传附件')">📎</button>
+          <button class="tool-btn" title="语音输入" @click="toolClick('语音输入')">🎤</button>
+          <button class="tool-btn" title="引用知识库" @click="toolClick('引用知识库')">📚</button>
+        </div>
+        <div style="flex: 1"></div>
+        <button class="btn btn-primary" @click="goChat">发送 →</button>
+      </div>
+    </div>
+
+    <div class="quick-chips">
+      <div v-for="c in chips" :key="c.path" class="chip" @click="go(c.path)">
+        {{ c.ico }} {{ c.label }}
+      </div>
+    </div>
+
+    <div class="grid grid-4" style="margin-top: 16px">
+      <div v-for="s in stats" :key="s.label" class="card stat-card">
+        <div class="stat-ico" :style="{ background: s.bg }">{{ s.ico }}</div>
+        <div class="stat-num">{{ s.num }}</div>
+        <div class="stat-label">{{ s.label }}</div>
+      </div>
+    </div>
+
+    <div class="home-grid">
+      <div>
+        <div class="grid grid-2">
+          <div class="card card-pad">
+            <div class="card-title">
+              办公场景
+              <span class="more" @click="go('/chat')">全部 →</span>
+            </div>
+            <div class="scene-grid" style="grid-template-columns: repeat(2, 1fr)">
+              <div
+                v-for="s in scenes"
+                :key="s.path"
+                class="scene-card card"
+                @click="go(s.path)"
+              >
+                <div class="scene-ico" :style="{ background: s.bg }">{{ s.ico }}</div>
+                <div class="scene-name">{{ s.name }}</div>
+                <div class="scene-desc">{{ s.desc }}</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="card card-pad">
+            <div class="card-title">
+              最近任务
+              <span class="more" @click="go('/tasks')">任务中心 →</span>
+            </div>
+            <table>
+              <tr>
+                <th>任务</th>
+                <th>场景</th>
+                <th>状态</th>
+              </tr>
+              <tr v-for="t in recentTasks" :key="t.name">
+                <td>{{ t.name }}</td>
+                <td><span class="tag" :class="t.sceneClass">{{ t.scene }}</span></td>
+                <td><span class="tag" :class="t.statusClass">{{ t.status }}</span></td>
+              </tr>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <div>
+        <div class="card card-pad" style="margin-bottom: 16px">
+          <div class="card-title">今日日程</div>
+          <div v-for="s in todaySchedule" :key="s.time" class="todo-item">
+            <div class="todo-time">{{ s.time }}</div>
+            <div>
+              <div class="todo-title">{{ s.title }}</div>
+              <div class="todo-meta">{{ s.meta }}</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="card card-pad">
+          <div class="card-title">待办提醒</div>
+          <div v-for="t in homeTodos" :key="t.title" class="todo-item">
+            <div class="todo-check"></div>
+            <div style="flex: 1">
+              <div class="todo-title">{{ t.title }}</div>
+              <div class="todo-meta">{{ t.meta }}</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+</template>
