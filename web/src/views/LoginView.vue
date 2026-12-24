@@ -13,7 +13,7 @@ onMounted(() => {
 })
 
 function login() {
-  // 后端 302 到飞书授权页；callback 成功后带 ?token= 跳回本页
+  // 后端 302 到飞书授权页；callback 成功后带 ?token= 跳回首页
   window.location.href = '/api/auth/feishu/login'
 }
 
@@ -24,45 +24,16 @@ function enter() {
 
 <template>
   <div class="login-page">
-    <el-card class="login-card">
-      <div class="logo">御助手</div>
-      <div class="slogan">企业级 AI 办公协作平台</div>
+    <div class="login-card">
+      <div class="login-logo">御</div>
+      <div class="login-name">御助手</div>
+      <div class="login-slogan">智能办公协同平台</div>
       <el-button type="primary" size="large" class="login-btn" @click="login">
-        <el-icon><Connection /></el-icon>
+        <el-icon style="margin-right: 6px"><Connection /></el-icon>
         飞书账号登录
       </el-button>
-      <el-button text class="dev-btn" @click="enter">开发模式直接进入（跳过登录）</el-button>
-    </el-card>
+      <button type="button" class="login-dev" @click="enter">开发模式直接进入（跳过登录）</button>
+      <div class="login-tip">首次登录需企业管理员在飞书开放平台配置应用回调地址</div>
+    </div>
   </div>
 </template>
-
-<style scoped>
-.login-page {
-  height: 100vh;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: linear-gradient(135deg, #1f2d3d 0%, #324157 100%);
-}
-.login-card {
-  width: 380px;
-  text-align: center;
-  padding: 24px;
-}
-.logo {
-  font-size: 32px;
-  font-weight: 700;
-  color: #303133;
-}
-.slogan {
-  margin: 8px 0 32px;
-  color: #909399;
-}
-.login-btn {
-  width: 100%;
-}
-.dev-btn {
-  margin-top: 12px;
-  color: #909399;
-}
-</style>
