@@ -18,6 +18,7 @@
             <artifactId>yushou-common</artifactId>
             <version>${project.version}</version>
         </dependency>
+        <!-- 模型模块：B3/各业务共用实体（47 个）与枚举（57 个），由数据库基线归口统一维护，业务侧只读引用 -->
         <dependency>
             <groupId>com.yushou</groupId>
             <artifactId>yushou-model</artifactId>

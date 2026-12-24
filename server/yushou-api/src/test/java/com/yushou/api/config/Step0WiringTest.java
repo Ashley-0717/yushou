@@ -18,6 +18,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 class Step0WiringTest {
 
+    /** 校验 yushou-api 已能直接引用 yushou-model 的实体与枚举（Step 3/4/5 持久层的前提）。 */
     @Test
     void modelModuleIsOnApiClasspath() {
         assertThat(Meeting.class.getName()).isEqualTo("com.yushou.model.entity.Meeting");
@@ -25,6 +26,10 @@ class Step0WiringTest {
         assertThat(MeetingStatus.valueOf("CREATED")).isEqualTo(MeetingStatus.CREATED);
     }
 
+    /**
+     * 校验 application.yml：飞书回调密钥只做环境变量占位（默认空值），
+     * 以及逻辑删除取 now()/null 以适配实体中的 OffsetDateTime deletedAt（V1：deleted_at IS NULL）。
+     */
     @Test
     void applicationYmlDeclaresWebhookAndLogicDeleteSettings() throws Exception {
         List<PropertySource<?>> sources = new YamlPropertySourceLoader()
@@ -37,6 +42,7 @@ class Step0WiringTest {
         assertThat(yml.getProperty("mybatis-plus.global-config.db-config.logic-not-delete-value")).isEqualTo("null");
     }
 
+    /** 校验 FeishuProperties 能按 yushou.feishu.* 绑定环境变量风格的配置项（token / encryptKey）。 */
     @Test
     void feishuWebhookPropertiesBindFromEnvironmentStyleKeys() {
         new ApplicationContextRunner()
