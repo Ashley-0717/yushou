@@ -7,7 +7,7 @@ import com.yushou.api.storage.config.StorageProperties;
 import com.yushou.api.storage.dto.DownloadUrlResponse;
 import com.yushou.api.storage.dto.FileMetaResponse;
 import com.yushou.model.entity.FileObject;
-import com.yushou.api.storage.mapper.FileObjectMapper;
+import com.yushou.mapper.FileObjectMapper;
 import com.yushou.common.api.ErrorCode;
 import com.yushou.common.exception.BizException;
 import lombok.RequiredArgsConstructor;

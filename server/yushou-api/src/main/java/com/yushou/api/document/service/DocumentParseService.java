@@ -3,7 +3,7 @@ package com.yushou.api.document.service;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.yushou.api.document.service.ParseModels.ParseOutcome;
 import com.yushou.model.entity.FileObject;
-import com.yushou.api.storage.mapper.FileObjectMapper;
+import com.yushou.mapper.FileObjectMapper;
 import com.yushou.api.storage.service.FileStorageService;
 import com.yushou.model.entity.Document;
 import com.yushou.model.entity.KnowledgeBase;

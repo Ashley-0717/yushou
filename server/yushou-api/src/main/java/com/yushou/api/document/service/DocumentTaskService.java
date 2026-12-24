@@ -15,7 +15,7 @@ import com.yushou.api.document.dto.TaskAcceptedResponse;
 import com.yushou.api.document.mapper.DocumentExportMapper;
 import com.yushou.api.document.service.ParseModels.ParseBlock;
 import com.yushou.model.entity.FileObject;
-import com.yushou.api.storage.mapper.FileObjectMapper;
+import com.yushou.mapper.FileObjectMapper;
 import com.yushou.api.storage.config.StorageProperties;
 import com.yushou.api.storage.service.FileStorageService;
 import com.yushou.model.entity.Document;

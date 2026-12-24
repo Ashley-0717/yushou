@@ -15,8 +15,8 @@ import org.springframework.scheduling.annotation.EnableScheduling;
         "com.yushou.api.conversation.mapper",
         "com.yushou.api.task.mapper",
         "com.yushou.api.confirmation.mapper",
-        "com.yushou.api.storage.mapper",
-        "com.yushou.api.audit.mapper"
+        "com.yushou.api.audit.mapper",
+        "com.yushou.mapper"
 })
 @EnableScheduling
 public class YushouApplication {

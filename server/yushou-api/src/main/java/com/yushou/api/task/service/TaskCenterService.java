@@ -15,7 +15,7 @@ import com.yushou.common.exception.BizException;
 import com.yushou.api.confirmation.mapper.ConfirmationCenterMapper;
 import com.yushou.api.document.service.DocAccessService;
 import com.yushou.model.entity.FileObject;
-import com.yushou.api.storage.mapper.FileObjectMapper;
+import com.yushou.mapper.FileObjectMapper;
 import com.yushou.model.entity.Document;
 import com.yushou.model.entity.KnowledgeBase;
 import com.yushou.api.knowledge.mapper.DocumentMapper;

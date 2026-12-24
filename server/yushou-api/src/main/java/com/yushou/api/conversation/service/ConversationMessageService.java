@@ -16,7 +16,7 @@ import com.yushou.api.framework.auth.UserPrincipal;
 import com.yushou.common.exception.BizException;
 import com.yushou.api.config.AsyncConfig;
 import com.yushou.model.entity.FileObject;
-import com.yushou.api.storage.mapper.FileObjectMapper;
+import com.yushou.mapper.FileObjectMapper;
 import com.yushou.api.knowledge.dto.SearchChunk;
 import com.yushou.model.entity.KnowledgeBase;
 import com.yushou.api.knowledge.mapper.KnowledgeBaseMapper;
