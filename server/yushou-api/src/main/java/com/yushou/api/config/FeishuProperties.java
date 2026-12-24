@@ -24,6 +24,9 @@ public class FeishuProperties {
     /** OIDC 换 token */
     private String tokenUrl = "https://open.feishu.cn/open-apis/authen/v1/oidc/access_token";
 
+    /** 获取 app_access_token（OIDC 换 token 接口的 Authorization 头需要） */
+    private String appAccessTokenUrl = "https://open.feishu.cn/open-apis/auth/v3/app_access_token/internal";
+
     /** OIDC 用户信息 */
     private String userInfoUrl = "https://open.feishu.cn/open-apis/authen/v1/user_info";
 
