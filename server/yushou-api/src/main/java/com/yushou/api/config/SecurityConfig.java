@@ -34,8 +34,8 @@ public class SecurityConfig {
                 .cors(cors -> cors.configurationSource(corsConfigurationSource))
                 .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(auth -> auth
-                        .requestMatchers("/api/auth/**", "/api/health/**").permitAll()
-                        .anyRequest().permitAll()); // TODO(M1): 其余接口接入 JWT 鉴权
+                        .requestMatchers("/api/auth/**", "/api/health/**", "/api/webhooks/**").permitAll()
+                        .anyRequest().permitAll()); // TODO(M1): 其余接口接入 JWT 鉴权（webhook 由飞书验签负责）
         return http.build();
     }
 

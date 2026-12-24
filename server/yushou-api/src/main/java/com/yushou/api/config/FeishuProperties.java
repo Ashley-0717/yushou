@@ -15,6 +15,12 @@ public class FeishuProperties {
     /** 飞书应用 App Secret */
     private String appSecret;
 
+    /** 事件订阅回调验签 token（飞书开放平台「事件与回调」配置，环境变量注入，不硬编码） */
+    private String verificationToken;
+
+    /** 事件订阅加密密钥 Encrypt Key（配置后事件体为 AES 加密，环境变量注入，不硬编码） */
+    private String encryptKey;
+
     /** OIDC 回调地址，须与飞书后台配置一致 */
     private String redirectUri;
 
