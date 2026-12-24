@@ -20,7 +20,6 @@
 
     <modules>
         <module>yushou-common</module>
-        <module>yushou-entity</module>
         <module>yushou-api</module>
     </modules>
 
