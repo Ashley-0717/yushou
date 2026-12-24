@@ -147,7 +147,7 @@ yushou:
 | 确认单服务 `ConfirmationService` + 飞书写执行适配 | 林杉（2.9 / 第十三章 13.9~13.11）；执行器调用小魚 `FeishuClient` | 日程/待办/纪要分发/任务中心统一走确认单；决策接口必须带 `Idempotency-Key` |
 | 任务编排 `TaskCenterService`（任务、步骤、事件、SSE） | 林杉（第十三章） | 场景侧（B3）只调用内部 Service 创建/推进任务，不直接写 `task_*` 表；SSE 事件见文档 2.10 |
 | 通知 `NotificationService` | 林杉（第六章） | 各场景通过内部方法发送站内通知 |
-| 实体/枚举/Mapper 基线（`domain`） | 山君（数据库设计审核 + Flyway + 实体基线） | 实体字段与表结构唯一归口；其他人只读引用，不各自建实体/Mapper |
+| 实体/枚举/Mapper 基线（`domain`） | 数据库设计审核 + Flyway + 实体基线 | 实体字段与表结构唯一归口；其他人只读引用，不各自建实体/Mapper |
 
 > 跨模块调用只依赖对方 `service` 接口 / DTO，不直接访问对方 Mapper；DTO 放各自模块的 `dto` 包，实体（DO）禁止跨模块暴露。
 
@@ -169,7 +169,7 @@ com.yushou.api
 ├── schedule/       # 第十一章 日程管理（小魚）
 ├── workitem/       # 第十二章 任务协同（小魚）
 ├── feishu/         # 第十六章 飞书回调与工具契约（小魚）
-└── domain/         # 实体/枚举/Mapper（山君按 Flyway 基线产出，其他人只读引用）
+└── domain/         # 实体/枚举/Mapper（按 Flyway 基线产出，其他人只读引用）
 ```
 
 Controller 只做参数绑定、权限/幂等注解、调用 Service；业务规则、事务、状态机放 Service；禁止 Controller 直接注入 Mapper。
