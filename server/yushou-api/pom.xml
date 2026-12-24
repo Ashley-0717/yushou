@@ -24,6 +24,7 @@
             <artifactId>yushou-model</artifactId>
             <version>${project.version}</version>
         </dependency>
+        <!-- 数据访问层：全项目共用的 MyBatis-Plus Mapper（主线 5698d35 抽出的独立模块，com.yushou.mapper.*） -->
         <dependency>
             <groupId>com.yushou</groupId>
             <artifactId>yushou-mapper</artifactId>
