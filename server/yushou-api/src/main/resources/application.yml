@@ -28,6 +28,10 @@ spring:
     # 数据库时间列为 timestamptz，接口统一按 UTC yyyy-MM-dd HH:mm:ss 传输
     time-zone: GMT
     date-format: yyyy-MM-dd HH:mm:ss
+  servlet:
+    multipart:
+      max-file-size: 200MB
+      max-request-size: 205MB
 
 server:
   port: ${SERVER_PORT:8080}
@@ -37,7 +41,13 @@ mybatis-plus:
     map-underscore-to-camel-case: true
   global-config:
     db-config:
-      id-type: auto
+      # 全局主键策略：应用层雪花 ID 生成（实体上 @TableId(type = IdType.ASSIGN_ID) 为双保险）
+      # 约定见 09_数据库设计文档：全部 ID 为雪花 ID(BIGINT)，接口按 String 返回
+      id-type: assign_id
+      # 逻辑删除列 deleted_at 为 timestamptz（实体上 @TableLogic）：未删除 IS NULL，删除时置 now()
+      logic-delete-field: deletedAt
+      logic-delete-value: now()
+      logic-not-delete-value: 'null'
 
 yushou:
   api:
@@ -51,6 +61,24 @@ yushou:
   cors:
     # 跨域来源白名单（逗号分隔，支持 * 端口通配）；新增生产域名时同步这里或 .env 的 CORS_ALLOWED_ORIGINS
     allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:*,http://127.0.0.1:*,https://yushou.yanlei.fun}
+  storage:
+    # 存储适配器：local（本地文件，默认）/ minio（B 机 MinIO S3 API）；生产设置 STORAGE_TYPE=minio
+    type: ${STORAGE_TYPE:local}
+    # MinIO 配置（B 数据服务器 121.196.226.27:9000，仅安全组白名单机器可访问；bucket 私有）
+    endpoint: ${MINIO_ENDPOINT:http://121.196.226.27:9000}
+    access-key: ${MINIO_ACCESS_KEY:yushou-app}
+    # Secret 仅通过环境变量注入（部署负责人线下分发），禁止提交真实值
+    secret-key: ${MINIO_SECRET_KEY:}
+    region: ${MINIO_REGION:us-east-1}
+    bucket: ${MINIO_BUCKET:yushou-prod}
+    # 本地存储适配器根目录（type=local 时使用）
+    root: ${STORAGE_ROOT:./data/files}
+    download-base-url: ${STORAGE_DOWNLOAD_BASE_URL:}
+    # 本地短时下载链接签名密钥（type=minio 时由 MinIO 预签名 URL 替代；生产也必须用环境变量覆盖）
+    sign-secret: ${STORAGE_SIGN_SECRET:dev-only-storage-sign-secret-change-me}
+    max-upload-bytes: 209715200
+    allowed-extensions: doc,docx,pdf,ppt,pptx,xls,xlsx,txt,md,png,jpg,jpeg,webp,m4a,mp3,wav
+    download-url-ttl-seconds: 600
   feishu:
     app-id: ${FEISHU_APP_ID:}
     app-secret: ${FEISHU_APP_SECRET:}

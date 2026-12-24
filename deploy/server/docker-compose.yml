@@ -23,6 +23,17 @@ services:
       QWEN_API_KEY: ${QWEN_API_KEY}
       QWEN_BASE_URL: ${QWEN_BASE_URL:-https://dashscope.aliyuncs.com/compatible-mode/v1}
       QWEN_MODEL: ${QWEN_MODEL:-qwen-plus}
+      # 向量模型（09_数据库设计文档：text-embedding-v4 / 1024 维）
+      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-text-embedding-v4}
+      EMBEDDING_DIM: ${EMBEDDING_DIM:-1024}
+      # 对象存储：local（默认，兼容未配置 MinIO 的环境）/ minio（B 机 9000，仅白名单机器可访问）
+      STORAGE_TYPE: ${STORAGE_TYPE:-local}
+      MINIO_ENDPOINT: ${MINIO_ENDPOINT:-http://121.196.226.27:9000}
+      MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY:-yushou-app}
+      MINIO_SECRET_KEY: ${MINIO_SECRET_KEY:-}
+      MINIO_BUCKET: ${MINIO_BUCKET:-yushou-prod}
+      MINIO_REGION: ${MINIO_REGION:-us-east-1}
+      STORAGE_SIGN_SECRET: ${STORAGE_SIGN_SECRET:-}
     volumes:
       - ./app.jar:/app/app.jar:ro
 
