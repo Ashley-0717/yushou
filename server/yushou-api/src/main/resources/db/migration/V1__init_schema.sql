@@ -436,7 +436,6 @@ CREATE TABLE confirmation (
                        CHECK (status IN ('PENDING', 'EXECUTING', 'EXECUTED', 'FAILED', 'EXPIRED', 'CANCELLED', 'CANCELLED_BY_USER')),
     decision           JSONB,
     execution_result   JSONB,
-    expiry_dt          TIMESTAMPTZ,
     expires_at         TIMESTAMPTZ,
     created_by         BIGINT,
     created_at         TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -693,7 +692,7 @@ CREATE TABLE webhook_event (
                 CHECK (status IN ('RECEIVED', 'PROCESSED', 'FAILED', 'DUPLICATE')),
     created_at  TIMESTAMPTZ   NOT NULL DEFAULT now()
 );
-CREATE UNIQUE INDEX uk_webhook_event ON webhook_event (tenant_id, event_id);
+CREATE UNIQUE INDEX uk_webhook_event ON webhook_event (event_id);
 
 -- 7.4 站内通知
 CREATE TABLE notification (
