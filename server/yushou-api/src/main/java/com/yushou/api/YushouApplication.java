@@ -6,7 +6,7 @@ import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.scheduling.annotation.EnableScheduling;
 
 @SpringBootApplication(scanBasePackages = {"com.yushou"})
-@MapperScan("com.yushou.api.modules")
+@MapperScan({"com.yushou.api.modules", "com.yushou.api.storage.mapper"})
 @EnableScheduling
 public class YushouApplication {
 

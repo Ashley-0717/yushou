@@ -20,7 +20,9 @@ import org.springframework.stereotype.Component;
 import org.springframework.validation.BindingResult;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
+import org.springframework.web.multipart.MultipartFile;
 
+import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -139,6 +141,12 @@ public class IdempotencyAspect {
             if (arg instanceof ServletRequest || arg instanceof ServletResponse || arg instanceof BindingResult) {
                 continue;
             }
+            if (arg instanceof MultipartFile multipartFile) {
+                // 文件参数用内容摘要参与指纹，避免把二进制流序列化进 JSON
+                args.add("multipart:" + multipartFile.getOriginalFilename() + ":" + multipartFile.getSize()
+                        + ":" + fileSha256(multipartFile));
+                continue;
+            }
             args.add(arg);
         }
         String payload;
@@ -157,6 +165,20 @@ public class IdempotencyAspect {
             return HexFormat.of().formatHex(digest.digest(value.getBytes(StandardCharsets.UTF_8)));
         } catch (NoSuchAlgorithmException e) {
             throw new IllegalStateException("SHA-256 not available", e);
+        }
+    }
+
+    private static String fileSha256(MultipartFile file) {
+        try (InputStream in = file.getInputStream()) {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            byte[] buffer = new byte[8192];
+            int read;
+            while ((read = in.read(buffer)) != -1) {
+                digest.update(buffer, 0, read);
+            }
+            return HexFormat.of().formatHex(digest.digest());
+        } catch (Exception e) {
+            return "unreadable";
         }
     }
 
