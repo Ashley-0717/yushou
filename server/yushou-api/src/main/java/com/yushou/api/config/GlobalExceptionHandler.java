@@ -8,6 +8,7 @@ import jakarta.validation.ConstraintViolation;
 import jakarta.validation.ConstraintViolationException;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.security.access.AccessDeniedException;
@@ -38,6 +39,7 @@ public class GlobalExceptionHandler {
         log.warn("biz exception: traceId={}, code={}, msg={}",
                 TraceContext.current(), e.getErrorCode(), e.getMessage());
         return ResponseEntity.status(e.getHttpStatus())
+                .contentType(MediaType.APPLICATION_JSON)
                 .body(ApiResponse.fail(e.getErrorCode(), e.getMessage(), e.getUserTip()));
     }
 
@@ -88,12 +90,14 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(HttpRequestMethodNotSupportedException.class)
     public ResponseEntity<ApiResponse<Void>> handleMethodNotSupported(HttpRequestMethodNotSupportedException e) {
         return ResponseEntity.status(HttpStatus.METHOD_NOT_ALLOWED)
+                .contentType(MediaType.APPLICATION_JSON)
                 .body(ApiResponse.fail(ErrorCode.PARAM_INVALID, "method not allowed: " + e.getMethod()));
     }
 
     @ExceptionHandler(HttpMediaTypeNotSupportedException.class)
     public ResponseEntity<ApiResponse<Void>> handleMediaType(HttpMediaTypeNotSupportedException e) {
         return ResponseEntity.status(ErrorCode.UNSUPPORTED_MEDIA.getHttpStatus())
+                .contentType(MediaType.APPLICATION_JSON)
                 .body(ApiResponse.fail(ErrorCode.UNSUPPORTED_MEDIA,
                         "unsupported media type: " + e.getContentType()));
     }
@@ -122,6 +126,7 @@ public class GlobalExceptionHandler {
     public ResponseEntity<ApiResponse<Void>> handleOther(Exception e) {
         log.error("unhandled exception: traceId={}", TraceContext.current(), e);
         return ResponseEntity.status(ErrorCode.INTERNAL_ERROR.getHttpStatus())
+                .contentType(MediaType.APPLICATION_JSON)
                 .body(ApiResponse.fail(ErrorCode.INTERNAL_ERROR, "unexpected server error"));
     }
 
@@ -129,6 +134,7 @@ public class GlobalExceptionHandler {
         log.warn("request rejected: traceId={}, code={}, msg={}",
                 TraceContext.current(), errorCode.getCode(), message);
         return ResponseEntity.status(errorCode.getHttpStatus())
+                .contentType(MediaType.APPLICATION_JSON)
                 .body(ApiResponse.fail(errorCode, message));
     }
 

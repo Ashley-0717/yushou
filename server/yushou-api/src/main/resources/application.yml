@@ -19,15 +19,22 @@ spring:
       password: ${REDIS_PASSWORD:yushou}
       timeout: 3000ms
   flyway:
-    # 数据库结构以 db/migration/V1__init_schema.sql 为唯一基线，默认不自动迁移（与 B 机一致，无 flyway_schema_history）；
-    # 新环境手工执行 V1__init_schema.sql + db/seed/seed_reference_data.sql，见 AGENTS.md「数据库约定」
-    enabled: ${FLYWAY_ENABLED:false}
+    # Flyway 接管数据库版本管理：以 db/migration/V*__*.sql 为唯一迁移基线
+    enabled: ${FLYWAY_ENABLED:true}
     locations: classpath:db/migration
+    # 已有库（B 机 47 张表、无 flyway_schema_history）首启时自动打基线，跳过 V1，从 V2 开始接管
     baseline-on-migrate: true
+    baseline-version: 1
+    # 校验迁移脚本 checksum，防止已执行迁移被篡改
+    validate-on-migrate: true
   jackson:
     # 数据库时间列为 timestamptz，接口统一按 UTC yyyy-MM-dd HH:mm:ss 传输
     time-zone: GMT
     date-format: yyyy-MM-dd HH:mm:ss
+  servlet:
+    multipart:
+      max-file-size: 200MB
+      max-request-size: 205MB
 
 server:
   port: ${SERVER_PORT:8080}
@@ -37,10 +44,13 @@ mybatis-plus:
     map-underscore-to-camel-case: true
   global-config:
     db-config:
-      id-type: auto
-      # @TableLogic 打在 OffsetDateTime deletedAt 上：删除写 now()，未删除为 NULL（对应 V1「deleted_at IS NULL」）
-      logic-delete-value: "now()"
-      logic-not-delete-value: "null"
+      # 全局主键策略：应用层雪花 ID 生成（实体上 @TableId(type = IdType.ASSIGN_ID) 为双保险）
+      # 约定见 09_数据库设计文档：全部 ID 为雪花 ID(BIGINT)，接口按 String 返回
+      id-type: assign_id
+      # 逻辑删除列 deleted_at 为 timestamptz（实体上 @TableLogic）：未删除 IS NULL，删除时置 now()
+      logic-delete-field: deletedAt
+      logic-delete-value: now()
+      logic-not-delete-value: 'null'
 
 yushou:
   api:
@@ -51,9 +61,45 @@ yushou:
   auth:
     # 过渡期默认 false（只解析不强制）；认证章节上线并同步前端后改为 true
     enforce: ${AUTH_ENFORCE:false}
+    # 第五章会话配置：accessToken 2 小时、refreshToken 7 天、二次验证令牌 5 分钟（接口文档 2.8 / 5.5）
+    access-token-ttl-seconds: ${YUSHOU_ACCESS_TOKEN_TTL_SECONDS:7200}
+    refresh-token-ttl-seconds: ${YUSHOU_REFRESH_TOKEN_TTL_SECONDS:604800}
+    reauth-token-ttl-seconds: ${YUSHOU_REAUTH_TOKEN_TTL_SECONDS:300}
+    # true=本地 mock 登录（不访问飞书，使用下方 mock 身份）；生产环境务必设 AUTH_MOCK_ENABLED=false
+    mock-enabled: ${AUTH_MOCK_ENABLED:true}
+    feishu:
+      app-id: ${FEISHU_APP_ID:}
+      app-secret: ${FEISHU_APP_SECRET:}
+      base-url: ${FEISHU_BASE_URL:https://open.feishu.cn}
+      redirect-uri: ${FEISHU_REDIRECT_URI:}
+      # mock 模式使用的飞书身份，需与 user_identity 中已绑定的 open_id 一致
+      mock-open-id: ${FEISHU_MOCK_OPEN_ID:ou_mock_linxiaotong}
+      mock-union-id: ${FEISHU_MOCK_UNION_ID:on_mock_linxiaotong}
+      mock-name: ${FEISHU_MOCK_NAME:林晓彤}
+      mock-email: ${FEISHU_MOCK_EMAIL:linxiaotong@example.com}
+      mock-avatar-url: ${FEISHU_MOCK_AVATAR_URL:}
+      mock-tenant-key: ${FEISHU_MOCK_TENANT_KEY:feishu_demo_tenant}
   cors:
     # 跨域来源白名单（逗号分隔，支持 * 端口通配）；新增生产域名时同步这里或 .env 的 CORS_ALLOWED_ORIGINS
     allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:*,http://127.0.0.1:*,https://yushou.yanlei.fun}
+  storage:
+    # 存储适配器：local（本地文件，默认）/ minio（B 机 MinIO S3 API）；生产设置 STORAGE_TYPE=minio
+    type: ${STORAGE_TYPE:local}
+    # MinIO 配置（B 数据服务器 121.196.226.27:9000，仅安全组白名单机器可访问；bucket 私有）
+    endpoint: ${MINIO_ENDPOINT:http://121.196.226.27:9000}
+    access-key: ${MINIO_ACCESS_KEY:yushou-app}
+    # Secret 仅通过环境变量注入（部署负责人线下分发），禁止提交真实值
+    secret-key: ${MINIO_SECRET_KEY:}
+    region: ${MINIO_REGION:us-east-1}
+    bucket: ${MINIO_BUCKET:yushou-prod}
+    # 本地存储适配器根目录（type=local 时使用）
+    root: ${STORAGE_ROOT:./data/files}
+    download-base-url: ${STORAGE_DOWNLOAD_BASE_URL:}
+    # 本地短时下载链接签名密钥（type=minio 时由 MinIO 预签名 URL 替代；生产也必须用环境变量覆盖）
+    sign-secret: ${STORAGE_SIGN_SECRET:dev-only-storage-sign-secret-change-me}
+    max-upload-bytes: 209715200
+    allowed-extensions: doc,docx,pdf,ppt,pptx,xls,xlsx,txt,md,png,jpg,jpeg,webp,m4a,mp3,wav
+    download-url-ttl-seconds: 600
   feishu:
     app-id: ${FEISHU_APP_ID:}
     app-secret: ${FEISHU_APP_SECRET:}

@@ -1,10 +1,13 @@
 package com.yushou.api.modules;
 
 import com.yushou.api.auth.JwtService;
+import com.yushou.api.framework.auth.TokenSessionValidator;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 
@@ -14,6 +17,8 @@ import java.util.Map;
 
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.nullValue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -23,7 +28,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * 完整应用上下文路由冒烟：验证 B3 Controller 在真实 Security/JWT/权限拦截器/幂等切面下可达，
  * 未实现接口返回统一信封 B0201；无令牌 401、缺权限 403、写接口缺 Idempotency-Key 400。
  */
-@SpringBootTest
+// 主线已将 Flyway 默认开启（FLYWAY_ENABLED:true），本冒烟测试不依赖数据库，显式关闭迁移避免连接本地 PG
+@SpringBootTest(properties = {"spring.flyway.enabled=false"})
 @AutoConfigureMockMvc
 class ModuleRoutingSmokeTest {
 
@@ -32,6 +38,16 @@ class ModuleRoutingSmokeTest {
 
     @Autowired
     private JwtService jwtService;
+
+    // 主线第五章已提供真实 AuthSessionValidator（查 Redis 黑名单 + 查库校验会话），
+    // 本冒烟测试不依赖外部存储，用桩替换为“原样放行”
+    @MockBean
+    private TokenSessionValidator sessionValidator;
+
+    @BeforeEach
+    void stubSessionValidator() {
+        when(sessionValidator.validate(any(), any())).thenAnswer(invocation -> invocation.getArgument(0));
+    }
 
     private String bearer(String... permissions) {
         Map<String, Object> claims = new HashMap<>();

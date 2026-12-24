@@ -2,8 +2,11 @@ package com.yushou.model.entity;
 
 import lombok.Data;
 
+import com.yushou.model.support.JsonbStringTypeHandler;
+
 import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableId;
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableName;
 import java.time.OffsetDateTime;
 
@@ -11,7 +14,7 @@ import java.time.OffsetDateTime;
  * 表 audit_log 对应的实体（按新 V1 基线生成）。
  */
 @Data
-@TableName("audit_log")
+@TableName(value = "audit_log", autoResultMap = true)
 public class AuditLog {
 
     @TableId(type = IdType.ASSIGN_ID)
@@ -27,6 +30,7 @@ public class AuditLog {
 
     private String userName;
 
+    @TableField(typeHandler = JsonbStringTypeHandler.class)
     private String roleCodes;
 
     private String actorType;

@@ -2,8 +2,11 @@ package com.yushou.model.entity;
 
 import lombok.Data;
 
+import com.yushou.model.support.JsonbStringTypeHandler;
+
 import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableId;
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableName;
 import java.time.OffsetDateTime;
 
@@ -11,7 +14,7 @@ import java.time.OffsetDateTime;
  * 表 meeting_transcription 对应的实体（按新 V1 基线生成）。
  */
 @Data
-@TableName("meeting_transcription")
+@TableName(value = "meeting_transcription", autoResultMap = true)
 public class MeetingTranscription {
 
     @TableId(type = IdType.ASSIGN_ID)
@@ -29,6 +32,7 @@ public class MeetingTranscription {
 
     private String language;
 
+    @TableField(typeHandler = JsonbStringTypeHandler.class)
     private String hotWords;
 
     private String status;
@@ -39,6 +43,7 @@ public class MeetingTranscription {
 
     private String speakers;
 
+    @TableField(typeHandler = JsonbStringTypeHandler.class)
     private String failedReason;
 
     private Long taskId;

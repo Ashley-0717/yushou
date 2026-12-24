@@ -16,11 +16,15 @@ import lombok.extern.slf4j.Slf4j;
 import org.aspectj.lang.ProceedingJoinPoint;
 import org.aspectj.lang.annotation.Around;
 import org.aspectj.lang.annotation.Aspect;
+import org.aspectj.lang.reflect.MethodSignature;
+import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Component;
 import org.springframework.validation.BindingResult;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
+import org.springframework.web.multipart.MultipartFile;
 
+import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -86,7 +90,7 @@ public class IdempotencyAspect {
                 if (response != null) {
                     response.setHeader(REPLAYED_HEADER, "true");
                 }
-                return record.getResponse();
+                return replayResult(joinPoint, record);
             }
             log.warn("ignore corrupted idempotency record, keyHash={}", sha256(idemKey).substring(0, 16));
         }
@@ -99,11 +103,21 @@ public class IdempotencyAspect {
         }
         try {
             Object result = joinPoint.proceed();
-            if (result instanceof ApiResponse<?> body
-                    && ErrorCode.SUCCESS.getCode().equals(body.getErrorCode())) {
+            ApiResponse<?> body = null;
+            int status = 200;
+            if (result instanceof ApiResponse<?> responseBody) {
+                body = responseBody;
+            } else if (result instanceof ResponseEntity<?> entity
+                    && entity.getBody() instanceof ApiResponse<?> responseBody) {
+                // 202 等异步受理接口：缓存响应体与 HTTP 状态码
+                body = responseBody;
+                status = entity.getStatusCode().value();
+            }
+            if (body != null && ErrorCode.SUCCESS.getCode().equals(body.getErrorCode())) {
                 IdempotencyRecord record = new IdempotencyRecord();
                 record.setFingerprint(fingerprint);
                 record.setResponse((ApiResponse<Object>) body);
+                record.setStatus(status);
                 try {
                     store.put(idemKey, objectMapper.writeValueAsString(record),
                             Duration.ofSeconds(Math.max(1, idempotent.ttlSeconds())));
@@ -116,6 +130,16 @@ public class IdempotencyAspect {
         } finally {
             store.unlock(lockKey);
         }
+    }
+
+    /** 重放首次响应：原方法声明返回 ResponseEntity 时按原状态码包装，否则直接返回响应体。 */
+    private Object replayResult(ProceedingJoinPoint joinPoint, IdempotencyRecord record) {
+        if (joinPoint.getSignature() instanceof MethodSignature signature
+                && ResponseEntity.class.isAssignableFrom(signature.getReturnType())) {
+            int status = record.getStatus() > 0 ? record.getStatus() : 200;
+            return ResponseEntity.status(status).body(record.getResponse());
+        }
+        return record.getResponse();
     }
 
     private IdempotencyRecord parseRecord(String json, String idemKey) {
@@ -139,6 +163,12 @@ public class IdempotencyAspect {
             if (arg instanceof ServletRequest || arg instanceof ServletResponse || arg instanceof BindingResult) {
                 continue;
             }
+            if (arg instanceof MultipartFile multipartFile) {
+                // 文件参数用内容摘要参与指纹，避免把二进制流序列化进 JSON
+                args.add("multipart:" + multipartFile.getOriginalFilename() + ":" + multipartFile.getSize()
+                        + ":" + fileSha256(multipartFile));
+                continue;
+            }
             args.add(arg);
         }
         String payload;
@@ -160,11 +190,26 @@ public class IdempotencyAspect {
         }
     }
 
+    private static String fileSha256(MultipartFile file) {
+        try (InputStream in = file.getInputStream()) {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            byte[] buffer = new byte[8192];
+            int read;
+            while ((read = in.read(buffer)) != -1) {
+                digest.update(buffer, 0, read);
+            }
+            return HexFormat.of().formatHex(digest.digest());
+        } catch (Exception e) {
+            return "unreadable";
+        }
+    }
+
     /** 存储在 Redis 中的幂等记录（JSON）。 */
     public static class IdempotencyRecord {
 
         private String fingerprint;
         private ApiResponse<Object> response;
+        private int status = 200;
 
         public String getFingerprint() {
             return fingerprint;
@@ -180,6 +225,14 @@ public class IdempotencyAspect {
 
         public void setResponse(ApiResponse<Object> response) {
             this.response = response;
+        }
+
+        public int getStatus() {
+            return status;
+        }
+
+        public void setStatus(int status) {
+            this.status = status;
         }
     }
 }

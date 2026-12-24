@@ -98,14 +98,15 @@ class JwtAuthFilterTest {
 
     private String token(List<String> roles, List<String> permissions) {
         Map<String, Object> claims = new HashMap<>();
-        claims.put("tenantId", "t-100");
+        // 第五章正式 JWT 契约：sub / tenantId 均为雪花 ID 的十进制字符串
+        claims.put("tenantId", "100100");
         claims.put("deptId", "d-1");
         claims.put("name", "张三");
         claims.put("email", "zhangsan@example.com");
         claims.put("roles", roles);
         claims.put("permissions", permissions);
         claims.put("sessionVersion", 3);
-        return jwtService.issue("u-1", claims);
+        return jwtService.issue("1001", claims);
     }
 
     @Test
@@ -114,8 +115,8 @@ class JwtAuthFilterTest {
         mockMvc.perform(get("/api/test/me").header("Authorization", "Bearer " + token))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.errorCode").value("00000"))
-                .andExpect(jsonPath("$.data.userId").value("u-1"))
-                .andExpect(jsonPath("$.data.tenantId").value("t-100"))
+                .andExpect(jsonPath("$.data.userId").value("1001"))
+                .andExpect(jsonPath("$.data.tenantId").value("100100"))
                 .andExpect(jsonPath("$.data.deptId").value("d-1"))
                 .andExpect(jsonPath("$.data.name").value("张三"))
                 .andExpect(jsonPath("$.data.roles[0]").value("EMPLOYEE"))
@@ -143,7 +144,7 @@ class JwtAuthFilterTest {
     @Test
     void expiredTokenReturnsA0201() throws Exception {
         JwtService expiredIssuer = new JwtService(SECRET, -1);
-        String expired = expiredIssuer.issue("u-1", Map.of("tenantId", "t-100"));
+        String expired = expiredIssuer.issue("1001", Map.of("tenantId", "100100"));
         mockMvc.perform(get("/api/test/me").header("Authorization", "Bearer " + expired))
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.errorCode").value("A0201"));
@@ -154,14 +155,14 @@ class JwtAuthFilterTest {
         String token = token(List.of("EMPLOYEE"), List.of());
         mockMvc.perform(get("/api/test/me")
                         .header("Authorization", "Bearer " + token)
-                        .header("X-Tenant-Id", "t-other"))
+                        .header("X-Tenant-Id", "999999"))
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.errorCode").value("A0303"))
                 .andExpect(jsonPath("$.userTip").value("无权访问该资源，请确认账号与租户是否正确。"));
 
         mockMvc.perform(get("/api/test/me")
                         .header("Authorization", "Bearer " + token)
-                        .header("X-Tenant-Id", "t-100"))
+                        .header("X-Tenant-Id", "100100"))
                 .andExpect(status().isOk());
     }
 
@@ -195,6 +196,44 @@ class JwtAuthFilterTest {
                 .andExpect(jsonPath("$.data").value("pong"));
         mockMvc.perform(get("/api/auth/feishu/ping").header("Authorization", "Bearer bad-token"))
                 .andExpect(status().isOk());
+    }
+
+    /** 旧飞书 OIDC 回调自签令牌：sub=union_id、claims 无 tenantId，必须在入口被明确拒绝。 */
+    @Test
+    void legacyFeishuTokenIsRejectedWithA0202() throws Exception {
+        Map<String, Object> claims = new HashMap<>();
+        claims.put("openId", "ou_legacy_user");
+        claims.put("unionId", "on_legacy_user");
+        claims.put("name", "林晓彤");
+        claims.put("email", "linxiaotong@example.com");
+        String legacy = jwtService.issue("on_legacy_user", claims);
+        mockMvc.perform(get("/api/test/me").header("Authorization", "Bearer " + legacy))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.errorCode").value("A0202"))
+                .andExpect(jsonPath("$.userTip").value("登录凭证为旧版或无效，请重新登录获取新的访问令牌。"));
+        assertThat(AuthContext.get()).isNull();
+    }
+
+    /** 回落值 "default" / 飞书 tenant_key 这类非数值 tenantId 同样不得进入业务层。 */
+    @Test
+    void nonNumericTenantIdIsRejected() throws Exception {
+        mockMvc.perform(get("/api/test/me")
+                        .header("Authorization", "Bearer " + jwtService.issue("1001", Map.of("tenantId", "default"))))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.errorCode").value("A0202"));
+        mockMvc.perform(get("/api/test/me")
+                        .header("Authorization", "Bearer " + jwtService.issue("1001", Map.of("tenantId", "feishu_demo_tenant"))))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.errorCode").value("A0202"));
+    }
+
+    /** 登录/刷新等白名单接口不因残留旧令牌而失败（BizException 分支仅在非 publicPath 输出）。 */
+    @Test
+    void publicPathStillAcceptsLegacyToken() throws Exception {
+        String legacy = jwtService.issue("ou_legacy_user", Map.of("openId", "ou_legacy_user"));
+        mockMvc.perform(get("/api/auth/feishu/ping").header("Authorization", "Bearer " + legacy))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data").value("pong"));
     }
 
     @Test

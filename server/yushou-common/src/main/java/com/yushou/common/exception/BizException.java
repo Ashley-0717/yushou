@@ -27,6 +27,10 @@ public class BizException extends RuntimeException {
         this(errorCode, errorMessage, errorCode.getUserTip());
     }
 
+    public BizException(ErrorCode errorCode) {
+        this(errorCode, errorCode.getDefaultMessage(), errorCode.getUserTip());
+    }
+
     public BizException(ErrorCode errorCode, String errorMessage, String userTip) {
         super(errorMessage == null || errorMessage.isBlank() ? errorCode.getDefaultMessage() : errorMessage);
         this.errorCode = errorCode.getCode();
