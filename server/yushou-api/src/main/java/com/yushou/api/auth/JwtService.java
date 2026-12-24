@@ -46,6 +46,21 @@ public class JwtService {
                 .compact();
     }
 
+    /**
+     * 按指定 jti 与有效期签发令牌（第五章 2.8：accessToken 默认 2 小时，claims 含 tenantId/deptId/roles/sessionVersion）。
+     */
+    public String issue(String subject, Map<String, Object> claims, String jti, long ttlSeconds) {
+        Instant now = Instant.now();
+        return Jwts.builder()
+                .subject(subject)
+                .id(jti)
+                .claims(claims)
+                .issuedAt(Date.from(now))
+                .expiration(Date.from(now.plusSeconds(ttlSeconds)))
+                .signWith(key)
+                .compact();
+    }
+
     public Claims parse(String token) {
         return Jwts.parser().verifyWith(key).build()
                 .parseSignedClaims(token).getPayload();

@@ -61,6 +61,24 @@ yushou:
   auth:
     # 过渡期默认 false（只解析不强制）；认证章节上线并同步前端后改为 true
     enforce: ${AUTH_ENFORCE:false}
+    # 第五章会话配置：accessToken 2 小时、refreshToken 7 天、二次验证令牌 5 分钟（接口文档 2.8 / 5.5）
+    access-token-ttl-seconds: ${YUSHOU_ACCESS_TOKEN_TTL_SECONDS:7200}
+    refresh-token-ttl-seconds: ${YUSHOU_REFRESH_TOKEN_TTL_SECONDS:604800}
+    reauth-token-ttl-seconds: ${YUSHOU_REAUTH_TOKEN_TTL_SECONDS:300}
+    # true=本地 mock 登录（不访问飞书，使用下方 mock 身份）；生产环境务必设 AUTH_MOCK_ENABLED=false
+    mock-enabled: ${AUTH_MOCK_ENABLED:true}
+    feishu:
+      app-id: ${FEISHU_APP_ID:}
+      app-secret: ${FEISHU_APP_SECRET:}
+      base-url: ${FEISHU_BASE_URL:https://open.feishu.cn}
+      redirect-uri: ${FEISHU_REDIRECT_URI:}
+      # mock 模式使用的飞书身份，需与 user_identity 中已绑定的 open_id 一致
+      mock-open-id: ${FEISHU_MOCK_OPEN_ID:ou_mock_linxiaotong}
+      mock-union-id: ${FEISHU_MOCK_UNION_ID:on_mock_linxiaotong}
+      mock-name: ${FEISHU_MOCK_NAME:林晓彤}
+      mock-email: ${FEISHU_MOCK_EMAIL:linxiaotong@example.com}
+      mock-avatar-url: ${FEISHU_MOCK_AVATAR_URL:}
+      mock-tenant-key: ${FEISHU_MOCK_TENANT_KEY:feishu_demo_tenant}
   cors:
     # 跨域来源白名单（逗号分隔，支持 * 端口通配）；新增生产域名时同步这里或 .env 的 CORS_ALLOWED_ORIGINS
     allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:*,http://127.0.0.1:*,https://yushou.yanlei.fun}

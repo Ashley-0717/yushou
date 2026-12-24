@@ -49,4 +49,18 @@ public final class PageResult<T> implements Serializable {
         PageQuery q = query == null ? new PageQuery() : query;
         return new PageResult<>(q.resolvedPageNum(), q.resolvedPageSize(), 0, 0, Collections.emptyList());
     }
+
+    /** 兼容旧调用：按 页码/页大小/总数/列表 构造（不做页码收敛，pages 按总数计算）。 */
+    public static <T> PageResult<T> of(int pageNum, int pageSize, long total, List<T> list) {
+        int safePageSize = pageSize < 1 ? PageQuery.DEFAULT_PAGE_SIZE : pageSize;
+        int safePageNum = pageNum < 1 ? PageQuery.DEFAULT_PAGE_NUM : pageNum;
+        int pages = (int) ((total + safePageSize - 1) / safePageSize);
+        return new PageResult<>(safePageNum, safePageSize, total, pages, list);
+    }
+
+    public static <T> PageResult<T> empty(int pageNum, int pageSize) {
+        int safePageSize = pageSize < 1 ? PageQuery.DEFAULT_PAGE_SIZE : pageSize;
+        int safePageNum = pageNum < 1 ? PageQuery.DEFAULT_PAGE_NUM : pageNum;
+        return new PageResult<>(safePageNum, safePageSize, 0, 0, Collections.emptyList());
+    }
 }

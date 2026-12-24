@@ -25,4 +25,17 @@ public final class FilterErrors {
         response.setCharacterEncoding("UTF-8");
         objectMapper.writeValue(response.getWriter(), ApiResponse.fail(errorCode, errorMessage));
     }
+
+    /** 按已登记的 5 位错误码字符串 + 自定义 userTip 输出（如会话失效 A0230 携带业务提示）。 */
+    public static void write(ObjectMapper objectMapper, HttpServletResponse response,
+                             String errorCode, String errorMessage, String userTip) throws IOException {
+        if (response.isCommitted()) {
+            return;
+        }
+        ErrorCode resolved = ErrorCode.fromCode(errorCode);
+        response.setStatus(resolved == null ? 400 : resolved.getHttpStatus().value());
+        response.setContentType("application/json;charset=UTF-8");
+        response.setCharacterEncoding("UTF-8");
+        objectMapper.writeValue(response.getWriter(), ApiResponse.fail(errorCode, errorMessage, userTip));
+    }
 }
