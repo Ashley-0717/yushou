@@ -2,8 +2,11 @@ package com.yushou.model.entity;
 
 import lombok.Data;
 
+import com.yushou.model.support.JsonbStringTypeHandler;
+
 import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableId;
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableName;
 import com.baomidou.mybatisplus.annotation.TableLogic;
 import com.baomidou.mybatisplus.annotation.Version;
@@ -14,7 +17,7 @@ import java.time.LocalDate;
  * 表 document 对应的实体（按新 V1 基线生成）。
  */
 @Data
-@TableName("document")
+@TableName(value = "document", autoResultMap = true)
 public class Document {
 
     @TableId(type = IdType.ASSIGN_ID)
@@ -34,6 +37,7 @@ public class Document {
 
     private String parseStatus;
 
+    @TableField(typeHandler = JsonbStringTypeHandler.class)
     private String parseError;
 
     private Long parseTaskId;
@@ -44,6 +48,7 @@ public class Document {
 
     private Integer pageCount;
 
+    @TableField(typeHandler = JsonbStringTypeHandler.class)
     private String parseBlocks;
 
     private String parseWarnings;

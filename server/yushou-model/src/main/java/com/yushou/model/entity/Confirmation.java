@@ -2,8 +2,11 @@ package com.yushou.model.entity;
 
 import lombok.Data;
 
+import com.yushou.model.support.JsonbStringTypeHandler;
+
 import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableId;
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableName;
 import com.baomidou.mybatisplus.annotation.Version;
 import java.time.OffsetDateTime;
@@ -12,7 +15,7 @@ import java.time.OffsetDateTime;
  * 表 confirmation 对应的实体（按新 V1 基线生成）。
  */
 @Data
-@TableName("confirmation")
+@TableName(value = "confirmation", autoResultMap = true)
 public class Confirmation {
 
     @TableId(type = IdType.ASSIGN_ID)
@@ -32,6 +35,7 @@ public class Confirmation {
 
     private String summary;
 
+    @TableField(typeHandler = JsonbStringTypeHandler.class)
     private String payload;
 
     private String riskLevel;
@@ -43,6 +47,7 @@ public class Confirmation {
 
     private OffsetDateTime expiresAt;
 
+    @TableField(typeHandler = JsonbStringTypeHandler.class)
     private String decision;
 
     private String executionResult;

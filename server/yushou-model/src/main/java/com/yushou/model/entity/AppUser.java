@@ -2,8 +2,11 @@ package com.yushou.model.entity;
 
 import lombok.Data;
 
+import com.yushou.model.support.JsonbStringTypeHandler;
+
 import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableId;
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableName;
 import com.baomidou.mybatisplus.annotation.TableLogic;
 import java.time.OffsetDateTime;
@@ -12,7 +15,7 @@ import java.time.OffsetDateTime;
  * 表 app_user 对应的实体（按新 V1 基线生成）。
  */
 @Data
-@TableName("app_user")
+@TableName(value = "app_user", autoResultMap = true)
 public class AppUser {
 
     @TableId(type = IdType.ASSIGN_ID)
@@ -38,6 +41,7 @@ public class AppUser {
 
     private String timeZone;
 
+    @TableField(typeHandler = JsonbStringTypeHandler.class)
     private String notificationChannels;
 
     private String quietHours;
