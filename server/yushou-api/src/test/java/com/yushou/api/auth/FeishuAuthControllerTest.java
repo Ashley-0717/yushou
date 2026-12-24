@@ -1,0 +1,109 @@
+package com.yushou.api.auth;
+
+import com.yushou.api.auth.dto.FeishuLoginRequest;
+import com.yushou.api.auth.dto.LoginResponse;
+import com.yushou.api.auth.dto.UserProfile;
+import com.yushou.api.auth.service.AuthService;
+import com.yushou.api.config.FeishuProperties;
+import com.yushou.common.api.ErrorCode;
+import com.yushou.common.exception.BizException;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.ValueOperations;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+
+import java.util.List;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.containsString;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+/**
+ * 旧飞书 OIDC 回调接入第五章正式登录链路的回归测试。
+ *
+ * <p>核心断言：callback 不再调用 FeishuAuthService 自签旧 JWT（sub=open_id、无 tenantId），
+ * 而是委托 AuthService.login 拿 TokenService.createSession 签发的正式 accessToken。</p>
+ */
+class FeishuAuthControllerTest {
+
+    private static final String FORMAL_TOKEN = "formal-access-token-with-numeric-tenant";
+
+    private AuthService authService;
+    private FeishuAuthService feishuAuthService;
+    private MockMvc mockMvc;
+
+    @BeforeEach
+    void setUp() {
+        FeishuProperties props = new FeishuProperties();
+        props.setWebBaseUrl("https://yushou.yanlei.fun");
+        props.setRedirectUri("https://yushou.yanlei.fun/api/auth/feishu/callback");
+
+        feishuAuthService = mock(FeishuAuthService.class);
+        authService = mock(AuthService.class);
+
+        @SuppressWarnings("unchecked")
+        ValueOperations<String, String> valueOps = mock(ValueOperations.class);
+        StringRedisTemplate redis = mock(StringRedisTemplate.class);
+        when(redis.opsForValue()).thenReturn(valueOps);
+        when(valueOps.getAndDelete("feishu:oauth:state:valid-state")).thenReturn("1");
+
+        mockMvc = MockMvcBuilders
+                .standaloneSetup(new FeishuAuthController(props, feishuAuthService, authService, redis))
+                .build();
+    }
+
+    private static LoginResponse formalLogin() {
+        UserProfile profile = new UserProfile("1001", "林晓彤", "", "linxiaotong@example.com",
+                "100100", "演示企业", "", "", List.of("EMPLOYEE"), List.of(), 1);
+        return new LoginResponse(FORMAL_TOKEN, "rt_formal", "Bearer", 7200, 604800, profile);
+    }
+
+    @Test
+    void callbackIssuesFormalTokenViaChapter5Login() throws Exception {
+        when(authService.login(any())).thenReturn(formalLogin());
+
+        mockMvc.perform(get("/api/auth/feishu/callback")
+                        .param("code", "feishu-code-1").param("state", "valid-state"))
+                .andExpect(status().isFound())
+                .andExpect(header().string("Location", containsString("token=" + FORMAL_TOKEN)))
+                .andExpect(header().string("Location", containsString("name=")));
+
+        ArgumentCaptor<FeishuLoginRequest> captor = ArgumentCaptor.forClass(FeishuLoginRequest.class);
+        verify(authService).login(captor.capture());
+        assertThat(captor.getValue().code()).isEqualTo("feishu-code-1");
+        assertThat(captor.getValue().redirectUri())
+                .isEqualTo("https://yushou.yanlei.fun/api/auth/feishu/callback");
+        // 旧链路的换 token / 取用户信息不应再被调用
+        verify(feishuAuthService, never()).exchangeCode(any());
+        verify(feishuAuthService, never()).getUserInfo(any());
+    }
+
+    @Test
+    void invalidStateDoesNotCallLogin() throws Exception {
+        mockMvc.perform(get("/api/auth/feishu/callback")
+                        .param("code", "feishu-code-1").param("state", "bad-state"))
+                .andExpect(status().isFound())
+                .andExpect(header().string("Location", containsString("login_error")));
+        verify(authService, never()).login(any());
+    }
+
+    @Test
+    void loginFailureRedirectsWithError() throws Exception {
+        when(authService.login(any()))
+                .thenThrow(new BizException(ErrorCode.SESSION_EXPIRED, "tenant not provisioned for feishu tenant"));
+        mockMvc.perform(get("/api/auth/feishu/callback")
+                        .param("code", "feishu-code-1").param("state", "valid-state"))
+                .andExpect(status().isFound())
+                .andExpect(header().string("Location", containsString("login_error")));
+    }
+}

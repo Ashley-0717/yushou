@@ -45,6 +45,7 @@ import java.util.Set;
 public class JwtAuthFilter extends OncePerRequestFilter {
 
     private static final String BEARER_PREFIX = "Bearer ";
+    private static final String LEGACY_TOKEN_TIP = "登录凭证为旧版或无效，请重新登录获取新的访问令牌。";
 
     private final JwtService jwtService;
     private final AuthProperties properties;
@@ -157,8 +158,8 @@ public class JwtAuthFilter extends OncePerRequestFilter {
             jti = claim == null ? "" : String.valueOf(claim);
         }
         return new UserPrincipal(
-                claims.getSubject(),
-                text(claims.get("tenantId"), "default"),
+                numericSnowflakeId(claims.getSubject(), "userId"),
+                numericSnowflakeId(claims.get("tenantId"), "tenantId"),
                 text(claims.get("deptId"), ""),
                 text(claims.get("name"), ""),
                 text(claims.get("email"), ""),
@@ -167,6 +168,33 @@ public class JwtAuthFilter extends OncePerRequestFilter {
                 toInt(claims.get("sessionVersion")),
                 jti,
                 expiresAt);
+    }
+
+    /**
+     * 第五章正式登录 JWT 的 sub 与 tenantId 必须是雪花 ID 的十进制字符串
+     * （{@code TokenService.issueBundle} 用 {@code String.valueOf(id)} 写入 claims）。
+     *
+     * <p>旧版飞书 JWT 以 open_id / union_id 作 sub 且不带 tenantId，过去会被静默回落成
+     * {@code "default"}，一路漏到业务层抛 A0230「当前会话已失效」，且租户隔离失效。
+     * 这里在入口统一识别并拒绝为 A0202，提示前端重新登录换取正式令牌；
+     * 白名单接口（登录/刷新等）不受影响，因为 {@code catch (BizException)} 分支只在
+     * 非 publicPath 时输出错误。</p>
+     */
+    private static String numericSnowflakeId(Object value, String name) {
+        String textValue = value == null ? "" : String.valueOf(value).trim();
+        if (textValue.isEmpty()) {
+            throw BizException.of(ErrorCode.INVALID_TOKEN,
+                    "legacy or invalid access token: " + name + " is missing", LEGACY_TOKEN_TIP);
+        }
+        try {
+            if (Long.parseLong(textValue) <= 0) {
+                throw new NumberFormatException();
+            }
+        } catch (NumberFormatException e) {
+            throw BizException.of(ErrorCode.INVALID_TOKEN,
+                    "legacy or invalid access token: " + name + " is not a numeric snowflake id", LEGACY_TOKEN_TIP);
+        }
+        return textValue;
     }
 
     private static String text(Object value, String fallback) {

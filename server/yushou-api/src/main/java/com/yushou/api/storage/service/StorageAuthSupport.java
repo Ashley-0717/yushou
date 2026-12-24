@@ -19,12 +19,15 @@ final class StorageAuthSupport {
 
     private static long parseId(String value, String name) {
         if (value == null || value.isBlank()) {
-            throw BizException.of(ErrorCode.SESSION_EXPIRED, "missing " + name + " in token");
+            throw BizException.of(ErrorCode.INVALID_TOKEN, "invalid principal: " + name + " is missing");
         }
         try {
             return Long.parseLong(value.trim());
         } catch (NumberFormatException e) {
-            throw BizException.of(ErrorCode.SESSION_EXPIRED, "invalid " + name + " in token");
+            // 与第五章 AuthService.parseId / AdminAuthSupport 一致：旧版飞书 JWT 是无效令牌，
+            // 不是会话过期；入口已由 JwtAuthFilter 的 A0202 门禁拦下，这里仅作防御性兜底。
+            throw BizException.of(ErrorCode.INVALID_TOKEN,
+                    "invalid principal: " + name + " (legacy feishu token, sign in again)");
         }
     }
 }
