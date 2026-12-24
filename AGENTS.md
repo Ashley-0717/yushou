@@ -7,6 +7,19 @@
 - 前端构建：`cd web && npm.cmd run build`（vue-tsc 类型检查 + vite build；PowerShell 用 `npm.cmd` 不用 `npm`）
 - 本地依赖：`cd deploy && docker compose up -d`（PG:5432 / Redis:6379，密码均为 `yushou`）
 
+## 数据库约定（唯一基线）
+
+- 结构唯一基线：`server/yushou-api/src/main/resources/db/migration/V1__init_schema.sql`（47 张表 / 120 个索引 / 61 个 CHECK；无物理外键、无自定义 enum，关联完整性由应用层保证）。B 机 `yushou` 库按该脚本建立，文档、脚本、B 机三者一致。
+- 初始数据：`server/yushou-api/src/main/resources/db/seed/seed_reference_data.sql`（权限目录、演示租户/部门/用户、内置角色、演示通知；可重复执行）。
+- 任何列 / 索引 / 约束变更：先改 V1 脚本（已冻结则新增 `V2__...`）并同步所有环境，**禁止只改某台机器的库，也不要另写一份 schema**。
+- `spring.flyway.enabled` 默认 `false`（B 机未使用 Flyway，库中没有 `flyway_schema_history`）。新环境（新库或本地 docker）初始化：
+  ```bash
+  psql -U yushou -d yushou -v ON_ERROR_STOP=1 -f server/yushou-api/src/main/resources/db/migration/V1__init_schema.sql
+  psql -U yushou -d yushou -v ON_ERROR_STOP=1 -f server/yushou-api/src/main/resources/db/seed/seed_reference_data.sql
+  ```
+- 本地 `deploy/docker-compose.yml` 只负责起空库；旧版仓库 V1 建出的旧库与当前基线 47 张表全部不一致，需备份后按上述脚本重建，不要靠自动迁移修补。
+- 时间列一律 `timestamptz`，接口按 UTC `yyyy-MM-dd HH:mm:ss` 传输（`JacksonConfig` 已固定 UTC）；不要用服务器本地时区读写。
+
 ## 代码约定
 
 - JDK 21 / Spring Boot 3.3.x（全项目统一 Java 21，编译与运行环境均为 21）；包名 `com.yushou.api.*` / `com.yushou.common.*`
