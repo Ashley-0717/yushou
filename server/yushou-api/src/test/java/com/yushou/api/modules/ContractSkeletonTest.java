@@ -3,11 +3,7 @@ package com.yushou.api.modules;
 import com.yushou.api.framework.auth.RequirePermissions;
 import com.yushou.api.framework.idempotency.Idempotent;
 import com.yushou.api.modules.meeting.controller.MeetingController;
-import com.yushou.api.modules.meeting.service.MeetingService;
-import com.yushou.api.modules.meeting.service.impl.MeetingServiceImpl;
 import com.yushou.api.modules.schedule.controller.ScheduleController;
-import com.yushou.api.modules.schedule.service.ScheduleService;
-import com.yushou.api.modules.schedule.service.impl.ScheduleServiceImpl;
 import com.yushou.api.modules.workitem.controller.WorkItemController;
 import com.yushou.api.modules.workitem.service.WorkItemService;
 import com.yushou.api.modules.workitem.service.impl.WorkItemServiceImpl;
@@ -32,7 +28,10 @@ import static org.assertj.core.api.Assertions.catchThrowable;
 
 /**
  * Step 1 契约骨架守卫：31 个路由与文档逐一对齐；写接口必带 @Idempotent 与 manage 权限；
- * 读接口只有 read 权限；8 个异步/确认接口标注 202；Service 占位实现全部明确抛出 B0201。
+ * 读接口只有 read 权限；8 个异步/确认接口标注 202。
+ *
+ * <p>Step 3 已落地会议纪要、Step 4 已落地日程管理（均为真实实现，不再抛 B0201），因此这里只校验
+ * 尚未实现（Step 5）的 11 个待办方法与 WorkItemServiceImpl 占位实现。</p>
  */
 class ContractSkeletonTest {
 
@@ -143,10 +142,9 @@ class ContractSkeletonTest {
     }
 
     @Test
-    void serviceStubsRejectEveryCallWithExplicitNotImplementedError() {
+    void unimplementedServiceStubsRejectEveryCallWithExplicitNotImplementedError() {
+        // 会议纪要（10.1~10.11）已在 Step 3 实现、日程管理（11.1~11.9）已在 Step 4 实现，不再列入占位校验
         Map<Class<?>, Object> stubs = new LinkedHashMap<>();
-        stubs.put(MeetingService.class, new MeetingServiceImpl());
-        stubs.put(ScheduleService.class, new ScheduleServiceImpl());
         stubs.put(WorkItemService.class, new WorkItemServiceImpl());
 
         int checked = 0;
@@ -170,6 +168,6 @@ class ContractSkeletonTest {
                 checked++;
             }
         }
-        assertThat(checked).isEqualTo(31);
+        assertThat(checked).isEqualTo(11);
     }
 }

@@ -1,7 +1,8 @@
 package com.yushou.api.framework.auth;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.yushou.api.auth.JwtService;
+import com.yushou.api.auth.service.JwtService;
+import com.yushou.api.auth.service.impl.JwtServiceImpl;
 import com.yushou.api.config.GlobalExceptionHandler;
 import com.yushou.api.framework.web.TraceIdFilter;
 import com.yushou.common.api.ApiResponse;
@@ -71,7 +72,7 @@ class JwtAuthFilterTest {
 
     @BeforeEach
     void setUp() {
-        jwtService = new JwtService(SECRET, 1);
+        jwtService = new JwtServiceImpl(SECRET, 1);
         authProperties = new AuthProperties();
         authProperties.setEnforce(true);
         buildMvc(null);
@@ -143,7 +144,7 @@ class JwtAuthFilterTest {
 
     @Test
     void expiredTokenReturnsA0201() throws Exception {
-        JwtService expiredIssuer = new JwtService(SECRET, -1);
+        JwtService expiredIssuer = new JwtServiceImpl(SECRET, -1);
         String expired = expiredIssuer.issue("1001", Map.of("tenantId", "100100"));
         mockMvc.perform(get("/api/test/me").header("Authorization", "Bearer " + expired))
                 .andExpect(status().isUnauthorized())

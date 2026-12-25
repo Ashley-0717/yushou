@@ -1,0 +1,106 @@
+package com.yushou.api.auth.controller;
+
+import com.yushou.api.auth.dto.FeishuLoginRequest;
+import com.yushou.api.auth.dto.LoginResponse;
+import com.yushou.api.auth.service.AuthService;
+import com.yushou.api.auth.service.FeishuAuthService;
+import com.yushou.api.auth.service.JwtService;
+import com.yushou.api.config.FeishuProperties;
+import com.yushou.common.exception.BizException;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.util.UriComponentsBuilder;
+
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.util.UUID;
+
+/**
+ * 飞书 OIDC 登录入口（保留给仍使用 {@code ?token=} 的前端）：
+ *   GET /api/auth/feishu/login     -> 302 到飞书授权页
+ *   GET /api/auth/feishu/callback  -> 走第五章正式登录链路签发平台 accessToken，302 回前端
+ *
+ * <p>历史问题：旧版 callback 在拿到飞书身份后直接用 {@link JwtService#issue(String, java.util.Map)}
+ * 自签令牌，以 open_id / union_id 作 sub，且 claims 里没有 tenantId。第五章上线后各业务模块
+ * （第十四/十五章等）都要求 JWT 中 tenantId / userId 为数值型雪花 ID，旧令牌会在业务层
+ * 抛 A0230「当前会话已失效」，租户隔离也无从谈起。</p>
+ *
+ * <p>修复：callback 统一委托 {@link AuthService#login}，由第五章 {@code TokenService.createSession}
+ * 签发 sub=数值 userId、tenantId=数值 tenantId、带 jti/sessionVersion 的正式 accessToken，
+ * 并纳入 jti 黑名单与 refreshToken 轮换体系。前端拿到的 {@code ?token=} 因此与
+ * {@code POST /api/auth/feishu_login} 完全等价；已签发的旧令牌由 JwtAuthFilter 的
+ * 数值型 claim 门禁与 AuthSessionValidator 明确拒绝（A0202）。</p>
+ *
+ * <p>注意：/login 授权页仍读 {@code yushou.feishu.*}（FeishuProperties），而正式登录链路
+ * 换 code 读 {@code yushou.auth.feishu.*}（AuthProperties.Feishu）。生产切换真实飞书模式时
+ * 两套配置的 appId/appSecret/redirectUri 需保持一致。</p>
+ */
+@Slf4j
+@RestController
+@RequestMapping("/api/auth/feishu")
+@RequiredArgsConstructor
+public class FeishuAuthController {
+
+    private static final String STATE_PREFIX = "feishu:oauth:state:";
+
+    private final FeishuProperties props;
+    private final FeishuAuthService feishuAuthService;
+    private final AuthService authService;
+    private final StringRedisTemplate redisTemplate;
+
+    @GetMapping("/login")
+    public ResponseEntity<Void> login() {
+        String state = UUID.randomUUID().toString().replace("-", "");
+        redisTemplate.opsForValue().set(STATE_PREFIX + state, "1", Duration.ofMinutes(10));
+        String url = feishuAuthService.buildAuthorizeUrl(state);
+        return ResponseEntity.status(HttpStatus.FOUND)
+                .header("Location", url).build();
+    }
+
+    @GetMapping("/callback")
+    public ResponseEntity<Void> callback(@RequestParam(required = false) String code,
+                                         @RequestParam(required = false) String state,
+                                         @RequestParam(required = false) String error) {
+        if (error != null) {
+            return redirectError("飞书授权被拒绝: " + error);
+        }
+        if (code == null || state == null) {
+            return redirectError("缺少授权码或 state");
+        }
+        String saved = redisTemplate.opsForValue().getAndDelete(STATE_PREFIX + state);
+        if (saved == null) {
+            return redirectError("state 校验失败或已过期，请重新登录");
+        }
+        try {
+            // 不再自签旧 JWT：统一走第五章 5.1 正式登录，令牌携带数值型 tenantId / userId
+            LoginResponse login = authService.login(new FeishuLoginRequest(code, props.getRedirectUri()));
+            String token = login.accessToken();
+            String name = login.user() == null ? "" : login.user().name();
+
+            String target = UriComponentsBuilder.fromUriString(props.getWebBaseUrl())
+                    .queryParam("token", token)
+                    .queryParam("name", URLEncoder.encode(name, StandardCharsets.UTF_8))
+                    .build().toUriString();
+            log.info("feishu oidc login success via chapter5 auth: name={}", name);
+            return ResponseEntity.status(HttpStatus.FOUND).header("Location", target).build();
+        } catch (BizException e) {
+            log.warn("feishu oidc callback failed: {}", e.getMessage());
+            return redirectError(e.getMessage());
+        }
+    }
+
+    private ResponseEntity<Void> redirectError(String msg) {
+        String target = UriComponentsBuilder.fromUriString(props.getWebBaseUrl())
+                .queryParam("login_error", URLEncoder.encode(msg, StandardCharsets.UTF_8))
+                .build().toUriString();
+        return ResponseEntity.status(HttpStatus.FOUND).header("Location", target).build();
+    }
+}

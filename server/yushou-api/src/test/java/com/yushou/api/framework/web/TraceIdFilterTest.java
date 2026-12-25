@@ -4,7 +4,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.yushou.api.config.GlobalExceptionHandler;
 import com.yushou.api.framework.auth.AuthProperties;
 import com.yushou.api.framework.auth.JwtAuthFilter;
-import com.yushou.api.auth.JwtService;
+import com.yushou.api.auth.service.JwtService;
+import com.yushou.api.auth.service.impl.JwtServiceImpl;
 import com.yushou.common.api.ApiResponse;
 import com.yushou.common.api.TraceContext;
 import org.junit.jupiter.api.AfterEach;
@@ -49,7 +50,7 @@ class TraceIdFilterTest {
         apiProperties = new ApiProperties();
         AuthProperties authProperties = new AuthProperties();
         JwtAuthFilter jwtAuthFilter = new JwtAuthFilter(
-                new JwtService("0123456789abcdef0123456789abcdef", 1), authProperties, MAPPER);
+                new JwtServiceImpl("0123456789abcdef0123456789abcdef", 1), authProperties, MAPPER);
         mockMvc = MockMvcBuilders.standaloneSetup(new EchoController())
                 .setControllerAdvice(new GlobalExceptionHandler())
                 .addFilters(new TraceIdFilter(), new ApiVersionFilter(apiProperties, MAPPER), jwtAuthFilter)
@@ -108,7 +109,7 @@ class TraceIdFilterTest {
         apiProperties.setRequireVersion(true);
         AuthProperties authProperties = new AuthProperties();
         JwtAuthFilter jwtAuthFilter = new JwtAuthFilter(
-                new JwtService("0123456789abcdef0123456789abcdef", 1), authProperties, MAPPER);
+                new JwtServiceImpl("0123456789abcdef0123456789abcdef", 1), authProperties, MAPPER);
         MockMvc strictMvc = MockMvcBuilders.standaloneSetup(new EchoController())
                 .setControllerAdvice(new GlobalExceptionHandler())
                 .addFilters(new TraceIdFilter(), new ApiVersionFilter(apiProperties, MAPPER), jwtAuthFilter)
@@ -125,7 +126,7 @@ class TraceIdFilterTest {
         MockMvc webhookMvc = MockMvcBuilders.standaloneSetup(new WebhookController())
                 .setControllerAdvice(new GlobalExceptionHandler())
                 .addFilters(new TraceIdFilter(), new ApiVersionFilter(apiProperties, MAPPER),
-                        new JwtAuthFilter(new JwtService("0123456789abcdef0123456789abcdef", 1),
+                        new JwtAuthFilter(new JwtServiceImpl("0123456789abcdef0123456789abcdef", 1),
                                 new AuthProperties(), MAPPER))
                 .build();
         webhookMvc.perform(get("/api/webhooks/feishu/events").header("X-API-Version", "9.9"))

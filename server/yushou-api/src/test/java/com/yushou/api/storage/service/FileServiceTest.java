@@ -3,6 +3,9 @@ package com.yushou.api.storage.service;
 import com.yushou.api.framework.auth.AuthContext;
 import com.yushou.api.framework.auth.UserPrincipal;
 import com.yushou.api.storage.config.StorageProperties;
+import com.yushou.api.storage.security.FileSecurityScanner;
+import com.yushou.api.storage.service.impl.FileServiceImpl;
+import com.yushou.api.storage.support.FileAccessChecker;
 import com.yushou.api.storage.dto.DownloadUrlResponse;
 import com.yushou.api.storage.dto.FileMetaResponse;
 import com.yushou.model.entity.FileObject;
@@ -58,7 +61,7 @@ class FileServiceTest {
         properties = new StorageProperties();
         properties.setMaxUploadBytes(1024);
         properties.setDownloadUrlTtlSeconds(600);
-        service = new FileService(mapper, storage, scanner, properties, accessCheckerProvider);
+        service = new FileServiceImpl(mapper, storage, scanner, properties, accessCheckerProvider);
         AuthContext.set(new UserPrincipal(USER, TENANT, "d-1", "林晓彤", "a@example.com",
                 Set.of("EMPLOYEE"), Set.of(), 0));
     }

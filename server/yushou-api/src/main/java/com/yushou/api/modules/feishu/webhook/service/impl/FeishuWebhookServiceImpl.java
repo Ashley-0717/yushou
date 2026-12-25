@@ -1,0 +1,208 @@
+package com.yushou.api.modules.feishu.webhook.service.impl;
+
+import com.baomidou.mybatisplus.core.toolkit.IdWorker;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.yushou.api.config.FeishuProperties;
+import com.yushou.api.modules.feishu.webhook.FeishuWebhookCrypto;
+import com.yushou.api.modules.feishu.webhook.FeishuWebhookDeduplicator;
+import com.yushou.api.modules.feishu.webhook.FeishuWebhookQueue;
+import com.yushou.api.modules.feishu.webhook.FeishuWebhookResult;
+import com.yushou.api.modules.feishu.webhook.service.FeishuWebhookService;
+import com.yushou.mapper.WebhookEventMapper;
+import com.yushou.model.entity.WebhookEvent;
+import com.yushou.model.enums.WebhookEventStatus;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+import org.springframework.util.StringUtils;
+
+import java.nio.charset.StandardCharsets;
+import java.security.GeneralSecurityException;
+import java.security.MessageDigest;
+import java.time.Instant;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
+import java.util.Objects;
+
+/**
+ * 16.1 飞书回调接入层实现（接口设计文档 2.12 / 16.1，任务清单 WP4 4.1）。
+ *
+ * <p>处理链路：验签（X-Lark 头 + encryptKey）→ 300 秒时间窗 → 可选 AES 解密 {@code {"encrypt":"..."}}
+ * → {@code url_verification} 直接回 challenge → 事件 v2 信封解析（schema/header.event_id/event_type）
+ * → Redis 24h 去重（加速）→ {@code webhook_event} 落库 RECEIVED（{@code ON CONFLICT DO NOTHING} 判重）
+ * → Redis Streams {@code yushou:webhook:events} 入队 → 200 {@code {"code":0,"msg":"success"}}。</p>
+ *
+ * <p>回调线程不执行业务、不查用户/租户映射，保证 3 秒内应答；未知事件类型同样落库入队并返回 200，
+ * 避免飞书重推（消费端在 Step 6 按事件类型忽略并记日志）。</p>
+ */
+@Slf4j
+@Service
+@RequiredArgsConstructor
+public class FeishuWebhookServiceImpl implements FeishuWebhookService {
+
+    private static final String URL_VERIFICATION = "url_verification";
+    private static final String EVENT_SCHEMA_V2 = "2.0";
+    /** 16.1 事件 v2 信封：{header.event_id, header.event_type, ...}。 */
+    private static final String FIELD_TYPE = "type";
+    private static final String FIELD_ENCRYPT = "encrypt";
+    private static final String FIELD_SCHEMA = "schema";
+    private static final String FIELD_HEADER = "header";
+
+    private final FeishuProperties feishuProperties;
+    private final FeishuWebhookCrypto crypto;
+    private final WebhookEventMapper webhookEventMapper;
+    private final FeishuWebhookDeduplicator deduplicator;
+    private final FeishuWebhookQueue queue;
+    private final ObjectMapper objectMapper;
+
+    @Override
+    public FeishuWebhookResult handle(String timestamp, String nonce, String signature, String rawBody) {
+        // 密钥未注入时 fail-closed：拒绝请求并提示运维补齐环境变量（不打印密钥）
+        if (!crypto.hasEncryptKey()) {
+            log.error("feishu webhook rejected: encrypt key is not configured");
+            return FeishuWebhookResult.reject(HttpStatus.SERVICE_UNAVAILABLE, "webhook not configured");
+        }
+        long nowEpochSeconds = Instant.now().getEpochSecond();
+        if (!crypto.isTimestampValid(timestamp, nowEpochSeconds)) {
+            log.warn("feishu webhook rejected: timestamp missing or outside 300s window");
+            return FeishuWebhookResult.reject(HttpStatus.UNAUTHORIZED, "invalid timestamp");
+        }
+        if (!crypto.verifySignature(timestamp, nonce, signature, rawBody)) {
+            log.warn("feishu webhook rejected: signature mismatch");
+            return FeishuWebhookResult.reject(HttpStatus.UNAUTHORIZED, "invalid signature");
+        }
+        if (!StringUtils.hasText(rawBody)) {
+            return FeishuWebhookResult.reject(HttpStatus.BAD_REQUEST, "empty body");
+        }
+
+        JsonNode root;
+        try {
+            root = objectMapper.readTree(rawBody);
+        } catch (JsonProcessingException e) {
+            log.warn("feishu webhook rejected: request body is not valid json");
+            return FeishuWebhookResult.reject(HttpStatus.BAD_REQUEST, "invalid body");
+        }
+        if (root == null || !root.isObject()) {
+            return FeishuWebhookResult.reject(HttpStatus.BAD_REQUEST, "invalid body");
+        }
+
+        // 加密信封：{ "encrypt": "base64..." } → 解密后再解析（明文请求按原样处理，兼容未开加密策略）
+        JsonNode encryptNode = root.get(FIELD_ENCRYPT);
+        if (encryptNode != null && !encryptNode.isNull()) {
+            if (!encryptNode.isTextual()) {
+                return FeishuWebhookResult.reject(HttpStatus.BAD_REQUEST, "invalid encrypt payload");
+            }
+            String plaintext;
+            try {
+                plaintext = crypto.decrypt(encryptNode.asText());
+            } catch (GeneralSecurityException | IllegalArgumentException e) {
+                log.warn("feishu webhook rejected: decrypt failed ({})", e.getClass().getSimpleName());
+                return FeishuWebhookResult.reject(HttpStatus.BAD_REQUEST, "invalid encrypt payload");
+            }
+            try {
+                root = objectMapper.readTree(plaintext);
+            } catch (JsonProcessingException e) {
+                log.warn("feishu webhook rejected: decrypted body is not valid json");
+                return FeishuWebhookResult.reject(HttpStatus.BAD_REQUEST, "invalid encrypt payload");
+            }
+            if (root == null || !root.isObject()) {
+                return FeishuWebhookResult.reject(HttpStatus.BAD_REQUEST, "invalid encrypt payload");
+            }
+        }
+
+        // ① URL 验证：验签通过后直接返回 {"challenge":"..."}
+        if (URL_VERIFICATION.equals(textOrNull(root.get(FIELD_TYPE)))) {
+            return handleUrlVerification(root);
+        }
+        // ② 事件 v2 信封：schema=2.0 + header.event_id/event_type
+        return handleEvent(root);
+    }
+
+    private FeishuWebhookResult handleUrlVerification(JsonNode root) {
+        String expectedToken = feishuProperties.getVerificationToken();
+        if (StringUtils.hasText(expectedToken)) {
+            String providedToken = textOrNull(root.get("token"));
+            if (providedToken == null
+                    || !MessageDigest.isEqual(expectedToken.getBytes(StandardCharsets.UTF_8),
+                    providedToken.getBytes(StandardCharsets.UTF_8))) {
+                log.warn("feishu url_verification rejected: verification token mismatch");
+                return FeishuWebhookResult.reject(HttpStatus.UNAUTHORIZED, "invalid token");
+            }
+        }
+        String challenge = textOrNull(root.get("challenge"));
+        if (!StringUtils.hasText(challenge)) {
+            return FeishuWebhookResult.reject(HttpStatus.BAD_REQUEST, "missing challenge");
+        }
+        log.info("feishu url_verification accepted");
+        return FeishuWebhookResult.challenge(challenge);
+    }
+
+    private FeishuWebhookResult handleEvent(JsonNode root) {
+        JsonNode header = root.get(FIELD_HEADER);
+        String schema = textOrNull(root.get(FIELD_SCHEMA));
+        String eventId = header != null && header.isObject() ? textOrNull(header.get("event_id")) : null;
+        String eventType = header != null && header.isObject() ? textOrNull(header.get("event_type")) : null;
+        if (!EVENT_SCHEMA_V2.equals(schema) || header == null || !header.isObject()
+                || !StringUtils.hasText(eventId) || !StringUtils.hasText(eventType)) {
+            log.warn("feishu webhook rejected: invalid event v2 envelope");
+            return FeishuWebhookResult.reject(HttpStatus.BAD_REQUEST, "invalid event envelope");
+        }
+        String tenantKey = Objects.requireNonNullElse(textOrNull(header.get("tenant_key")), "");
+        String appId = Objects.requireNonNullElse(textOrNull(header.get("app_id")), "");
+
+        // Redis 24h 去重（加速层）：命中直接返回 200 success，不重复落库/入队
+        if (deduplicator.isDuplicate(eventId)) {
+            log.info("feishu webhook duplicate ignored (redis): eventId={}, eventType={}", eventId, eventType);
+            return FeishuWebhookResult.success();
+        }
+
+        OffsetDateTime receivedAt = OffsetDateTime.now(ZoneOffset.UTC);
+        WebhookEvent event = new WebhookEvent();
+        event.setId(IdWorker.getId());
+        event.setEventId(eventId);
+        // 飞书 header.tenant_key 不是平台 tenant_id：映射关系由消费者按开放平台租户/用户身份解析（回调线程不查库）
+        event.setTenantId(null);
+        event.setEventType(eventType);
+        // 存解密后的完整事件明文 JSON（payload 列 JSONB）
+        event.setPayload(root.toString());
+        event.setStatus(WebhookEventStatus.RECEIVED.name());
+        event.setRetryCount(0);
+        event.setErrorMessage("");
+        event.setReceivedAt(receivedAt);
+
+        int inserted;
+        try {
+            inserted = webhookEventMapper.insertIgnoreDuplicate(event);
+        } catch (RuntimeException e) {
+            // 落库失败交给飞书重试（不写 Redis 去重标记）
+            log.error("feishu webhook persist failed: eventId={}, eventType={}, error={}",
+                    eventId, eventType, e.getClass().getSimpleName());
+            return FeishuWebhookResult.reject(HttpStatus.INTERNAL_SERVER_ERROR, "persist failed");
+        }
+        if (inserted == 0) {
+            // 数据库唯一索引 uk_webhook_event 判重（事实来源）
+            deduplicator.markHandled(eventId);
+            log.info("feishu webhook duplicate ignored (db): eventId={}, eventType={}", eventId, eventType);
+            return FeishuWebhookResult.success();
+        }
+
+        deduplicator.markHandled(eventId);
+        // 轻量入队；入队失败仍返回 200（事件已以 RECEIVED 落库，避免飞书重推被去重吞掉）
+        try {
+            queue.enqueue(event, tenantKey, appId);
+        } catch (RuntimeException e) {
+            log.error("feishu webhook enqueue failed: eventId={}, webhookEventId={}, error={}",
+                    eventId, event.getId(), e.getClass().getSimpleName());
+        }
+        log.info("feishu webhook accepted: eventId={}, eventType={}, webhookEventId={}",
+                eventId, eventType, event.getId());
+        return FeishuWebhookResult.success();
+    }
+
+    private static String textOrNull(JsonNode node) {
+        return node != null && node.isTextual() ? node.asText() : null;
+    }
+}

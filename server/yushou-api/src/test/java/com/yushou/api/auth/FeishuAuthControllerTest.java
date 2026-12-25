@@ -1,9 +1,11 @@
 package com.yushou.api.auth;
 
+import com.yushou.api.auth.controller.FeishuAuthController;
 import com.yushou.api.auth.dto.FeishuLoginRequest;
 import com.yushou.api.auth.dto.LoginResponse;
 import com.yushou.api.auth.dto.UserProfile;
 import com.yushou.api.auth.service.AuthService;
+import com.yushou.api.auth.service.FeishuAuthService;
 import com.yushou.api.config.FeishuProperties;
 import com.yushou.common.api.ErrorCode;
 import com.yushou.common.exception.BizException;
