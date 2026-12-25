@@ -34,8 +34,10 @@ public class SecurityConfig {
                 .cors(cors -> cors.configurationSource(corsConfigurationSource))
                 .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(auth -> auth
-                        .requestMatchers("/api/auth/**", "/api/health/**").permitAll()
-                        .anyRequest().permitAll()); // TODO(M1): 其余接口接入 JWT 鉴权
+                        // /api/auth/**：登录与 OIDC 回调；/api/health/**：健康检查；
+                        // /api/webhooks/**：飞书事件订阅与卡片回调，不走用户 JWT，由 16.1 的验签/解密保证来源可信
+                        .requestMatchers("/api/auth/**", "/api/health/**", "/api/webhooks/**").permitAll()
+                        .anyRequest().permitAll()); // TODO(M1): 其余接口接入 JWT 鉴权（webhook 由飞书验签负责）
         return http.build();
     }
 

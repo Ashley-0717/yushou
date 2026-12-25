@@ -103,6 +103,9 @@ yushou:
   feishu:
     app-id: ${FEISHU_APP_ID:}
     app-secret: ${FEISHU_APP_SECRET:}
+    # 16.1 事件订阅回调：验签 token 与 Encrypt Key（飞书开放平台配置，环境变量注入）
+    verification-token: ${FEISHU_VERIFICATION_TOKEN:}
+    encrypt-key: ${FEISHU_ENCRYPT_KEY:}
     redirect-uri: ${FEISHU_REDIRECT_URI:http://localhost:8080/api/auth/feishu/callback}
     web-base-url: ${WEB_BASE_URL:http://localhost:5173}
   qwen:
