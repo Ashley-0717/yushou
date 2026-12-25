@@ -31,6 +31,17 @@ public class AdminUserController {
 
     private final AdminUserService service;
 
+    /** ⚠二次验证 + 幂等；受控开通成员并绑定飞书身份（接口设计文档 V1.1 15.2）。 */
+    @PostMapping("/users")
+    @Idempotent
+    @RequirePermissions(AdminCodes.USER_WRITE)
+    public ApiResponse<AdminDtos.AdminUserVO> provision(
+            @RequestHeader(value = ReauthGuard.HEADER, required = false) String reauthToken,
+            @RequestBody AdminRequests.UserProvisionRequest request) {
+        ReauthGuard.require(reauthToken);
+        return ApiResponse.ok(service.provision(request));
+    }
+
     @PostMapping("/organization_syncs")
     @Idempotent
     @RequirePermissions(AdminCodes.USER_WRITE)

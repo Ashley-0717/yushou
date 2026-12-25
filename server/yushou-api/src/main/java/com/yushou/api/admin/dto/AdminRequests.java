@@ -33,6 +33,17 @@ public final class AdminRequests {
         private Integer version;
     }
 
+    /** 15.2 受控开通成员并绑定飞书身份（接口设计文档 V1.1）。 */
+    @Data
+    public static class UserProvisionRequest {
+        private String name;
+        private String deptId;
+        private String email;
+        private String openId;
+        private String unionId;
+        private List<String> roleIds;
+    }
+
     /** 15.2 组织同步。 */
     @Data
     public static class OrganizationSyncRequest {

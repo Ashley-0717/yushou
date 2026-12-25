@@ -10,6 +10,9 @@ import java.util.List;
 /** 15.2 organization, user and permission. */
 public interface AdminUserService {
 
+    /** 15.2 受控开通成员并绑定飞书身份（V1.1）。 */
+    AdminDtos.AdminUserVO provision(AdminRequests.UserProvisionRequest request);
+
     AdminDtos.SyncJobVO syncOrganization(AdminRequests.OrganizationSyncRequest request);
 
     List<AdminDtos.DepartmentVO> departments(String parentId, String keyword);

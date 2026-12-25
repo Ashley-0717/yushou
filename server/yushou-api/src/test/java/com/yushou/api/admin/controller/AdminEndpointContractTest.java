@@ -31,7 +31,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-/** 第十五章 35 端点的路由与统一信封/二次验证契约回归。 */
+/** 第十五章 36 端点的路由与统一信封/二次验证契约回归（接口设计文档 V1.1）。 */
 class AdminEndpointContractTest {
 
     private static final String REAUTH = "X-Reauth-Token";
@@ -129,6 +129,18 @@ class AdminEndpointContractTest {
 
     @Test
     void userAndPermissionEndpoints() throws Exception {
+        users.perform(post("/api/admin/users").contentType(MediaType.APPLICATION_JSON).content(json()))
+                .andExpect(status().isForbidden()).andExpect(jsonPath("$.errorCode").value("A0340"));
+        AdminDtos.AdminUserVO provisioned = new AdminDtos.AdminUserVO();
+        provisioned.setUserId("2002");
+        provisioned.setName("李艳雪");
+        provisioned.setRoleCodes(List.of("EMPLOYEE"));
+        when(userService.provision(any())).thenReturn(provisioned);
+        users.perform(post("/api/admin/users").header(REAUTH, TOKEN)
+                        .contentType(MediaType.APPLICATION_JSON).content(json()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.userId").value("2002"))
+                .andExpect(jsonPath("$.data.roleCodes[0]").value("EMPLOYEE"));
         users.perform(post("/api/admin/organization_syncs").contentType(MediaType.APPLICATION_JSON).content(json()))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.errorCode").value("00000"));
         users.perform(get("/api/admin/departments"))
