@@ -33,6 +33,7 @@ import com.yushou.model.entity.AppUser;
 import com.yushou.mapper.AppUserMapper;
 import com.yushou.api.util.SnowflakeIdGenerator;
 import com.yushou.api.util.TimeFormat;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
@@ -45,6 +46,7 @@ import java.util.Map;
 /**
  * 第五章 认证与用户会话：5.1 登录、5.2 刷新、5.3 登出、5.4 当前用户、5.5 二次验证。
  */
+@Slf4j
 @Service
 public class AuthServiceImpl implements AuthService {
 
@@ -82,6 +84,10 @@ public class AuthServiceImpl implements AuthService {
     @Override
     public LoginResponse login(FeishuLoginRequest request) {
         FeishuIdentity identity = feishuOAuthClient.exchangeCode(request.code().trim(), request.redirectUri().trim());
+        // 诊断日志：仅记录身份定位所需字段，不打印 code / accessToken / secret
+        log.info("feishu login attempt: tenantKey={}, openId={}, unionId={}, email={}, name={}",
+                identity.tenantKey(), identity.openId(), identity.unionId(),
+                maskEmail(identity.email()), identity.name());
         if (!StringUtils.hasText(identity.openId()) || !StringUtils.hasText(identity.tenantKey())) {
             throw new BizException(ErrorCode.FEISHU_AUTH_FAILED, "feishu identity incomplete");
         }
@@ -89,15 +95,18 @@ public class AuthServiceImpl implements AuthService {
                 .eq(Tenant::getFeishuTenantKey, identity.tenantKey())
                 .last("LIMIT 1"));
         if (tenant == null) {
+            log.warn("feishu login tenant not provisioned: tenantKey={}, openId={}", identity.tenantKey(), identity.openId());
             throw new BizException(ErrorCode.SESSION_EXPIRED, "tenant not provisioned for feishu tenant", TIP_ACCOUNT_UNAVAILABLE);
         }
         if (!"ACTIVE".equals(tenant.getStatus())) {
             throw new BizException(ErrorCode.SESSION_EXPIRED, "tenant status is " + tenant.getStatus(), "当前企业已停用或已注销，请联系管理员。");
         }
+        log.info("feishu login tenant resolved: tenantId={}, tenantName={}", tenant.getId(), tenant.getName());
 
         UserIdentity bound = findIdentity(tenant.getId(), identity.openId());
         AppUser user = null;
         if (bound != null) {
+            log.info("feishu login identity matched by openId: tenantId={}, userId={}", tenant.getId(), bound.getUserId());
             user = findUser(tenant.getId(), bound.getUserId());
         } else if (StringUtils.hasText(identity.email())) {
             user = appUserMapper.selectOne(new LambdaQueryWrapper<AppUser>()
@@ -115,9 +124,19 @@ public class AuthServiceImpl implements AuthService {
                 created.setUnionId(identity.unionId() == null ? "" : identity.unionId());
                 identityMapper.insert(created);
                 bound = created;
+                log.info("feishu login identity rebound by email: tenantId={}, userId={}, openId={}",
+                        tenant.getId(), user.getId(), identity.openId());
+            } else {
+                log.warn("feishu login email not bound to any app_user: tenantId={}, email={}",
+                        tenant.getId(), maskEmail(identity.email()));
             }
+        } else {
+            log.warn("feishu login identity not found by openId and email is empty: tenantId={}, openId={}",
+                    tenant.getId(), identity.openId());
         }
         if (user == null) {
+            log.warn("feishu login rejected: user not provisioned in platform, tenantId={}, openId={}, email={}",
+                    tenant.getId(), identity.openId(), maskEmail(identity.email()));
             throw new BizException(ErrorCode.SESSION_EXPIRED, "user not provisioned in platform", TIP_ACCOUNT_UNAVAILABLE);
         }
         if (!"ACTIVE".equals(user.getStatus())) {
@@ -318,5 +337,17 @@ public class AuthServiceImpl implements AuthService {
 
     private String nullToEmpty(String value) {
         return value == null ? "" : value;
+    }
+
+    /** 日志脱敏：保留邮箱首字符与域名，空值显式标记 */
+    private String maskEmail(String email) {
+        if (!StringUtils.hasText(email)) {
+            return "<empty>";
+        }
+        int at = email.indexOf('@');
+        if (at <= 0) {
+            return "<invalid>";
+        }
+        return email.charAt(0) + "***" + email.substring(at);
     }
 }

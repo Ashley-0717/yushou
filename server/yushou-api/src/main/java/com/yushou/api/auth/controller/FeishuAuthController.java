@@ -35,13 +35,15 @@ import java.util.UUID;
  *
  * <p>修复：callback 统一委托 {@link AuthService#login}，由第五章 {@code TokenService.createSession}
  * 签发 sub=数值 userId、tenantId=数值 tenantId、带 jti/sessionVersion 的正式 accessToken，
- * 并纳入 jti 黑名单与 refreshToken 轮换体系。前端拿到的 {@code ?token=} 因此与
+ * 并纳入 jti 黑名单与 refreshToken 轮换体系。回调同时回传 {@code ?refresh_token=} 供前端静默续期。
+ * 前端拿到的 {@code ?token=} 因此与
  * {@code POST /api/auth/feishu_login} 完全等价；已签发的旧令牌由 JwtAuthFilter 的
  * 数值型 claim 门禁与 AuthSessionValidator 明确拒绝（A0202）。</p>
  *
- * <p>注意：/login 授权页仍读 {@code yushou.feishu.*}（FeishuProperties），而正式登录链路
- * 换 code 读 {@code yushou.auth.feishu.*}（AuthProperties.Feishu）。生产切换真实飞书模式时
- * 两套配置的 appId/appSecret/redirectUri 需保持一致。</p>
+ * <p>配置口径：/login 授权页读 {@code yushou.feishu.*}（FeishuProperties），正式登录链路
+ * 换 code 读 {@code yushou.auth.feishu.*}（AuthProperties.Feishu）；两组配置在 application.yml
+ * 中绑定同一批 {@code FEISHU_APP_ID / FEISHU_APP_SECRET / FEISHU_REDIRECT_URI} 环境变量，
+ * 生产只需保证该组环境变量与飞书开放平台登记值一致。</p>
  */
 @Slf4j
 @RestController
@@ -83,16 +85,22 @@ public class FeishuAuthController {
             // 不再自签旧 JWT：统一走第五章 5.1 正式登录，令牌携带数值型 tenantId / userId
             LoginResponse login = authService.login(new FeishuLoginRequest(code, props.getRedirectUri()));
             String token = login.accessToken();
+            String refreshToken = login.refreshToken();
             String name = login.user() == null ? "" : login.user().name();
 
+            // 同时回传 refreshToken：前端在 accessToken 过期后静默调用 POST /api/auth/refresh 续期，
+            // 仅当 refreshToken 也失效（超过 7 天或已吊销）时才引导用户重新飞书登录。
             String target = UriComponentsBuilder.fromUriString(props.getWebBaseUrl())
                     .queryParam("token", token)
+                    .queryParam("refresh_token", refreshToken)
                     .queryParam("name", URLEncoder.encode(name, StandardCharsets.UTF_8))
                     .build().toUriString();
-            log.info("feishu oidc login success via chapter5 auth: name={}", name);
+            log.info("feishu oidc login success via chapter5 auth: userId={}, name={}",
+                    login.user() == null ? "" : login.user().userId(), name);
             return ResponseEntity.status(HttpStatus.FOUND).header("Location", target).build();
         } catch (BizException e) {
-            log.warn("feishu oidc callback failed: {}", e.getMessage());
+            log.warn("feishu oidc callback failed: state={}, errorCode={}, reason={}",
+                    state, e.getErrorCode(), e.getMessage());
             return redirectError(e.getMessage());
         }
     }

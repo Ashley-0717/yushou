@@ -6,8 +6,8 @@ import { api } from '../api/http'
 
 const router = useRouter()
 
-const rawName = ref(localStorage.getItem('yushou_user') || '林晓彤')
-const userName = computed(() => rawName.value)
+const rawName = ref(localStorage.getItem('yushou_user') || '')
+const userName = computed(() => rawName.value || '用户')
 const greeting = computed(() => {
   const h = new Date().getHours()
   if (h < 6) return '凌晨好'
@@ -208,7 +208,7 @@ onMounted(refresh)
           {{ loading ? '请求中…' : '⟳ 刷新工作台数据' }}
         </button>
         <span style="font-size: 11.5px; color: var(--text-3)">
-          {{ live ? '● 已连接后端（6.1 / 6.2）' : '○ 原型数据（后端未连通）' }}
+          {{ live ? '● 已连接后端（6.1 / 6.2）' : '○ 后端连接异常，当前展示原型预览' }}
         </span>
       </div>
     </div>
