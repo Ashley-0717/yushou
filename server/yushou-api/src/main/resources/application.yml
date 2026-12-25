@@ -130,6 +130,12 @@ yushou:
     api-base-url: ${FEISHU_API_BASE_URL:https://open.feishu.cn}
     # 6.1 日历适配器使用的日历 ID（应用为协作者）；为空时真实日历写操作返回 C0201
     calendar-id: ${FEISHU_CALENDAR_ID:}
+    # 16.2 工具网关调用策略：读 5s / 写 10s；仅幂等读重试（指数退避 + 抖动）
+    tool:
+      read-timeout-ms: ${FEISHU_TOOL_READ_TIMEOUT_MS:5000}
+      write-timeout-ms: ${FEISHU_TOOL_WRITE_TIMEOUT_MS:10000}
+      max-read-attempts: ${FEISHU_TOOL_MAX_READ_ATTEMPTS:3}
+      retry-backoff-ms: ${FEISHU_TOOL_RETRY_BACKOFF_MS:40}
   qwen:
     api-key: ${QWEN_API_KEY:}
     base-url: ${QWEN_BASE_URL:https://dashscope.aliyuncs.com/compatible-mode/v1}
