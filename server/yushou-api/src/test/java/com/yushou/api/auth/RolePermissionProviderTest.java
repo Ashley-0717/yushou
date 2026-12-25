@@ -1,6 +1,6 @@
 package com.yushou.api.auth;
 
-import com.yushou.api.auth.service.RolePermissionProvider;
+import com.yushou.api.auth.provider.RolePermissionProvider;
 import com.yushou.api.framework.auth.UserPrincipal;
 import com.yushou.mapper.RoleMapper;
 import org.junit.jupiter.api.Test;

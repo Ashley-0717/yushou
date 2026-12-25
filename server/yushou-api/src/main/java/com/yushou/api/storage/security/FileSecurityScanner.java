@@ -1,4 +1,4 @@
-package com.yushou.api.storage.service;
+package com.yushou.api.storage.security;
 
 /**
  * 文件安全扫描扩展点（接口设计文档 14.1：同步完成病毒/违规内容检测）。

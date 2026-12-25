@@ -1,4 +1,4 @@
-package com.yushou.api.storage.service;
+package com.yushou.api.storage.security;
 
 import org.springframework.stereotype.Component;
 

@@ -1,4 +1,4 @@
-package com.yushou.api.document.service;
+package com.yushou.api.document.model;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
 

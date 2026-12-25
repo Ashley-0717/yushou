@@ -1,4 +1,4 @@
-package com.yushou.api.storage.service;
+package com.yushou.api.storage.support;
 
 import com.yushou.model.entity.FileObject;
 

@@ -16,6 +16,7 @@ import com.yushou.mapper.ExportTaskMapper;
 import com.yushou.mapper.FileObjectMapper;
 import com.yushou.api.storage.model.ExportFormat;
 import com.yushou.api.storage.model.ExportSourceType;
+import com.yushou.api.storage.support.StorageAuthSupport;
 import com.yushou.common.api.ErrorCode;
 import com.yushou.common.api.TraceContext;
 import com.yushou.common.exception.BizException;

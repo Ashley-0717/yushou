@@ -1,4 +1,4 @@
-package com.yushou.api.document.service;
+package com.yushou.api.document.exception;
 
 /**
  * 文档解析失败（格式损坏、加密、解析器异常等），由解析任务捕获并写入 document.parse_error。

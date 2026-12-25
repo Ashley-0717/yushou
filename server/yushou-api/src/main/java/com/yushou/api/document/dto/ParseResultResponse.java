@@ -1,7 +1,7 @@
 package com.yushou.api.document.dto;
 
-import com.yushou.api.document.service.ParseModels.ParseBlock;
-import com.yushou.api.document.service.ParseModels.ParseWarning;
+import com.yushou.api.document.model.ParseModels.ParseBlock;
+import com.yushou.api.document.model.ParseModels.ParseWarning;
 
 import java.util.List;
 

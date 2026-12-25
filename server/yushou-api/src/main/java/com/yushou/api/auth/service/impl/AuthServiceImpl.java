@@ -1,6 +1,6 @@
 package com.yushou.api.auth.service.impl;
 import com.yushou.api.auth.service.AuthService;
-import com.yushou.api.auth.service.FeishuOAuthClient;
+import com.yushou.api.auth.client.FeishuOAuthClient;
 import com.yushou.api.auth.service.TokenService;
 
 import com.yushou.api.framework.auth.AuthContext;
