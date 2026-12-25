@@ -1,6 +1,7 @@
 package com.yushou.api.admin.service;
 
 import com.yushou.api.admin.dto.AdminDtos;
+import com.yushou.api.admin.service.impl.AdminAuditServiceImpl;
 import com.yushou.mapper.AuditLogMapper;
 import com.yushou.api.admin.support.AdminAuditRecorder;
 import com.yushou.api.framework.auth.AuthContext;
@@ -36,7 +37,7 @@ class AdminAuditServiceTest {
     @BeforeEach
     void setUp() {
         mapper = mock(AuditLogMapper.class);
-        service = new AdminAuditService(mapper, mock(AdminAuditRecorder.class));
+        service = new AdminAuditServiceImpl(mapper, mock(AdminAuditRecorder.class));
         AuthContext.set(new UserPrincipal(USER, TENANT, "d-1", "审计员", "audit@example.com",
                 Set.of("AUDITOR"), Set.of(), 0));
     }
