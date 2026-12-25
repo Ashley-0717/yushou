@@ -42,10 +42,12 @@ import java.util.regex.Pattern;
  * 10.7 生成会议纪要的任务场景处理器（Step 6.3）。
  *
  * <p>匹配 {@code scene=MEETING_MINUTES} 且 {@code input.operation=GENERATE_MINUTES}：
- * 读取 10.4 产出的 {@code transcript_segment}，用本地规则抽取要点/决议/待办，
- * 写入 {@code meeting_minute}（version+1、状态回 DRAFT）与 {@code meeting_minute_version}
- * （change_type=AI_GENERATED），并把草稿作为 {@code message.delta} 事件写入任务事件流
- * （供 13.6 SSE 流式展示）；完成后 {@code meeting.status=MINUTES_READY}。</p>
+ * 读取 10.4 产出的 {@code transcript_segment}，优先调用 {@link MeetingMinutesModelGenerator}
+ * （配置了 Qwen API Key 时经 {@code QwenService} 生成结构化纪要），未配置/调用失败/结果不可解析时
+ * 回退到本地规则抽取要点/决议/待办；写入 {@code meeting_minute}（version+1、状态回 DRAFT）与
+ * {@code meeting_minute_version}（change_type=AI_GENERATED），并把草稿作为 {@code message.delta}
+ * 事件写入任务事件流（供 13.6 SSE 流式展示）；完成后 {@code meeting.status=MINUTES_READY}。</p>
+ * 任务结果 {@code outputRefs.generateMode} 标识本次生成方式：{@code QWEN} 或 {@code RULE}。
  */
 @Component
 public class MeetingMinutesHandler implements TaskSceneHandler {
@@ -93,6 +95,7 @@ public class MeetingMinutesHandler implements TaskSceneHandler {
     private final MeetingMinuteVersionMapper minuteVersionMapper;
     private final TaskExecutionService taskExecution;
     private final ObjectMapper objectMapper;
+    private final MeetingMinutesModelGenerator modelGenerator;
 
     public MeetingMinutesHandler(MeetingMapper meetingMapper,
                                  MeetingTranscriptionMapper transcriptionMapper,
@@ -100,7 +103,8 @@ public class MeetingMinutesHandler implements TaskSceneHandler {
                                  MeetingMinuteMapper minuteMapper,
                                  MeetingMinuteVersionMapper minuteVersionMapper,
                                  TaskExecutionService taskExecution,
-                                 ObjectMapper objectMapper) {
+                                 ObjectMapper objectMapper,
+                                 MeetingMinutesModelGenerator modelGenerator) {
         this.meetingMapper = meetingMapper;
         this.transcriptionMapper = transcriptionMapper;
         this.segmentMapper = segmentMapper;
@@ -108,6 +112,7 @@ public class MeetingMinutesHandler implements TaskSceneHandler {
         this.minuteVersionMapper = minuteVersionMapper;
         this.taskExecution = taskExecution;
         this.objectMapper = objectMapper;
+        this.modelGenerator = modelGenerator;
     }
 
     @Override
@@ -153,44 +158,20 @@ public class MeetingMinutesHandler implements TaskSceneHandler {
             if (segments == null || segments.isEmpty()) {
                 throw new BizException(ErrorCode.STATE_CONFLICT, "transcript is empty, cannot generate minutes");
             }
-            List<String> keyPoints = new ArrayList<>();
-            List<Map<String, Object>> resolutions = new ArrayList<>();
-            List<Map<String, Object>> actionItems = new ArrayList<>();
-            Set<String> seenTitles = new LinkedHashSet<>();
-            for (TranscriptSegment segment : segments) {
-                String text = nullToEmpty(segment.getText());
-                String firstSentence = "";
-                for (String sentence : splitSentences(text)) {
-                    if (firstSentence.isEmpty()) {
-                        firstSentence = sentence;
-                    }
-                    String segmentId = segment.getId() == null ? "" : String.valueOf(segment.getId());
-                    if (RESOLUTION_PATTERN.matcher(sentence).find()
-                            && resolutions.size() < MAX_RESOLUTIONS) {
-                        resolutions.add(resolution(sentence, segmentId));
-                    }
-                    if (ACTION_PATTERN.matcher(sentence).find()
-                            && actionItems.size() < MAX_ACTION_ITEMS) {
-                        Map<String, Object> item = actionItem(sentence, segmentId, now);
-                        String titleKey = String.valueOf(item.get("title")).toLowerCase(Locale.ROOT);
-                        if (seenTitles.add(titleKey)) {
-                            actionItems.add(item);
-                        }
-                    }
-                }
-                if (!firstSentence.isEmpty() && keyPoints.size() < MAX_KEY_POINTS) {
-                    addKeyPoint(keyPoints, truncate(firstSentence, 120));
-                }
+            MeetingMinutesModelGenerator.Draft draft = modelGenerator == null ? null
+                    : modelGenerator.generate(meeting.getTitle(), instruction, segments, now);
+            String generateMode = "QWEN";
+            if (draft == null) {
+                draft = ruleDraft(meeting, segments, instruction, now);
+                generateMode = "RULE";
             }
-            if (keyPoints.isEmpty()) {
-                addKeyPoint(keyPoints, truncate(nullToEmpty(segments.get(0).getText()), 120));
-            }
-
-            String summary = "本次会议围绕《" + nullToEmpty(meeting.getTitle()) + "》展开，共转写 "
-                    + segments.size() + " 段发言，形成 " + keyPoints.size() + " 条要点、"
-                    + resolutions.size() + " 条决议、" + actionItems.size() + " 项待办。";
-            if (StringUtils.hasText(instruction)) {
-                summary += "补充要求：" + truncate(instruction, 100);
+            List<String> keyPoints = draft.keyPoints();
+            List<Map<String, Object>> resolutions = draft.resolutions();
+            List<Map<String, Object>> actionItems = draft.actionItems();
+            String summary = draft.summary();
+            if (!StringUtils.hasText(summary)) {
+                summary = defaultSummary(meeting, segments.size(), keyPoints.size(),
+                        resolutions.size(), actionItems.size(), instruction);
             }
 
             // 流式草稿：通过 message.delta 写入任务事件流（13.6 SSE 推送）
@@ -223,8 +204,8 @@ public class MeetingMinutesHandler implements TaskSceneHandler {
             minuteVersionMapper.insertVersion(version);
 
             meetingMapper.updateStatus(meetingId, tenantId, "MINUTES_READY", "{}");
-            log.info("meeting minutes task completed, meetingId={}, minutesId={}, version={}",
-                    meetingId, minutesId, newVersion);
+            log.info("meeting minutes task completed, meetingId={}, minutesId={}, version={}, mode={}",
+                    meetingId, minutesId, newVersion, generateMode);
 
             Map<String, Object> refs = new LinkedHashMap<>();
             refs.put("meetingId", String.valueOf(meetingId));
@@ -233,6 +214,10 @@ public class MeetingMinutesHandler implements TaskSceneHandler {
             refs.put("keyPointCount", keyPoints.size());
             refs.put("resolutionCount", resolutions.size());
             refs.put("actionItemCount", actionItems.size());
+            refs.put("generateMode", generateMode);
+            if ("QWEN".equals(generateMode) && StringUtils.hasText(draft.model())) {
+                refs.put("model", draft.model());
+            }
             return new Result(summary, refs);
         } catch (RuntimeException e) {
             markFailed(meetingId, tenantId, minutesId, e);
@@ -241,6 +226,60 @@ public class MeetingMinutesHandler implements TaskSceneHandler {
             markFailed(meetingId, tenantId, minutesId, e);
             throw new BizException(ErrorCode.INTERNAL_ERROR, "minutes generation failed: " + e.getMessage());
         }
+    }
+
+    // ===================================================================== 规则抽取（模型不可用时回退）
+
+    private MeetingMinutesModelGenerator.Draft ruleDraft(Meeting meeting,
+                                                         List<TranscriptSegment> segments,
+                                                         String instruction,
+                                                         LocalDateTime now) {
+        List<String> keyPoints = new ArrayList<>();
+        List<Map<String, Object>> resolutions = new ArrayList<>();
+        List<Map<String, Object>> actionItems = new ArrayList<>();
+        Set<String> seenTitles = new LinkedHashSet<>();
+        for (TranscriptSegment segment : segments) {
+            String text = nullToEmpty(segment.getText());
+            String firstSentence = "";
+            for (String sentence : splitSentences(text)) {
+                if (firstSentence.isEmpty()) {
+                    firstSentence = sentence;
+                }
+                String segmentId = segment.getId() == null ? "" : String.valueOf(segment.getId());
+                if (RESOLUTION_PATTERN.matcher(sentence).find()
+                        && resolutions.size() < MAX_RESOLUTIONS) {
+                    resolutions.add(resolution(sentence, segmentId));
+                }
+                if (ACTION_PATTERN.matcher(sentence).find()
+                        && actionItems.size() < MAX_ACTION_ITEMS) {
+                    Map<String, Object> item = actionItem(sentence, segmentId, now);
+                    String titleKey = String.valueOf(item.get("title")).toLowerCase(Locale.ROOT);
+                    if (seenTitles.add(titleKey)) {
+                        actionItems.add(item);
+                    }
+                }
+            }
+            if (!firstSentence.isEmpty() && keyPoints.size() < MAX_KEY_POINTS) {
+                addKeyPoint(keyPoints, truncate(firstSentence, 120));
+            }
+        }
+        if (keyPoints.isEmpty()) {
+            addKeyPoint(keyPoints, truncate(nullToEmpty(segments.get(0).getText()), 120));
+        }
+        String summary = defaultSummary(meeting, segments.size(), keyPoints.size(),
+                resolutions.size(), actionItems.size(), instruction);
+        return new MeetingMinutesModelGenerator.Draft(summary, keyPoints, resolutions, actionItems, "");
+    }
+
+    private static String defaultSummary(Meeting meeting, int segmentCount, int keyPointCount,
+                                         int resolutionCount, int actionItemCount, String instruction) {
+        String summary = "本次会议围绕《" + nullToEmpty(meeting.getTitle()) + "》展开，共转写 "
+                + segmentCount + " 段发言，形成 " + keyPointCount + " 条要点、"
+                + resolutionCount + " 条决议、" + actionItemCount + " 项待办。";
+        if (StringUtils.hasText(instruction)) {
+            summary += "补充要求：" + truncate(instruction, 100);
+        }
+        return summary;
     }
 
     private void appendDeltas(Context context, long minutesId, String summary, List<String> keyPoints) {

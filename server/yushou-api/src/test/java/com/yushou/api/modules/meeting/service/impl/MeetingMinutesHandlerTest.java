@@ -20,6 +20,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 
+import java.time.LocalDateTime;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -29,6 +30,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
@@ -58,6 +60,7 @@ class MeetingMinutesHandlerTest {
     private MeetingMinuteVersionMapper versionMapper;
     private TaskExecutionService taskExecution;
     private ObjectMapper objectMapper;
+    private MeetingMinutesModelGenerator modelGenerator;
     private MeetingMinutesHandler handler;
 
     @BeforeEach
@@ -69,8 +72,9 @@ class MeetingMinutesHandlerTest {
         versionMapper = mock(MeetingMinuteVersionMapper.class);
         taskExecution = mock(TaskExecutionService.class);
         objectMapper = new ObjectMapper();
+        modelGenerator = mock(MeetingMinutesModelGenerator.class);
         handler = new MeetingMinutesHandler(meetingMapper, transcriptionMapper, segmentMapper,
-                minuteMapper, versionMapper, taskExecution, objectMapper);
+                minuteMapper, versionMapper, taskExecution, objectMapper, modelGenerator);
     }
 
     private TaskSceneHandler.Context context() {
@@ -201,7 +205,79 @@ class MeetingMinutesHandlerTest {
                 .containsEntry("version", 1)
                 .containsEntry("keyPointCount", 3)
                 .containsEntry("resolutionCount", 1)
-                .containsEntry("actionItemCount", 2);
+                .containsEntry("actionItemCount", 2)
+                .containsEntry("generateMode", "RULE")
+                .doesNotContainKey("model");
+    }
+
+    @Test
+    void usesModelDraftWhenQwenAvailableAndReportsGenerateMode() throws Exception {
+        stubBasics();
+        List<String> keyPoints = List.of("模型要点一", "模型要点二");
+        List<Map<String, Object>> resolutions = List.of(Map.of(
+                "resolutionId", "", "content", "模型决议", "sourceSegmentId", "102", "pendingConfirm", false));
+        Map<String, Object> action = new LinkedHashMap<>();
+        action.put("actionItemId", "");
+        action.put("title", "模型待办");
+        action.put("description", "模型待办说明");
+        action.put("ownerId", "");
+        action.put("ownerName", "李四");
+        action.put("ownerPending", false);
+        action.put("dueTime", "2026-12-26 09:00:00");
+        action.put("duePending", false);
+        action.put("priority", "HIGH");
+        action.put("sourceSegmentId", "103");
+        action.put("confirmed", false);
+        when(modelGenerator.generate(eq("产品评审会"), eq("突出发布风险"), anyList(), any(LocalDateTime.class)))
+                .thenReturn(new MeetingMinutesModelGenerator.Draft(
+                        "模型生成的会议摘要", keyPoints, resolutions, List.of(action), "qwen-plus"));
+        when(minuteMapper.finishGeneration(eq(MINUTES_ID), eq(TENANT_ID), anyString(), anyString(),
+                anyString(), anyString(), eq(0))).thenReturn(1);
+
+        TaskSceneHandler.Result result = handler.handle(context());
+
+        verify(minuteMapper).finishGeneration(eq(MINUTES_ID), eq(TENANT_ID),
+                eq("模型生成的会议摘要"),
+                eq(objectMapper.writeValueAsString(keyPoints)),
+                anyString(), anyString(), eq(0));
+        ArgumentCaptor<String> actionItemsCaptor = ArgumentCaptor.forClass(String.class);
+        verify(minuteMapper).finishGeneration(anyLong(), anyLong(), anyString(), anyString(),
+                anyString(), actionItemsCaptor.capture(), anyInt());
+        List<Map<String, Object>> actionItems = objectMapper.readValue(actionItemsCaptor.getValue(),
+                new TypeReference<>() {
+                });
+        assertThat(actionItems).hasSize(1);
+        assertThat(actionItems.get(0)).containsEntry("title", "模型待办").containsEntry("ownerName", "李四")
+                .containsEntry("priority", "HIGH").containsEntry("sourceSegmentId", "103");
+
+        verify(versionMapper).insertVersion(any(MeetingMinuteVersion.class));
+        verify(meetingMapper).updateStatus(MEETING_ID, TENANT_ID, "MINUTES_READY", "{}");
+        assertThat(result.summary()).isEqualTo("模型生成的会议摘要");
+        assertThat(result.outputRefs())
+                .containsEntry("keyPointCount", 2)
+                .containsEntry("resolutionCount", 1)
+                .containsEntry("actionItemCount", 1)
+                .containsEntry("generateMode", "QWEN")
+                .containsEntry("model", "qwen-plus");
+    }
+
+    @Test
+    void modelDraftWithoutSummaryUsesDefaultSummary() throws Exception {
+        stubBasics();
+        List<Map<String, Object>> emptyResolutions = List.of();
+        List<Map<String, Object>> emptyActionItems = List.of();
+        when(modelGenerator.generate(anyString(), anyString(), anyList(), any(LocalDateTime.class)))
+                .thenReturn(new MeetingMinutesModelGenerator.Draft(
+                        "  ", List.of("模型要点一"), emptyResolutions, emptyActionItems, "qwen-plus"));
+        when(minuteMapper.finishGeneration(eq(MINUTES_ID), eq(TENANT_ID), anyString(), anyString(),
+                anyString(), anyString(), eq(0))).thenReturn(1);
+
+        TaskSceneHandler.Result result = handler.handle(context());
+
+        assertThat(result.summary()).contains("本次会议围绕《产品评审会》展开")
+                .contains("形成 1 条要点、0 条决议、0 项待办")
+                .contains("补充要求：突出发布风险");
+        assertThat(result.outputRefs()).containsEntry("generateMode", "QWEN");
     }
 
     @Test
