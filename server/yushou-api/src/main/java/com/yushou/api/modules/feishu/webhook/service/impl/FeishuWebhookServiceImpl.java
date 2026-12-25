@@ -34,8 +34,9 @@ import java.util.Objects;
 /**
  * 16.1 飞书回调接入层实现（接口设计文档 2.12 / 16.1，任务清单 WP4 4.1）。
  *
- * <p>处理链路：验签（X-Lark 头 + encryptKey）→ 300 秒时间窗 → 可选 AES 解密 {@code {"encrypt":"..."}}
- * → {@code url_verification} 直接回 challenge → 事件 v2 信封解析（schema/header.event_id/event_type）
+ * <p>处理链路：解析原始报文并可选 AES 解密 {@code {"encrypt":"..."}} → {@code url_verification}
+ * 走 verification_token 常量时间比对直接回 challenge（飞书后台该请求不带 X-Lark 签名头）；
+ * 其余业务事件严格走 300 秒时间窗 → X-Lark 验签（SHA-256）→ 事件 v2 信封解析（schema/header.event_id/event_type）
  * → Redis 24h 去重（加速）→ {@code webhook_event} 落库 RECEIVED（{@code ON CONFLICT DO NOTHING} 判重）
  * → Redis Streams {@code yushou:webhook:events} 入队 → 200 {@code {"code":0,"msg":"success"}}。</p>
  *
@@ -77,15 +78,6 @@ public class FeishuWebhookServiceImpl implements FeishuWebhookService {
             log.error("feishu webhook rejected: encrypt key is not configured");
             return FeishuWebhookResult.reject(HttpStatus.SERVICE_UNAVAILABLE, "webhook not configured");
         }
-        long nowEpochSeconds = Instant.now().getEpochSecond();
-        if (!crypto.isTimestampValid(timestamp, nowEpochSeconds)) {
-            log.warn("feishu webhook rejected: timestamp missing or outside 300s window");
-            return FeishuWebhookResult.reject(HttpStatus.UNAUTHORIZED, "invalid timestamp");
-        }
-        if (!crypto.verifySignature(timestamp, nonce, signature, rawBody)) {
-            log.warn("feishu webhook rejected: signature mismatch");
-            return FeishuWebhookResult.reject(HttpStatus.UNAUTHORIZED, "invalid signature");
-        }
         if (!StringUtils.hasText(rawBody)) {
             return FeishuWebhookResult.reject(HttpStatus.BAD_REQUEST, "empty body");
         }
@@ -125,24 +117,38 @@ public class FeishuWebhookServiceImpl implements FeishuWebhookService {
             }
         }
 
-        // ① URL 验证：验签通过后直接返回 {"challenge":"..."}
+        // ① URL 验证：飞书后台真实 url_verification 请求不携带 X-Lark-Timestamp/Signature 头，
+        // 必须先解密报文识别类型，并以 verification_token 强校验（AES 密钥/常量时间比对）后直接返回 challenge。
         if (URL_VERIFICATION.equals(textOrNull(root.get(FIELD_TYPE)))) {
             return handleUrlVerification(root);
         }
-        // ② 事件 v2 信封：schema=2.0 + header.event_id/event_type
+
+        // ② 业务事件与卡片回调：严格 300 秒时间窗 + X-Lark 签名验证（基于原始未解密报文）
+        long nowEpochSeconds = Instant.now().getEpochSecond();
+        if (!crypto.isTimestampValid(timestamp, nowEpochSeconds)) {
+            log.warn("feishu webhook rejected: timestamp missing or outside 300s window");
+            return FeishuWebhookResult.reject(HttpStatus.UNAUTHORIZED, "invalid timestamp");
+        }
+        if (!crypto.verifySignature(timestamp, nonce, signature, rawBody)) {
+            log.warn("feishu webhook rejected: signature mismatch");
+            return FeishuWebhookResult.reject(HttpStatus.UNAUTHORIZED, "invalid signature");
+        }
+        // ③ 事件 v2 信封：schema=2.0 + header.event_id/event_type
         return handleEvent(root);
     }
 
     private FeishuWebhookResult handleUrlVerification(JsonNode root) {
         String expectedToken = feishuProperties.getVerificationToken();
-        if (StringUtils.hasText(expectedToken)) {
-            String providedToken = textOrNull(root.get("token"));
-            if (providedToken == null
-                    || !MessageDigest.isEqual(expectedToken.getBytes(StandardCharsets.UTF_8),
-                    providedToken.getBytes(StandardCharsets.UTF_8))) {
-                log.warn("feishu url_verification rejected: verification token mismatch");
-                return FeishuWebhookResult.reject(HttpStatus.UNAUTHORIZED, "invalid token");
-            }
+        if (!StringUtils.hasText(expectedToken)) {
+            log.error("feishu url_verification rejected: verification token is not configured");
+            return FeishuWebhookResult.reject(HttpStatus.SERVICE_UNAVAILABLE, "webhook token not configured");
+        }
+        String providedToken = textOrNull(root.get("token"));
+        if (providedToken == null
+                || !MessageDigest.isEqual(expectedToken.getBytes(StandardCharsets.UTF_8),
+                providedToken.getBytes(StandardCharsets.UTF_8))) {
+            log.warn("feishu url_verification rejected: verification token mismatch");
+            return FeishuWebhookResult.reject(HttpStatus.UNAUTHORIZED, "invalid token");
         }
         String challenge = textOrNull(root.get("challenge"));
         if (!StringUtils.hasText(challenge)) {

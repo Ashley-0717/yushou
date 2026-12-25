@@ -166,6 +166,38 @@ class FeishuWebhookServiceTest {
     }
 
     @Test
+    void urlVerificationFromOpenPlatformWithoutSignatureHeadersIsAccepted() {
+        String plain = "{\"challenge\":\"ch_plain_1\",\"token\":\"" + VERIFICATION_TOKEN
+                + "\",\"type\":\"url_verification\"}";
+        FeishuWebhookResult r1 = service.handle(null, null, null, plain);
+        assertThat(r1.status().value()).isEqualTo(200);
+        assertThat(r1.body()).containsEntry("challenge", "ch_plain_1");
+
+        String inner = "{\"challenge\":\"ch_enc_2\",\"token\":\"" + VERIFICATION_TOKEN
+                + "\",\"type\":\"url_verification\"}";
+        String encryptedBody = "{\"encrypt\":\"" + encrypt(ENCRYPT_KEY, inner) + "\"}";
+        FeishuWebhookResult r2 = service.handle(null, null, null, encryptedBody);
+        assertThat(r2.status().value()).isEqualTo(200);
+        assertThat(r2.body()).containsEntry("challenge", "ch_enc_2");
+        verifyNoInteractions(mapper, queue);
+
+        String wrongToken = "{\"challenge\":\"ch_bad\",\"token\":\"wrong\",\"type\":\"url_verification\"}";
+        assertThat(service.handle(null, null, null, wrongToken).status().value()).isEqualTo(401);
+
+        properties.setVerificationToken("");
+        assertThat(service.handle(null, null, null, plain).status().value()).isEqualTo(503);
+    }
+
+    @Test
+    void businessEventWithoutTimestampOrSignatureStillRejected401() {
+        String body = "{\"schema\":\"2.0\",\"header\":{\"event_id\":\"evt_nosign\",\"event_type\":\"im.message.receive_v1\"}}";
+        FeishuWebhookResult result = service.handle(null, null, null, body);
+        assertThat(result.status().value()).isEqualTo(401);
+        assertThat(service.handle("9999999999", "n", "bad", body).status().value()).isEqualTo(401);
+        verifyNoInteractions(mapper, queue);
+    }
+
+    @Test
     void urlVerificationTokenMismatchIsRejected() {
         String body = "{\"challenge\":\"3e8b1d\",\"token\":\"wrong-token\",\"type\":\"url_verification\"}";
 
