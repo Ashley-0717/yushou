@@ -1,4 +1,4 @@
-package com.yushou.api.auth;
+package com.yushou.api.auth.controller;
 
 import com.yushou.api.auth.dto.FeishuLoginRequest;
 import com.yushou.api.auth.dto.LoginResponse;

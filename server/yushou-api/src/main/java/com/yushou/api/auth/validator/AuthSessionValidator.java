@@ -1,4 +1,4 @@
-package com.yushou.api.auth;
+package com.yushou.api.auth.validator;
 
 import com.yushou.api.auth.service.AuthService;
 import com.yushou.api.auth.service.TokenService;
