@@ -165,7 +165,7 @@ public class WorkItemServiceImpl implements WorkItemService {
         }
         int pageNum = query.clampPageNum(total);
         long offset = (long) (pageNum - 1) * pageSize;
-        List<WorkItem> rows = workItemMapper.selectList(tenantId, view, userId, deptId, statuses, priority,
+        List<WorkItem> rows = workItemMapper.selectWorkItemList(tenantId, view, userId, deptId, statuses, priority,
                 ownerId, dueBefore, keyword, sortBy, sortOrder, pageSize, offset);
         List<WorkItemVO> list = new ArrayList<>();
         if (rows != null) {
