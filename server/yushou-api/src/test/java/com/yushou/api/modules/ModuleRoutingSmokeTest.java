@@ -28,8 +28,12 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * 完整应用上下文路由冒烟：验证 B3 Controller 在真实 Security/JWT/权限拦截器/幂等切面下可达，
  * 未实现接口返回统一信封 B0201；无令牌 401、缺权限 403、写接口缺 Idempotency-Key 400。
  */
-// 主线已将 Flyway 默认开启（FLYWAY_ENABLED:true），本冒烟测试不依赖数据库，显式关闭迁移避免连接本地 PG
-@SpringBootTest(properties = {"spring.flyway.enabled=false"})
+// 主线已将 Flyway 默认开启（FLYWAY_ENABLED:true），本冒烟测试不依赖数据库，显式关闭迁移避免连接本地 PG；
+// 飞书回调密钥给测试占位值，避免依赖本机/CI 环境变量，使 webhook 路由断言稳定
+@SpringBootTest(properties = {
+        "spring.flyway.enabled=false",
+        "yushou.feishu.encrypt-key=test-encrypt-key",
+        "yushou.feishu.verification-token=test-verification-token"})
 @AutoConfigureMockMvc
 class ModuleRoutingSmokeTest {
 
@@ -116,10 +120,14 @@ class ModuleRoutingSmokeTest {
 
     @Test
     void webhookPathIsNotBlockedByJwtAuthentication() throws Exception {
-        // Step 2 才实现 webhook 控制器，当前应为 404（资源不存在）而不是 401/403
+        // Step 2 已实现 16.1 Controller：/api/webhooks/** 不走用户 JWT，缺少 X-Lark 签名头由回调控制器
+        // 直接返回飞书协议 JSON 401（非 JWT 的 A0201 统一信封）
         mockMvc.perform(post("/api/webhooks/feishu/events")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{}"))
-                .andExpect(status().isNotFound());
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value(401))
+                .andExpect(jsonPath("$.msg").value("invalid timestamp"))
+                .andExpect(jsonPath("$.errorCode").doesNotExist());
     }
 }
