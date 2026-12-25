@@ -5,9 +5,6 @@ import com.yushou.api.framework.idempotency.Idempotent;
 import com.yushou.api.modules.meeting.controller.MeetingController;
 import com.yushou.api.modules.schedule.controller.ScheduleController;
 import com.yushou.api.modules.workitem.controller.WorkItemController;
-import com.yushou.api.modules.workitem.service.WorkItemService;
-import com.yushou.api.modules.workitem.service.impl.WorkItemServiceImpl;
-import com.yushou.common.exception.BizException;
 import org.junit.jupiter.api.Test;
 import org.springframework.core.annotation.AnnotatedElementUtils;
 import org.springframework.http.HttpStatus;
@@ -15,23 +12,20 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestMethod;
 import org.springframework.web.bind.annotation.ResponseStatus;
 
-import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
-import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.catchThrowable;
 
 /**
  * Step 1 契约骨架守卫：31 个路由与文档逐一对齐；写接口必带 @Idempotent 与 manage 权限；
  * 读接口只有 read 权限；8 个异步/确认接口标注 202。
  *
- * <p>Step 3 已落地会议纪要、Step 4 已落地日程管理（均为真实实现，不再抛 B0201），因此这里只校验
- * 尚未实现（Step 5）的 11 个待办方法与 WorkItemServiceImpl 占位实现。</p>
+ * <p>Step 3 会议纪要、Step 4 日程管理、Step 5 任务协同均已落地为真实实现（不再有 B0201 占位方法），
+ * 因此本测试只保留路由/权限/幂等/202 规则守护。</p>
  */
 class ContractSkeletonTest {
 
@@ -139,35 +133,5 @@ class ContractSkeletonTest {
         expected.addAll(SCHEDULE_ENDPOINTS);
         expected.addAll(WORK_ITEM_ENDPOINTS);
         assertThat(all).containsExactlyInAnyOrderElementsOf(expected);
-    }
-
-    @Test
-    void unimplementedServiceStubsRejectEveryCallWithExplicitNotImplementedError() {
-        // 会议纪要（10.1~10.11）已在 Step 3 实现、日程管理（11.1~11.9）已在 Step 4 实现，不再列入占位校验
-        Map<Class<?>, Object> stubs = new LinkedHashMap<>();
-        stubs.put(WorkItemService.class, new WorkItemServiceImpl());
-
-        int checked = 0;
-        for (Map.Entry<Class<?>, Object> entry : stubs.entrySet()) {
-            Class<?> serviceInterface = entry.getKey();
-            Object stub = entry.getValue();
-            List<Method> methods = List.of(serviceInterface.getMethods());
-            assertThat(methods).isNotEmpty();
-            for (Method method : methods) {
-                Object[] args = new Object[method.getParameterCount()];
-                Throwable thrown = catchThrowable(() -> method.invoke(stub, args));
-                assertThat(thrown)
-                        .as("%s.%s should throw", serviceInterface.getSimpleName(), method.getName())
-                        .isInstanceOf(InvocationTargetException.class);
-                Throwable cause = thrown.getCause();
-                assertThat(cause).isInstanceOf(BizException.class);
-                BizException biz = (BizException) cause;
-                assertThat(biz.getErrorCode()).isEqualTo("B0201");
-                assertThat(biz.getHttpStatus()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
-                assertThat(biz.getMessage()).startsWith("not implemented yet: ");
-                checked++;
-            }
-        }
-        assertThat(checked).isEqualTo(11);
     }
 }
