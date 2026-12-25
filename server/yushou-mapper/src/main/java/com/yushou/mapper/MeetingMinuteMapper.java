@@ -54,6 +54,48 @@ public interface MeetingMinuteMapper extends BaseMapper<MeetingMinute> {
                        @Param("templateId") Long templateId);
 
     /**
+     * 10.7 异步生成完成：写入结构化纪要并 version+1、状态回到 DRAFT（保留原确认信息清空）。
+     * 返回 0 表示生成期间版本已变化（A0430）。
+     */
+    @Update("""
+            UPDATE meeting_minute
+               SET summary = #{summary},
+                   key_points = CAST(#{keyPoints} AS jsonb),
+                   resolutions = CAST(#{resolutions} AS jsonb),
+                   action_items = CAST(#{actionItems} AS jsonb),
+                   status = 'DRAFT',
+                   confirmed_by = NULL,
+                   confirmed_by_name = '',
+                   confirmed_at = NULL,
+                   last_generated_at = now(),
+                   version = version + 1,
+                   updated_at = now()
+             WHERE id = #{id} AND tenant_id = #{tenantId} AND version = #{expectedVersion}
+            """)
+    int finishGeneration(@Param("id") long id,
+                         @Param("tenantId") long tenantId,
+                         @Param("summary") String summary,
+                         @Param("keyPoints") String keyPoints,
+                         @Param("resolutions") String resolutions,
+                         @Param("actionItems") String actionItems,
+                         @Param("expectedVersion") int expectedVersion);
+
+    /** 10.11 确认执行成功：纪要置 CONFIRMED 并回写确认人/确认时间。 */
+    @Update("""
+            UPDATE meeting_minute
+               SET status = 'CONFIRMED',
+                   confirmed_by = #{confirmedBy},
+                   confirmed_by_name = #{confirmedByName},
+                   confirmed_at = #{confirmedAt,jdbcType=TIMESTAMP},
+                   updated_at = now()
+             WHERE id = #{id} AND tenant_id = #{tenantId}
+            """)
+    int markConfirmed(@Param("id") long id, @Param("tenantId") long tenantId,
+                      @Param("confirmedBy") Long confirmedBy,
+                      @Param("confirmedByName") String confirmedByName,
+                      @Param("confirmedAt") OffsetDateTime confirmedAt);
+
+    /**
      * 10.9 编辑纪要：乐观锁更新（version 匹配才更新并把 version+1），返回 0 表示版本冲突 A0430。
      */
     @Update("""

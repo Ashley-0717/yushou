@@ -174,8 +174,20 @@ public interface WorkItemMapper extends BaseMapper<WorkItem> {
             """)
     int updateWithVersion(@Param("w") WorkItem item, @Param("expectedVersion") int expectedVersion);
 
-    /** 12.8 逻辑删除（幂等：已删除行保留原 deleted_at）。 */
+    /** 12.11 确认执行回写飞书任务 ID 与同步状态（不改业务字段与 version，避免干扰用户编辑的乐观锁）。 */
     @Update("""
+            UPDATE work_item
+               SET external_task_id = #{externalTaskId},
+                   sync_status = #{syncStatus},
+                   updated_at = #{now,jdbcType=TIMESTAMP}
+             WHERE id = #{id} AND tenant_id = #{tenantId} AND deleted_at IS NULL
+            """)
+    int updateSyncResult(@Param("id") long id, @Param("tenantId") long tenantId,
+                         @Param("externalTaskId") String externalTaskId,
+                         @Param("syncStatus") String syncStatus,
+                         @Param("now") OffsetDateTime now);
+
+    /** 12.8 逻辑删除（幂等：已删除行保留原 deleted_at）。 */    @Update("""
             UPDATE work_item
                SET deleted_at = COALESCE(deleted_at, #{now,jdbcType=TIMESTAMP}),
                    updated_at = #{now,jdbcType=TIMESTAMP}

@@ -2,6 +2,7 @@ package com.yushou.mapper;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.yushou.model.entity.TranscriptSegment;
+import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
@@ -30,6 +31,17 @@ public interface TranscriptSegmentMapper extends BaseMapper<TranscriptSegment> {
     TranscriptSegment selectInTranscription(@Param("tenantId") long tenantId,
                                             @Param("transcriptionId") long transcriptionId,
                                             @Param("id") long id);
+
+    /** 10.4 异步执行成功：写入转写片段。 */
+    @Insert("""
+            INSERT INTO transcript_segment
+              (id, tenant_id, transcription_id, seq, start_ms, end_ms, speaker_id, speaker_name,
+               text, confidence, created_at, updated_at)
+            VALUES
+              (#{s.id}, #{s.tenantId}, #{s.transcriptionId}, #{s.seq}, #{s.startMs}, #{s.endMs},
+               #{s.speakerId}, #{s.speakerName}, #{s.text}, #{s.confidence}, now(), now())
+            """)
+    int insertSegment(@Param("s") TranscriptSegment segment);
 
     /** 10.6 按说话人整体改名：返回实际发生变化的片段数。 */
     @Update("""

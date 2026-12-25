@@ -53,4 +53,39 @@ public interface MeetingTranscriptionMapper extends BaseMapper<MeetingTranscript
              WHERE id = #{id} AND tenant_id = #{tenantId}
             """)
     int updateSpeakers(@Param("id") long id, @Param("tenantId") long tenantId, @Param("speakers") String speakers);
+
+    /** 10.4 异步执行：进入转写中。 */
+    @Update("""
+            UPDATE meeting_transcription
+               SET status = 'PROCESSING', progress = #{progress}, updated_at = now()
+             WHERE id = #{id} AND tenant_id = #{tenantId}
+            """)
+    int markProcessing(@Param("id") long id, @Param("tenantId") long tenantId, @Param("progress") int progress);
+
+    /** 10.4 异步执行成功：回写语言、时长、说话人并置 COMPLETED。 */
+    @Update("""
+            UPDATE meeting_transcription
+               SET status = 'COMPLETED',
+                   progress = 100,
+                   language = #{language},
+                   duration_ms = #{durationMs},
+                   speakers = CAST(#{speakers} AS jsonb),
+                   failed_reason = '{}'::jsonb,
+                   updated_at = now()
+             WHERE id = #{id} AND tenant_id = #{tenantId}
+            """)
+    int markCompleted(@Param("id") long id, @Param("tenantId") long tenantId,
+                      @Param("language") String language, @Param("durationMs") long durationMs,
+                      @Param("speakers") String speakers);
+
+    /** 10.4 异步执行失败：置 FAILED 并写入 failedReason。 */
+    @Update("""
+            UPDATE meeting_transcription
+               SET status = 'FAILED',
+                   failed_reason = CAST(#{failedReason} AS jsonb),
+                   updated_at = now()
+             WHERE id = #{id} AND tenant_id = #{tenantId}
+            """)
+    int markFailed(@Param("id") long id, @Param("tenantId") long tenantId,
+                   @Param("failedReason") String failedReason);
 }

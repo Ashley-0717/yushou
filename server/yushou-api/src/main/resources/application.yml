@@ -108,6 +108,10 @@ yushou:
     encrypt-key: ${FEISHU_ENCRYPT_KEY:}
     redirect-uri: ${FEISHU_REDIRECT_URI:http://localhost:8080/api/auth/feishu/callback}
     web-base-url: ${WEB_BASE_URL:http://localhost:5173}
+    # 飞书业务端口 Mock 开关：true 时 6 个飞书端口使用内存 Mock 适配器（不请求开放平台）；生产保持 false
+    mock-enabled: ${FEISHU_MOCK_ENABLED:false}
+    # 16.1 群聊消息授权群白名单（逗号分隔 oc_xxx）；为空时不处理任何群聊消息
+    authorized-group-ids: ${FEISHU_AUTHORIZED_GROUP_IDS:}
   qwen:
     api-key: ${QWEN_API_KEY:}
     base-url: ${QWEN_BASE_URL:https://dashscope.aliyuncs.com/compatible-mode/v1}
