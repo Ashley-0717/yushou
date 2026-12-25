@@ -1,4 +1,4 @@
-package com.yushou.api.auth;
+package com.yushou.api.auth.service;
 
 import com.fasterxml.jackson.databind.JsonNode;
 

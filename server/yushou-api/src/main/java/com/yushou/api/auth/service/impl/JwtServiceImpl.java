@@ -1,6 +1,6 @@
-package com.yushou.api.auth.impl;
-import com.yushou.api.auth.JwtService;
+package com.yushou.api.auth.service.impl;
 
+import com.yushou.api.auth.service.JwtService;
 import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.security.Keys;

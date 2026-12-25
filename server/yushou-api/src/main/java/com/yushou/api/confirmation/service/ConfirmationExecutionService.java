@@ -2,7 +2,7 @@ package com.yushou.api.confirmation.service;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.yushou.api.audit.AuditService;
+import com.yushou.api.audit.service.AuditService;
 import com.yushou.model.entity.Confirmation;
 import com.yushou.mapper.ConfirmationMapper;
 import com.yushou.api.config.AsyncConfig;

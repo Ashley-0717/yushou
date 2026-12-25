@@ -3,7 +3,7 @@ import com.yushou.api.auth.service.TokenService;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.yushou.api.auth.JwtService;
+import com.yushou.api.auth.service.JwtService;
 import com.yushou.api.auth.dto.RefreshContext;
 import com.yushou.api.auth.dto.SessionSnapshot;
 import com.yushou.api.auth.dto.TokenBundle;
