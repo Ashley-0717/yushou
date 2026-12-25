@@ -101,7 +101,9 @@ public class FeishuAuthController {
         } catch (BizException e) {
             log.warn("feishu oidc callback failed: state={}, errorCode={}, reason={}",
                     state, e.getErrorCode(), e.getMessage());
-            return redirectError(e.getMessage());
+            // 面向用户展示 userTip（中文），研发 reason 只落日志，避免英文报错直出登录页
+            String tip = e.getUserTip() == null || e.getUserTip().isBlank() ? e.getMessage() : e.getUserTip();
+            return redirectError(tip);
         }
     }
 
