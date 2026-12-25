@@ -6,6 +6,10 @@ import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpHandler;
 import com.sun.net.httpserver.HttpServer;
 import com.yushou.api.config.QwenProperties;
+import com.yushou.api.llm.listener.QwenStreamListener;
+import com.yushou.api.llm.model.QwenChatResult;
+import com.yushou.api.llm.service.QwenService;
+import com.yushou.api.llm.service.impl.QwenServiceImpl;
 import com.yushou.common.exception.BizException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -66,7 +70,7 @@ class QwenServiceTest {
         QwenProperties props = baseProps(baseUrl);
         props.setTemperature(0.2);
         props.setMaxTokens(256);
-        QwenService service = new QwenService(props, mapper);
+        QwenService service = new QwenServiceImpl(props, mapper);
 
         QwenChatResult result = service.chat(messages("你好"));
 
@@ -102,7 +106,7 @@ class QwenServiceTest {
         });
         QwenProperties props = baseProps(baseUrl);
         props.setMaxRetries(2);
-        QwenService service = new QwenService(props, mapper);
+        QwenService service = new QwenServiceImpl(props, mapper);
 
         QwenChatResult result = service.chat(messages("你好"));
 
@@ -126,7 +130,7 @@ class QwenServiceTest {
         });
         QwenProperties props = baseProps(baseUrl);
         props.setFallbackModel("qwen-turbo");
-        QwenService service = new QwenService(props, mapper);
+        QwenService service = new QwenServiceImpl(props, mapper);
 
         QwenChatResult result = service.chat(messages("你好"));
 
@@ -146,7 +150,7 @@ class QwenServiceTest {
         });
         QwenProperties props = baseProps(baseUrl);
         props.setMaxRetries(1);
-        QwenService service = new QwenService(props, mapper);
+        QwenService service = new QwenServiceImpl(props, mapper);
 
         assertThatThrownBy(() -> service.chat(messages("你好")))
                 .isInstanceOfSatisfying(BizException.class, e -> {
@@ -168,7 +172,7 @@ class QwenServiceTest {
             sendJson(exchange, 200, chatResponse("qwen-plus", "   ", 3, 0), Map.of());
         });
         QwenProperties props = baseProps(baseUrl);
-        QwenService service = new QwenService(props, mapper);
+        QwenService service = new QwenServiceImpl(props, mapper);
 
         assertThatThrownBy(() -> service.chat(messages("你好")))
                 .isInstanceOfSatisfying(BizException.class, e -> {
@@ -183,7 +187,7 @@ class QwenServiceTest {
     void chat_failsFastWhenApiKeyIsMissing() {
         QwenProperties props = baseProps("http://127.0.0.1:1/v1");
         props.setApiKey("  ");
-        QwenService service = new QwenService(props, mapper);
+        QwenService service = new QwenServiceImpl(props, mapper);
 
         assertThatThrownBy(() -> service.chat(messages("你好")))
                 .isInstanceOfSatisfying(BizException.class, e -> {
@@ -204,7 +208,7 @@ class QwenServiceTest {
         QwenProperties props = baseProps(baseUrl);
         props.setCircuitBreakerFailureThreshold(2);
         props.setCircuitBreakerOpenSeconds(60);
-        QwenService service = new QwenService(props, mapper);
+        QwenService service = new QwenServiceImpl(props, mapper);
 
         assertThatThrownBy(() -> service.chat(messages("第一次")))
                 .isInstanceOf(BizException.class);
@@ -233,7 +237,7 @@ class QwenServiceTest {
                         "data: [DONE]");
             }
         });
-        QwenService service = new QwenService(baseProps(baseUrl), mapper);
+        QwenService service = new QwenServiceImpl(baseProps(baseUrl), mapper);
         CollectingListener listener = new CollectingListener();
 
         service.stream(messages("你好"), listener);
@@ -269,7 +273,7 @@ class QwenServiceTest {
         });
         QwenProperties props = baseProps(baseUrl);
         props.setFallbackModel("qwen-turbo");
-        QwenService service = new QwenService(props, mapper);
+        QwenService service = new QwenServiceImpl(props, mapper);
         CollectingListener listener = new CollectingListener();
 
         service.stream(messages("你好"), listener);
@@ -299,7 +303,7 @@ class QwenServiceTest {
         QwenProperties props = baseProps(baseUrl);
         props.setFallbackModel("qwen-turbo");
         props.setMaxRetries(2);
-        QwenService service = new QwenService(props, mapper);
+        QwenService service = new QwenServiceImpl(props, mapper);
         CollectingListener listener = new CollectingListener();
 
         service.stream(messages("你好"), listener);
@@ -316,7 +320,7 @@ class QwenServiceTest {
     void stream_reportsSafeErrorWhenApiKeyMissing() {
         QwenProperties props = baseProps("http://127.0.0.1:1/v1");
         props.setApiKey("");
-        QwenService service = new QwenService(props, mapper);
+        QwenService service = new QwenServiceImpl(props, mapper);
         CollectingListener listener = new CollectingListener();
 
         service.stream(messages("你好"), listener);

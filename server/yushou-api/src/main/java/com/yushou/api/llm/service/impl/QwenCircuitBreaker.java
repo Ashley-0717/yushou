@@ -1,4 +1,4 @@
-package com.yushou.api.llm;
+package com.yushou.api.llm.service.impl;
 
 import java.util.concurrent.ConcurrentHashMap;
 

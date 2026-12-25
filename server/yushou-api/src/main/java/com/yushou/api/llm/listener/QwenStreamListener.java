@@ -1,5 +1,6 @@
-package com.yushou.api.llm;
+package com.yushou.api.llm.listener;
 
+import com.yushou.api.llm.model.QwenChatResult;
 import com.yushou.common.exception.BizException;
 
 /**

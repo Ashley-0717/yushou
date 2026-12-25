@@ -2,9 +2,9 @@ package com.yushou.api.controller;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.yushou.api.config.GlobalExceptionHandler;
-import com.yushou.api.llm.QwenChatResult;
-import com.yushou.api.llm.QwenService;
-import com.yushou.api.llm.QwenStreamListener;
+import com.yushou.api.llm.listener.QwenStreamListener;
+import com.yushou.api.llm.model.QwenChatResult;
+import com.yushou.api.llm.service.QwenService;
 import com.yushou.common.exception.BizException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;

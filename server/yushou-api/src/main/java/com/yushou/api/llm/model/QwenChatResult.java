@@ -1,4 +1,4 @@
-package com.yushou.api.llm;
+package com.yushou.api.llm.model;
 
 /**
  * Qwen 模型网关一次调用的结果（同步返回或流式结束时汇总）。

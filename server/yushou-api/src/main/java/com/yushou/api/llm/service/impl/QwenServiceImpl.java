@@ -1,5 +1,8 @@
-package com.yushou.api.llm;
+package com.yushou.api.llm.service.impl;
 
+import com.yushou.api.llm.listener.QwenStreamListener;
+import com.yushou.api.llm.model.QwenChatResult;
+import com.yushou.api.llm.service.QwenService;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -44,10 +47,8 @@ import java.util.stream.Stream;
  */
 @Slf4j
 @Service
-public class QwenService {
+public class QwenServiceImpl implements QwenService {
 
-    public static final String USER_TIP_UNAVAILABLE = "模型服务繁忙，已为你保留内容，请稍后重试。";
-    public static final String USER_TIP_ABNORMAL = "生成结果异常，请重试。";
     private static final String USER_TIP_BAD_INPUT = "提交的内容格式不正确，请检查后重试。";
 
     private static final Set<String> ALLOWED_ROLES = Set.of("system", "user", "assistant");
@@ -64,7 +65,7 @@ public class QwenService {
     private final long retryBackoffMillis;
     private final String completionsUrl;
 
-    public QwenService(QwenProperties props, ObjectMapper objectMapper) {
+    public QwenServiceImpl(QwenProperties props, ObjectMapper objectMapper) {
         this.props = props;
         this.objectMapper = objectMapper;
         this.requestTimeout = Duration.ofSeconds(clamp(props.getTimeoutSeconds(), 1, 600));
@@ -82,6 +83,7 @@ public class QwenService {
     }
 
     /** 同步对话：返回完整回复、实际模型、用量与耗时。 */
+    @Override
     public QwenChatResult chat(List<Map<String, Object>> messages) {
         validateMessages(messages);
         String apiKey = requireApiKey();
@@ -129,6 +131,7 @@ public class QwenService {
      * 流式对话：逐增量回调，结束时回调完整汇总；失败时回调映射后的业务异常。
      * 本方法不抛出业务异常（校验/配置错误也通过 onError 返回），并保证只触发一次终态回调。
      */
+    @Override
     public void stream(List<Map<String, Object>> messages, QwenStreamListener listener) {
         try {
             validateMessages(messages);
