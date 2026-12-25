@@ -1,4 +1,6 @@
-package com.yushou.api.conversation.mapper;
+package com.yushou.mapper;
+
+import org.apache.ibatis.annotations.Mapper;
 
 import com.yushou.model.entity.ConversationMessage;
 import org.apache.ibatis.annotations.Insert;
@@ -11,6 +13,7 @@ import java.util.List;
 /**
  * 会话消息（conversation_message）：JSONB 字段统一用 ::text 读取、CAST 写入。
  */
+@Mapper
 public interface ConversationMessageMapper {
 
     String COLUMNS = "id, tenant_id, conversation_id, user_id, role, status, content, task_id, "

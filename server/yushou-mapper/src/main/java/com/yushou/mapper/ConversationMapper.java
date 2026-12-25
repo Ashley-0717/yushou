@@ -1,4 +1,6 @@
-package com.yushou.api.conversation.mapper;
+package com.yushou.mapper;
+
+import org.apache.ibatis.annotations.Mapper;
 
 import com.yushou.model.entity.Conversation;
 import org.apache.ibatis.annotations.Insert;
@@ -11,6 +13,7 @@ import java.util.List;
 /**
  * 会话（conversation）读写。
  */
+@Mapper
 public interface ConversationMapper {
 
     @Insert("""

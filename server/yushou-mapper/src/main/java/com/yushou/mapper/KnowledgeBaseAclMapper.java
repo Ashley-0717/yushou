@@ -1,6 +1,8 @@
-package com.yushou.api.knowledge.mapper;
+package com.yushou.mapper;
 
-import com.yushou.api.knowledge.dto.AclRow;
+import org.apache.ibatis.annotations.Mapper;
+
+import com.yushou.model.dto.AclRow;
 import org.apache.ibatis.annotations.Delete;
 import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Param;
@@ -11,6 +13,7 @@ import java.util.List;
 /**
  * 知识库 ACL 明细（knowledge_base_acl）：subject_key 为部门 ID / 角色 code / 用户 ID 字符串。
  */
+@Mapper
 public interface KnowledgeBaseAclMapper {
 
     @Select("""

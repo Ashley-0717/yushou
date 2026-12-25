@@ -8,12 +8,12 @@ import com.yushou.api.config.AsyncConfig;
 import com.yushou.api.knowledge.dto.SearchChunk;
 import com.yushou.model.entity.Document;
 import com.yushou.model.entity.KnowledgeBase;
-import com.yushou.api.knowledge.mapper.DocumentMapper;
-import com.yushou.api.knowledge.mapper.KnowledgeBaseMapper;
+import com.yushou.mapper.DocumentMapper;
+import com.yushou.mapper.KnowledgeBaseMapper;
 import com.yushou.api.knowledge.service.KbSearchService;
 import com.yushou.model.entity.Task;
-import com.yushou.api.task.mapper.TaskCenterMapper;
-import com.yushou.api.task.mapper.TaskStepMapper;
+import com.yushou.mapper.TaskMapper;
+import com.yushou.mapper.TaskStepMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
@@ -48,7 +48,7 @@ public class TaskRunService {
     private static final long PAUSE_WAIT_TIMEOUT_MS = 120_000L;
 
     private final TaskExecutionService taskExecution;
-    private final TaskCenterMapper taskMapper;
+    private final TaskMapper taskMapper;
     private final TaskStepMapper stepMapper;
     private final DocumentMapper documentMapper;
     private final KnowledgeBaseMapper kbMapper;
@@ -58,7 +58,7 @@ public class TaskRunService {
     private final Set<Long> activeTasks = ConcurrentHashMap.newKeySet();
 
     public TaskRunService(TaskExecutionService taskExecution,
-                          TaskCenterMapper taskMapper,
+                          TaskMapper taskMapper,
                           TaskStepMapper stepMapper,
                           DocumentMapper documentMapper,
                           KnowledgeBaseMapper kbMapper,
@@ -114,7 +114,7 @@ public class TaskRunService {
             if (!waitRunnable(taskId, tenantId)) {
                 return;
             }
-            Task current = taskMapper.selectById(taskId, tenantId);
+            Task current = taskMapper.selectTaskById(taskId, tenantId);
             if (current == null) {
                 return;
             }
@@ -164,7 +164,7 @@ public class TaskRunService {
                 retryable = !"A0402".equals(errorCode) && !"A0301".equals(errorCode) && !"A0302".equals(errorCode);
             }
             try {
-                Task latest = taskMapper.selectById(taskId, tenantId);
+                Task latest = taskMapper.selectTaskById(taskId, tenantId);
                 if (latest != null && isTerminal(latest.getStatus())) {
                     return;
                 }
@@ -187,7 +187,7 @@ public class TaskRunService {
     private boolean waitRunnable(long taskId, long tenantId) {
         long deadline = System.currentTimeMillis() + PAUSE_WAIT_TIMEOUT_MS;
         while (true) {
-            Task task = taskMapper.selectById(taskId, tenantId);
+            Task task = taskMapper.selectTaskById(taskId, tenantId);
             if (task == null) {
                 return false;
             }

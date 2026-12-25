@@ -10,9 +10,9 @@ import com.yushou.api.conversation.dto.MessageView;
 import com.yushou.model.entity.Conversation;
 import com.yushou.model.entity.ConversationMessage;
 import com.yushou.model.entity.MessageFeedback;
-import com.yushou.api.conversation.mapper.ConversationMapper;
-import com.yushou.api.conversation.mapper.ConversationMessageMapper;
-import com.yushou.api.conversation.mapper.MessageFeedbackMapper;
+import com.yushou.mapper.ConversationMapper;
+import com.yushou.mapper.ConversationMessageMapper;
+import com.yushou.mapper.MessageFeedbackMapper;
 import com.yushou.common.api.ErrorCode;
 import com.yushou.common.api.PageResult;
 import com.yushou.api.framework.auth.UserPrincipal;
@@ -278,7 +278,7 @@ public class ConversationService {
         feedbackMapper.insertFeedback(feedbackId, tenantId, message.getConversationId(), messageId,
                 userId, feedbackType, reasonCode, content, expectedAnswer);
         messageMapper.updateFeedback(messageId, tenantId, feedbackId);
-        MessageFeedback saved = feedbackMapper.selectById(feedbackId, tenantId);
+        MessageFeedback saved = feedbackMapper.selectFeedbackById(feedbackId, tenantId);
         String createdAt = saved == null ? TimeFormat.gmt(OffsetDateTime.now(ZoneOffset.UTC)) : TimeFormat.gmt(saved.getCreatedAt());
         return new FeedbackResponse(String.valueOf(feedbackId), String.valueOf(messageId), feedbackType, createdAt);
     }

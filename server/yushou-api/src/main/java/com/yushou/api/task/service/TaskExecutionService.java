@@ -4,9 +4,9 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.yushou.model.entity.TaskEvent;
 import com.yushou.model.entity.Task;
 import com.yushou.model.entity.TaskStep;
-import com.yushou.api.task.mapper.TaskEventMapper;
-import com.yushou.api.task.mapper.TaskCenterMapper;
-import com.yushou.api.task.mapper.TaskStepMapper;
+import com.yushou.mapper.TaskEventMapper;
+import com.yushou.mapper.TaskMapper;
+import com.yushou.mapper.TaskStepMapper;
 import com.yushou.api.util.SnowflakeIdGenerator;
 import com.yushou.api.util.TimeFormat;
 import org.springframework.stereotype.Service;
@@ -28,12 +28,12 @@ import java.util.Map;
 @Service
 public class TaskExecutionService {
 
-    private final TaskCenterMapper taskMapper;
+    private final TaskMapper taskMapper;
     private final TaskStepMapper stepMapper;
     private final TaskEventMapper eventMapper;
     private final ObjectMapper objectMapper;
 
-    public TaskExecutionService(TaskCenterMapper taskMapper, TaskStepMapper stepMapper,
+    public TaskExecutionService(TaskMapper taskMapper, TaskStepMapper stepMapper,
                                 TaskEventMapper eventMapper, ObjectMapper objectMapper) {
         this.taskMapper = taskMapper;
         this.stepMapper = stepMapper;
@@ -83,7 +83,7 @@ public class TaskExecutionService {
     }
 
     private void transition(long taskId, long tenantId, String status, int progress, String currentStepCode) {
-        Task before = taskMapper.selectById(taskId, tenantId);
+        Task before = taskMapper.selectTaskById(taskId, tenantId);
         String previous = before == null || before.getStatus() == null ? "" : before.getStatus();
         taskMapper.updateStatus(taskId, tenantId, status, progress, currentStepCode == null ? "" : currentStepCode);
         Map<String, Object> event = new LinkedHashMap<>();
@@ -138,11 +138,11 @@ public class TaskExecutionService {
     }
 
     public void completeTask(long taskId, long tenantId, String resultSummary, Map<String, Object> outputRefs) {
-        Task before = taskMapper.selectById(taskId, tenantId);
+        Task before = taskMapper.selectTaskById(taskId, tenantId);
         String previousStatus = before == null || before.getStatus() == null ? "" : before.getStatus();
         Map<String, Object> refs = outputRefs == null ? Map.of() : outputRefs;
         taskMapper.completeTask(taskId, tenantId, truncate(resultSummary, 5000), toJson(refs));
-        Task after = taskMapper.selectById(taskId, tenantId);
+        Task after = taskMapper.selectTaskById(taskId, tenantId);
         long elapsed = after == null || after.getElapsedMs() == null ? 0L : after.getElapsedMs();
         Map<String, Object> statusEvent = new LinkedHashMap<>();
         statusEvent.put("taskId", String.valueOf(taskId));
@@ -160,7 +160,7 @@ public class TaskExecutionService {
 
     public void failTask(long taskId, long tenantId, String errorCode, String errorMessage,
                          String userTip, boolean retryable) {
-        Task before = taskMapper.selectById(taskId, tenantId);
+        Task before = taskMapper.selectTaskById(taskId, tenantId);
         String previousStatus = before == null || before.getStatus() == null ? "" : before.getStatus();
         Map<String, Object> error = new LinkedHashMap<>();
         error.put("errorCode", errorCode == null ? "B0001" : errorCode);
@@ -168,7 +168,7 @@ public class TaskExecutionService {
         error.put("userTip", userTip == null ? "" : userTip);
         error.put("retryable", retryable);
         taskMapper.failTask(taskId, tenantId, toJson(error));
-        Task after = taskMapper.selectById(taskId, tenantId);
+        Task after = taskMapper.selectTaskById(taskId, tenantId);
         long elapsed = after == null || after.getElapsedMs() == null ? 0L : after.getElapsedMs();
 
         Map<String, Object> statusEvent = new LinkedHashMap<>();
@@ -199,7 +199,7 @@ public class TaskExecutionService {
     }
 
     public Task findTask(long taskId, long tenantId) {
-        return taskMapper.selectById(taskId, tenantId);
+        return taskMapper.selectTaskById(taskId, tenantId);
     }
 
     public List<TaskStep> findSteps(long taskId, long tenantId) {

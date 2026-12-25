@@ -1,7 +1,9 @@
-package com.yushou.api.knowledge.mapper;
+package com.yushou.mapper;
 
-import com.yushou.api.knowledge.dto.DocumentKbRow;
-import com.yushou.api.knowledge.dto.DocumentSummaryRow;
+import org.apache.ibatis.annotations.Mapper;
+
+import com.yushou.model.dto.DocumentKbRow;
+import com.yushou.model.dto.DocumentSummaryRow;
 import org.apache.ibatis.annotations.Delete;
 import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Param;
@@ -13,6 +15,7 @@ import java.util.List;
 /**
  * 知识库-文档关联（knowledge_base_document）。
  */
+@Mapper
 public interface KnowledgeBaseDocumentMapper {
 
     @Select("""

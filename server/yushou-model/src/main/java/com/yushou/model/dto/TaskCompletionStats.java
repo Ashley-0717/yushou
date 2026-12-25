@@ -1,4 +1,4 @@
-package com.yushou.api.workbench.mapper;
+package com.yushou.model.dto;
 
 /**
  * task 完成情况统计结果。

@@ -1,10 +1,13 @@
-package com.yushou.api.workbench.mapper;
+package com.yushou.mapper;
+
+import org.apache.ibatis.annotations.Mapper;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.yushou.model.entity.WorkItem;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
 
+@Mapper
 public interface WorkItemMapper extends BaseMapper<WorkItem> {
 
     /**

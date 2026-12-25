@@ -4,18 +4,18 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.yushou.api.audit.AuditService;
 import com.yushou.model.entity.Confirmation;
-import com.yushou.api.confirmation.mapper.ConfirmationCenterMapper;
+import com.yushou.mapper.ConfirmationMapper;
 import com.yushou.api.config.AsyncConfig;
 import com.yushou.model.entity.Document;
 import com.yushou.model.entity.KnowledgeBase;
-import com.yushou.api.knowledge.mapper.DocumentChunkMapper;
-import com.yushou.api.knowledge.mapper.DocumentMapper;
-import com.yushou.api.knowledge.mapper.KnowledgeBaseDocumentMapper;
-import com.yushou.api.knowledge.mapper.KnowledgeBaseMapper;
+import com.yushou.mapper.DocumentChunkMapper;
+import com.yushou.mapper.DocumentMapper;
+import com.yushou.mapper.KnowledgeBaseDocumentMapper;
+import com.yushou.mapper.KnowledgeBaseMapper;
 import com.yushou.api.knowledge.service.KbIndexService;
 import com.yushou.model.entity.Task;
-import com.yushou.api.task.mapper.TaskCenterMapper;
-import com.yushou.api.task.mapper.TaskStepMapper;
+import com.yushou.mapper.TaskMapper;
+import com.yushou.mapper.TaskStepMapper;
 import com.yushou.api.task.service.TaskExecutionService;
 import com.yushou.api.util.TimeFormat;
 import org.slf4j.Logger;
@@ -43,8 +43,8 @@ public class ConfirmationExecutionService {
 
     private static final Logger log = LoggerFactory.getLogger(ConfirmationExecutionService.class);
 
-    private final ConfirmationCenterMapper confirmationMapper;
-    private final TaskCenterMapper taskMapper;
+    private final ConfirmationMapper confirmationMapper;
+    private final TaskMapper taskMapper;
     private final TaskStepMapper stepMapper;
     private final TaskExecutionService taskExecution;
     private final DocumentMapper documentMapper;
@@ -56,8 +56,8 @@ public class ConfirmationExecutionService {
     private final ObjectMapper objectMapper;
     private final ThreadPoolTaskExecutor taskExecutor;
 
-    public ConfirmationExecutionService(ConfirmationCenterMapper confirmationMapper,
-                                        TaskCenterMapper taskMapper,
+    public ConfirmationExecutionService(ConfirmationMapper confirmationMapper,
+                                        TaskMapper taskMapper,
                                         TaskStepMapper stepMapper,
                                         TaskExecutionService taskExecution,
                                         DocumentMapper documentMapper,
@@ -102,7 +102,7 @@ public class ConfirmationExecutionService {
     }
 
     private void execute(long confirmationId, long tenantId) {
-        Confirmation record = confirmationMapper.selectById(confirmationId, tenantId);
+        Confirmation record = confirmationMapper.selectCenterById(confirmationId, tenantId);
         if (record == null || !"EXECUTING".equals(record.getStatus())) {
             return;
         }
@@ -183,7 +183,7 @@ public class ConfirmationExecutionService {
         if (record.getTaskId() == null) {
             return;
         }
-        Task task = taskMapper.selectById(record.getTaskId(), record.getTenantId());
+        Task task = taskMapper.selectTaskById(record.getTaskId(), record.getTenantId());
         if (task == null || SetOfTerminal.contains(task.getStatus())) {
             return;
         }

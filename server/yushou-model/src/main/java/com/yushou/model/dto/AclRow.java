@@ -1,4 +1,4 @@
-package com.yushou.api.knowledge.dto;
+package com.yushou.model.dto;
 
 /**
  * knowledge_base_acl 明细行（内部查询用）。

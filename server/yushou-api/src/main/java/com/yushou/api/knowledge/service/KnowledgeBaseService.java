@@ -9,14 +9,14 @@ import com.yushou.common.api.PageResult;
 import com.yushou.api.framework.auth.UserPrincipal;
 import com.yushou.common.exception.BizException;
 import com.yushou.api.knowledge.dto.AclInput;
-import com.yushou.api.knowledge.dto.AclRow;
+import com.yushou.model.dto.AclRow;
 import com.yushou.api.knowledge.dto.AclView;
 import com.yushou.api.knowledge.dto.AddDocumentsRequest;
 import com.yushou.api.knowledge.dto.AddDocumentsResponse;
 import com.yushou.api.knowledge.dto.CreateKnowledgeBaseRequest;
 import com.yushou.api.knowledge.dto.DeleteKnowledgeBaseResponse;
 import com.yushou.api.knowledge.dto.DocumentSummary;
-import com.yushou.api.knowledge.dto.DocumentSummaryRow;
+import com.yushou.model.dto.DocumentSummaryRow;
 import com.yushou.api.knowledge.dto.IndexInfo;
 import com.yushou.api.knowledge.dto.KnowledgeBaseDetail;
 import com.yushou.api.knowledge.dto.KnowledgeBaseView;
@@ -27,14 +27,14 @@ import com.yushou.api.knowledge.dto.UpdateKnowledgeBaseRequest;
 import com.yushou.model.entity.Document;
 import com.yushou.model.entity.KnowledgeBase;
 import com.yushou.model.entity.KnowledgeBaseReindexJob;
-import com.yushou.api.audit.mapper.AuditRecordMapper;
-import com.yushou.api.knowledge.mapper.DocumentChunkMapper;
-import com.yushou.api.knowledge.mapper.DocumentMapper;
-import com.yushou.api.knowledge.mapper.KnowledgeBaseAclMapper;
-import com.yushou.api.knowledge.mapper.KnowledgeBaseDocumentMapper;
-import com.yushou.api.knowledge.mapper.KnowledgeBaseMapper;
-import com.yushou.api.knowledge.mapper.KnowledgeBaseReindexJobMapper;
-import com.yushou.api.knowledge.mapper.TaskRecordMapper;
+import com.yushou.mapper.AuditLogMapper;
+import com.yushou.mapper.DocumentChunkMapper;
+import com.yushou.mapper.DocumentMapper;
+import com.yushou.mapper.KnowledgeBaseAclMapper;
+import com.yushou.mapper.KnowledgeBaseDocumentMapper;
+import com.yushou.mapper.KnowledgeBaseMapper;
+import com.yushou.mapper.KnowledgeBaseReindexJobMapper;
+import com.yushou.mapper.TaskMapper;
 import com.yushou.api.util.SnowflakeIdGenerator;
 import com.yushou.api.util.TimeFormat;
 import org.springframework.stereotype.Service;
@@ -76,8 +76,8 @@ public class KnowledgeBaseService {
     private final DocumentMapper documentMapper;
     private final DocumentChunkMapper chunkMapper;
     private final KnowledgeBaseReindexJobMapper reindexJobMapper;
-    private final TaskRecordMapper taskRecordMapper;
-    private final AuditRecordMapper auditRecordMapper;
+    private final TaskMapper taskRecordMapper;
+    private final AuditLogMapper auditRecordMapper;
     private final KbIndexService indexService;
     private final TokenService tokenService;
     private final ObjectMapper objectMapper;
@@ -89,8 +89,8 @@ public class KnowledgeBaseService {
                                 DocumentMapper documentMapper,
                                 DocumentChunkMapper chunkMapper,
                                 KnowledgeBaseReindexJobMapper reindexJobMapper,
-                                TaskRecordMapper taskRecordMapper,
-                                AuditRecordMapper auditRecordMapper,
+                                TaskMapper taskRecordMapper,
+                                AuditLogMapper auditRecordMapper,
                                 KbIndexService indexService,
                                 TokenService tokenService,
                                 ObjectMapper objectMapper) {
@@ -346,7 +346,7 @@ public class KnowledgeBaseService {
 
         long elapsedMs = Math.max(0L, (System.nanoTime() - startNanos) / 1_000_000L);
         writeAudit(user, tenantId, userId, kb, "KB_DELETE", KbIndexService.sha256Hex("kb:" + kbId));
-        taskRecordMapper.insertTask(propagationTaskId, tenantId, userId,
+        taskRecordMapper.insertTaskRecord(propagationTaskId, tenantId, userId,
                 "KB_DELETE_PROPAGATION", "知识库删除传播", "SUCCEEDED",
                 toJson(Map.of("kbId", String.valueOf(kbId))),
                 "已删除知识库并清理 " + docIds.size() + " 篇关联文档的切片与向量",
@@ -464,7 +464,7 @@ public class KnowledgeBaseService {
         long elapsedMs = Math.max(0L, (System.nanoTime() - startNanos) / 1_000_000L);
 
         List<String> idStrings = ids.stream().map(String::valueOf).toList();
-        taskRecordMapper.insertTask(taskId, tenantId, userId, "KB_DOCUMENT_INDEX", "知识库文档切片与向量化",
+        taskRecordMapper.insertTaskRecord(taskId, tenantId, userId, "KB_DOCUMENT_INDEX", "知识库文档切片与向量化",
                 "SUCCEEDED",
                 toJson(Map.of("kbId", String.valueOf(kbId), "documentIds", idStrings)),
                 "已为 " + indexedDocs + " 篇文档生成 " + totalChunks + " 个切片",
@@ -804,7 +804,7 @@ public class KnowledgeBaseService {
                             String action, String paramsDigest) {
         try {
             String traceId = TraceContext.currentOrNew();
-            auditRecordMapper.insert(
+            auditRecordMapper.insertRecord(
                     SnowflakeIdGenerator.nextId(),
                     StringUtils.hasText(traceId) && traceId.length() <= 32 ? traceId : "-",
                     tenantId,

@@ -1,4 +1,6 @@
-package com.yushou.api.task.mapper;
+package com.yushou.mapper;
+
+import org.apache.ibatis.annotations.Mapper;
 
 import com.yushou.model.entity.TaskEvent;
 import org.apache.ibatis.annotations.Insert;
@@ -11,6 +13,7 @@ import java.util.List;
 /**
  * 任务事件流（task_event）：只追加，id 单调递增供 SSE 重放（Last-Event-ID）。
  */
+@Mapper
 public interface TaskEventMapper {
 
     @Insert("""

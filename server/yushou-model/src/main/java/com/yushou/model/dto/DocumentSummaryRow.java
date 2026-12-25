@@ -1,4 +1,4 @@
-package com.yushou.api.knowledge.dto;
+package com.yushou.model.dto;
 
 import java.time.OffsetDateTime;
 

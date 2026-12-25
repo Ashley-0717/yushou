@@ -11,7 +11,7 @@ import com.yushou.common.api.ErrorCode;
 import com.yushou.api.framework.auth.UserPrincipal;
 import com.yushou.common.exception.BizException;
 import com.yushou.model.entity.AppUser;
-import com.yushou.api.workbench.mapper.AppUserMapper;
+import com.yushou.mapper.AppUserMapper;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 

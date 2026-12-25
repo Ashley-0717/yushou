@@ -2,13 +2,13 @@ package com.yushou.api.knowledge.service;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.yushou.api.knowledge.dto.ChunkInsert;
+import com.yushou.model.dto.ChunkInsert;
 import com.yushou.model.entity.Document;
 import com.yushou.model.entity.KnowledgeBase;
-import com.yushou.api.knowledge.mapper.DocumentChunkMapper;
-import com.yushou.api.knowledge.mapper.DocumentMapper;
-import com.yushou.api.knowledge.mapper.KnowledgeBaseDocumentMapper;
-import com.yushou.api.knowledge.mapper.KnowledgeBaseMapper;
+import com.yushou.mapper.DocumentChunkMapper;
+import com.yushou.mapper.DocumentMapper;
+import com.yushou.mapper.KnowledgeBaseDocumentMapper;
+import com.yushou.mapper.KnowledgeBaseMapper;
 import com.yushou.api.util.SnowflakeIdGenerator;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
@@ -79,7 +79,7 @@ public class KbIndexService {
             c.setSensitivityLevel(sensitivity);
             c.setEffectiveDate(doc.getEffectiveDate());
             c.setEmbedding(embeddingService.toLiteral(embeddingService.embed(draft.content())));
-            chunkMapper.insert(c);
+            chunkMapper.insertChunk(c);
         }
         return drafts.size();
     }
