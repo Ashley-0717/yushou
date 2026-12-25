@@ -2,16 +2,16 @@ package com.yushou.api.knowledge.service;
 
 import com.yushou.api.framework.auth.AuthContext;
 
-import com.yushou.api.auth.mapper.RoleMapper;
+import com.yushou.mapper.RoleMapper;
 import com.yushou.common.api.ErrorCode;
 import com.yushou.api.framework.auth.UserPrincipal;
 import com.yushou.common.exception.BizException;
 import com.yushou.model.entity.AppUser;
-import com.yushou.api.workbench.mapper.AppUserMapper;
-import com.yushou.api.knowledge.dto.AclRow;
+import com.yushou.mapper.AppUserMapper;
+import com.yushou.model.dto.AclRow;
 import com.yushou.model.entity.KnowledgeBase;
-import com.yushou.api.knowledge.mapper.KnowledgeBaseAclMapper;
-import com.yushou.api.knowledge.mapper.KnowledgeBaseMapper;
+import com.yushou.mapper.KnowledgeBaseAclMapper;
+import com.yushou.mapper.KnowledgeBaseMapper;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 

@@ -13,11 +13,11 @@ import com.yushou.api.confirmation.dto.ConfirmationSummaryView;
 import com.yushou.api.confirmation.dto.ConfirmationView;
 import com.yushou.api.confirmation.dto.DecisionRequest;
 import com.yushou.model.entity.Confirmation;
-import com.yushou.api.confirmation.mapper.ConfirmationCenterMapper;
+import com.yushou.mapper.ConfirmationMapper;
 import com.yushou.api.knowledge.service.KbAccessService;
 import com.yushou.model.entity.Task;
-import com.yushou.api.task.mapper.TaskCenterMapper;
-import com.yushou.api.task.mapper.TaskStepMapper;
+import com.yushou.mapper.TaskMapper;
+import com.yushou.mapper.TaskStepMapper;
 import com.yushou.api.task.service.TaskExecutionService;
 import com.yushou.api.util.TimeFormat;
 import org.springframework.stereotype.Service;
@@ -52,8 +52,8 @@ public class ConfirmationService {
     private static final int MAX_PAGE_SIZE = 100;
     private static final int MAX_COMMENT = 500;
 
-    private final ConfirmationCenterMapper confirmationMapper;
-    private final TaskCenterMapper taskMapper;
+    private final ConfirmationMapper confirmationMapper;
+    private final TaskMapper taskMapper;
     private final TaskStepMapper stepMapper;
     private final TaskExecutionService taskExecution;
     private final ConfirmationExecutionService executionService;
@@ -61,8 +61,8 @@ public class ConfirmationService {
     private final AuditService audit;
     private final ObjectMapper objectMapper;
 
-    public ConfirmationService(ConfirmationCenterMapper confirmationMapper,
-                               TaskCenterMapper taskMapper,
+    public ConfirmationService(ConfirmationMapper confirmationMapper,
+                               TaskMapper taskMapper,
                                TaskStepMapper stepMapper,
                                TaskExecutionService taskExecution,
                                ConfirmationExecutionService executionService,
@@ -128,7 +128,7 @@ public class ConfirmationService {
             page = (int) pages;
         }
         long offset = (long) (page - 1) * size;
-        List<Confirmation> rows = confirmationMapper.selectList(tenantId, userId, createdScope, statuses,
+        List<Confirmation> rows = confirmationMapper.selectCenterList(tenantId, userId, createdScope, statuses,
                 confirmationType, sortBy, sortOrder, size, offset);
         List<ConfirmationSummaryView> list = new ArrayList<>(rows.size());
         for (Confirmation row : rows) {
@@ -144,13 +144,13 @@ public class ConfirmationService {
         long tenantId = KbAccessService.parseId(user.tenantId(), "tenantId");
         long userId = KbAccessService.parseId(user.userId(), "userId");
         long confirmationId = parseId(confirmationIdRaw, "confirmationId");
-        Confirmation record = confirmationMapper.selectById(confirmationId, tenantId);
+        Confirmation record = confirmationMapper.selectCenterById(confirmationId, tenantId);
         if (record == null) {
             throw new BizException(ErrorCode.NOT_FOUND, "confirmation not found: " + confirmationId);
         }
         requireDecisionAccess(record, user, tenantId, userId);
         expireOverdue(tenantId);
-        record = confirmationMapper.selectById(confirmationId, tenantId);
+        record = confirmationMapper.selectCenterById(confirmationId, tenantId);
         if (record == null) {
             throw new BizException(ErrorCode.NOT_FOUND, "confirmation not found: " + confirmationId);
         }
@@ -164,7 +164,7 @@ public class ConfirmationService {
         long tenantId = KbAccessService.parseId(user.tenantId(), "tenantId");
         long userId = KbAccessService.parseId(user.userId(), "userId");
         long confirmationId = parseId(confirmationIdRaw, "confirmationId");
-        Confirmation record = confirmationMapper.selectById(confirmationId, tenantId);
+        Confirmation record = confirmationMapper.selectCenterById(confirmationId, tenantId);
         if (record == null) {
             throw new BizException(ErrorCode.NOT_FOUND, "confirmation not found: " + confirmationId);
         }
@@ -192,7 +192,7 @@ public class ConfirmationService {
         }
 
         expireOverdue(tenantId);
-        record = confirmationMapper.selectById(confirmationId, tenantId);
+        record = confirmationMapper.selectCenterById(confirmationId, tenantId);
         if (record == null) {
             throw new BizException(ErrorCode.NOT_FOUND, "confirmation not found: " + confirmationId);
         }
@@ -208,7 +208,7 @@ public class ConfirmationService {
         if (currentVersion != request.version()) {
             throw new BizException(ErrorCode.STATE_CONFLICT, "confirmation version conflict, current=" + currentVersion);
         }
-        Task task = record.getTaskId() == null ? null : taskMapper.selectById(record.getTaskId(), tenantId);
+        Task task = record.getTaskId() == null ? null : taskMapper.selectTaskById(record.getTaskId(), tenantId);
         if (task != null) {
             if (Boolean.TRUE.equals(task.getTakenOverFlag())) {
                 throw new BizException(ErrorCode.STATE_CONFLICT, "task has been taken over by a human");
@@ -251,7 +251,7 @@ public class ConfirmationService {
             audit.recordOutcome(user, tenantId, userId, "CONFIRMATION_REJECT", "CONFIRMATION",
                     String.valueOf(confirmationId), decision + ":" + comment, true, "", "",
                     record.getTaskId(), userId, now);
-            Confirmation saved = confirmationMapper.selectById(confirmationId, tenantId);
+            Confirmation saved = confirmationMapper.selectCenterById(confirmationId, tenantId);
             return toView(saved == null ? record : saved);
         }
 
@@ -261,7 +261,7 @@ public class ConfirmationService {
         if (updated == 0) {
             throw new BizException(ErrorCode.STATE_CONFLICT, "confirmation status changed, please refresh and retry");
         }
-        Confirmation saved = confirmationMapper.selectById(confirmationId, tenantId);
+        Confirmation saved = confirmationMapper.selectCenterById(confirmationId, tenantId);
         audit.recordOutcome(user, tenantId, userId,
                 "MODIFY".equals(decision) ? "CONFIRMATION_MODIFY" : "CONFIRMATION_APPROVE",
                 "CONFIRMATION", String.valueOf(confirmationId), decision + ":" + comment, true, "", "",
@@ -289,7 +289,7 @@ public class ConfirmationService {
         }
         stepMapper.failByConfirmation(record.getTenantId(), record.getId(), "B0100", "confirmation expired");
         if (record.getTaskId() != null) {
-            Task task = taskMapper.selectById(record.getTaskId(), record.getTenantId());
+            Task task = taskMapper.selectTaskById(record.getTaskId(), record.getTenantId());
             if (task != null && !TERMINAL_TASK_STATUSES.contains(task.getStatus())) {
                 stepMapper.skipPendingSteps(task.getId(), record.getTenantId());
                 taskExecution.failTask(task.getId(), record.getTenantId(), "B0100", "confirmation expired",
@@ -322,7 +322,7 @@ public class ConfirmationService {
             return true;
         }
         if (record.getTaskId() != null) {
-            Task task = taskMapper.selectById(record.getTaskId(), tenantId);
+            Task task = taskMapper.selectTaskById(record.getTaskId(), tenantId);
             if (task != null && task.getUserId() != null && task.getUserId() == userId) {
                 return true;
             }

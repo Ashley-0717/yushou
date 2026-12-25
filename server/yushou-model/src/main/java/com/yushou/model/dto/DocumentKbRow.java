@@ -1,4 +1,4 @@
-package com.yushou.api.knowledge.dto;
+package com.yushou.model.dto;
 
 /**
  * 文档-知识库关联投影（查询某篇文档所属的知识库列表）。

@@ -4,7 +4,7 @@ import com.yushou.common.api.TraceContext;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.yushou.api.framework.auth.UserPrincipal;
-import com.yushou.api.audit.mapper.AuditRecordMapper;
+import com.yushou.mapper.AuditLogMapper;
 import com.yushou.api.knowledge.service.KbAccessService;
 import com.yushou.api.util.SnowflakeIdGenerator;
 import org.slf4j.Logger;
@@ -27,11 +27,11 @@ public class AuditService {
 
     private static final Logger log = LoggerFactory.getLogger(AuditService.class);
 
-    private final AuditRecordMapper auditMapper;
+    private final AuditLogMapper auditMapper;
     private final ObjectMapper objectMapper;
     private final KbAccessService kbAccess;
 
-    public AuditService(AuditRecordMapper auditMapper, ObjectMapper objectMapper, KbAccessService kbAccess) {
+    public AuditService(AuditLogMapper auditMapper, ObjectMapper objectMapper, KbAccessService kbAccess) {
         this.auditMapper = auditMapper;
         this.objectMapper = objectMapper;
         this.kbAccess = kbAccess;

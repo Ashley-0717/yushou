@@ -1,4 +1,6 @@
-package com.yushou.api.task.mapper;
+package com.yushou.mapper;
+
+import org.apache.ibatis.annotations.Mapper;
 
 import com.yushou.model.entity.TaskStep;
 import org.apache.ibatis.annotations.Insert;
@@ -11,6 +13,7 @@ import java.util.List;
 /**
  * 任务步骤（task_step）。
  */
+@Mapper
 public interface TaskStepMapper {
 
     @Insert("""

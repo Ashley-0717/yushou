@@ -1,7 +1,9 @@
 package com.yushou.api.modules;
 
 import com.yushou.api.auth.JwtService;
+import com.yushou.api.framework.auth.PermissionProvider;
 import com.yushou.api.framework.auth.TokenSessionValidator;
+import com.yushou.api.framework.auth.UserPrincipal;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -48,9 +50,18 @@ class ModuleRoutingSmokeTest {
     @MockBean
     private TokenSessionValidator sessionValidator;
 
+    // dev 合入后权限校验改为经 RolePermissionProvider 实时查库（dev 之前读 JWT claims），
+    // 本冒烟测试不依赖数据库，这里桩成“直接采用令牌里的 permissions”，保持原断言语义
+    @MockBean
+    private PermissionProvider permissionProvider;
+
     @BeforeEach
     void stubSessionValidator() {
         when(sessionValidator.validate(any(), any())).thenAnswer(invocation -> invocation.getArgument(0));
+        when(permissionProvider.permissionsOf(any(UserPrincipal.class))).thenAnswer(invocation -> {
+            UserPrincipal principal = invocation.getArgument(0);
+            return principal == null ? null : principal.permissions();
+        });
     }
 
     private String bearer(String... permissions) {

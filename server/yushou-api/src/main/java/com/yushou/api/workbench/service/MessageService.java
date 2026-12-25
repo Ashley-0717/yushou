@@ -16,7 +16,7 @@ import com.yushou.api.workbench.dto.NotificationView;
 import com.yushou.api.workbench.dto.ReadFlagsRequest;
 import com.yushou.api.workbench.dto.ReadFlagsResponse;
 import com.yushou.model.entity.Notification;
-import com.yushou.api.workbench.mapper.NotificationMapper;
+import com.yushou.mapper.NotificationMapper;
 import com.yushou.api.util.TimeFormat;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;

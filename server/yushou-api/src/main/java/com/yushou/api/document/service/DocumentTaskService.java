@@ -12,14 +12,14 @@ import com.yushou.api.document.dto.ComparisonRequest;
 import com.yushou.api.document.dto.DraftRequest;
 import com.yushou.api.document.dto.SummaryRequest;
 import com.yushou.api.document.dto.TaskAcceptedResponse;
-import com.yushou.api.document.mapper.DocumentExportMapper;
+import com.yushou.mapper.ExportTaskMapper;
 import com.yushou.api.document.service.ParseModels.ParseBlock;
 import com.yushou.model.entity.FileObject;
 import com.yushou.mapper.FileObjectMapper;
 import com.yushou.api.storage.config.StorageProperties;
 import com.yushou.api.storage.service.FileStorageService;
 import com.yushou.model.entity.Document;
-import com.yushou.api.knowledge.mapper.DocumentMapper;
+import com.yushou.mapper.DocumentMapper;
 import com.yushou.api.knowledge.service.KbAccessService;
 import com.yushou.api.task.service.TaskExecutionService;
 import com.yushou.api.util.SnowflakeIdGenerator;
@@ -74,7 +74,7 @@ public class DocumentTaskService {
     private final FileStorageService fileStorage;
     private final StorageProperties storageProperties;
     private final TaskExecutionService taskExecution;
-    private final DocumentExportMapper exportMapper;
+    private final ExportTaskMapper exportMapper;
     private final DocAuditSupport audit;
     private final DraftFileRenderer renderer;
     private final ObjectMapper objectMapper;
@@ -87,7 +87,7 @@ public class DocumentTaskService {
                                FileStorageService fileStorage,
                                StorageProperties storageProperties,
                                TaskExecutionService taskExecution,
-                               DocumentExportMapper exportMapper,
+                               ExportTaskMapper exportMapper,
                                DocAuditSupport audit,
                                DraftFileRenderer renderer,
                                ObjectMapper objectMapper,

@@ -8,21 +8,12 @@ import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.scheduling.annotation.EnableScheduling;
 
 @SpringBootApplication(scanBasePackages = {"com.yushou"})
-// modules 包下除 Mapper 外还有 Service/Port 等普通接口，限定 @Mapper 注解避免被误注册成 Mapper Bean；
-// 其余包沿用主线的显式包名扫描（第五章~第十五章的 mapper 未标 @Mapper），并包含独立的 yushou-mapper 模块
+// 两段扫描，兼顾主线与 B3 的约定：
+// 1) com.yushou.api.modules 下除 Mapper 外还有 Service/Port 等普通接口，必须限定 @Mapper 注解，避免被 MyBatis 误注册成 Mapper Bean；
+// 2) 主线的 Mapper 已在 dev 归口到独立模块 yushou-mapper（com.yushou.mapper，类上均标了 @Mapper），这里直接按包名扫描即可。
 @MapperScans({
         @MapperScan(basePackages = "com.yushou.api.modules", annotationClass = Mapper.class),
-        @MapperScan({
-                "com.yushou.api.auth.mapper",
-                "com.yushou.api.workbench.mapper",
-                "com.yushou.api.knowledge.mapper",
-                "com.yushou.api.document.mapper",
-                "com.yushou.api.conversation.mapper",
-                "com.yushou.api.task.mapper",
-                "com.yushou.api.confirmation.mapper",
-                "com.yushou.api.audit.mapper",
-                "com.yushou.mapper"
-        })
+        @MapperScan("com.yushou.mapper")
 })
 @EnableScheduling
 public class YushouApplication {

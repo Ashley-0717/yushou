@@ -13,18 +13,18 @@ import com.yushou.api.document.dto.DocumentDeleteOutcome;
 import com.yushou.api.document.dto.DocumentSummaryView;
 import com.yushou.api.document.dto.DocumentView;
 import com.yushou.api.document.dto.ParseResultResponse;
-import com.yushou.api.document.mapper.DocumentConfirmationMapper;
+import com.yushou.mapper.ConfirmationMapper;
 import com.yushou.api.document.service.ParseModels.ParseBlock;
 import com.yushou.api.document.service.ParseModels.ParseWarning;
 import com.yushou.model.entity.FileObject;
 import com.yushou.mapper.FileObjectMapper;
 import com.yushou.api.storage.config.StorageProperties;
 import com.yushou.api.storage.service.FileStorageService;
-import com.yushou.api.knowledge.dto.DocumentKbRow;
+import com.yushou.model.dto.DocumentKbRow;
 import com.yushou.model.entity.Document;
 import com.yushou.model.entity.KnowledgeBase;
-import com.yushou.api.knowledge.mapper.DocumentMapper;
-import com.yushou.api.knowledge.mapper.KnowledgeBaseDocumentMapper;
+import com.yushou.mapper.DocumentMapper;
+import com.yushou.mapper.KnowledgeBaseDocumentMapper;
 import com.yushou.api.knowledge.service.KbAccessService;
 import com.yushou.api.task.service.TaskExecutionService;
 import com.yushou.api.util.SnowflakeIdGenerator;
@@ -101,7 +101,7 @@ public class DocumentService {
     private final StorageProperties storageProperties;
     private final TaskExecutionService taskExecution;
     private final DocumentParseService documentParseService;
-    private final DocumentConfirmationMapper confirmationMapper;
+    private final ConfirmationMapper confirmationMapper;
     private final DocAuditSupport audit;
     private final ObjectMapper objectMapper;
     private final ThreadPoolTaskExecutor taskExecutor;
@@ -115,7 +115,7 @@ public class DocumentService {
                            StorageProperties storageProperties,
                            TaskExecutionService taskExecution,
                            DocumentParseService documentParseService,
-                           DocumentConfirmationMapper confirmationMapper,
+                           ConfirmationMapper confirmationMapper,
                            DocAuditSupport audit,
                            ObjectMapper objectMapper,
                            @Qualifier(AsyncConfig.TASK_EXECUTOR) ThreadPoolTaskExecutor taskExecutor) {
@@ -380,7 +380,7 @@ public class DocumentService {
             return new DocumentDeleteOutcome(false, null, null, null, String.valueOf(documentId), true);
         }
 
-        DocumentConfirmationMapper.PendingConfirmation pending =
+        ConfirmationMapper.PendingConfirmation pending =
                 confirmationMapper.selectPending(tenantId, userId, String.valueOf(documentId));
         if (pending != null) {
             return new DocumentDeleteOutcome(true, String.valueOf(pending.getId()), "PENDING",

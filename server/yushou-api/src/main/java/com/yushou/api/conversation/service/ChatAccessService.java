@@ -1,7 +1,7 @@
 package com.yushou.api.conversation.service;
 
 import com.yushou.model.entity.Conversation;
-import com.yushou.api.conversation.mapper.ConversationMapper;
+import com.yushou.mapper.ConversationMapper;
 import com.yushou.common.api.ErrorCode;
 import com.yushou.api.framework.auth.UserPrincipal;
 import com.yushou.common.exception.BizException;

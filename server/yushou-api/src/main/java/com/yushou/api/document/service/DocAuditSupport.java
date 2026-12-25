@@ -4,7 +4,7 @@ import com.yushou.common.api.TraceContext;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.yushou.api.framework.auth.UserPrincipal;
-import com.yushou.api.audit.mapper.AuditRecordMapper;
+import com.yushou.mapper.AuditLogMapper;
 import com.yushou.api.knowledge.service.KbAccessService;
 import com.yushou.api.util.SnowflakeIdGenerator;
 import org.slf4j.Logger;
@@ -26,11 +26,11 @@ public class DocAuditSupport {
 
     private static final Logger log = LoggerFactory.getLogger(DocAuditSupport.class);
 
-    private final AuditRecordMapper auditMapper;
+    private final AuditLogMapper auditMapper;
     private final ObjectMapper objectMapper;
     private final KbAccessService kbAccess;
 
-    public DocAuditSupport(AuditRecordMapper auditMapper, ObjectMapper objectMapper, KbAccessService kbAccess) {
+    public DocAuditSupport(AuditLogMapper auditMapper, ObjectMapper objectMapper, KbAccessService kbAccess) {
         this.auditMapper = auditMapper;
         this.objectMapper = objectMapper;
         this.kbAccess = kbAccess;
@@ -41,7 +41,7 @@ public class DocAuditSupport {
         try {
             String traceId = TraceContext.currentOrNew();
             String digest = sha256Hex(digestSource == null ? "" : digestSource);
-            auditMapper.insert(SnowflakeIdGenerator.nextId(),
+            auditMapper.insertRecord(SnowflakeIdGenerator.nextId(),
                     StringUtils.hasText(traceId) && traceId.length() <= 32 ? traceId : "-",
                     tenantId, userId, kbAccess.resolveUserName(tenantId, userId),
                     objectMapper.writeValueAsString(user == null ? List.of() : user.roles()),

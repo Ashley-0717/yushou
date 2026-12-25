@@ -5,21 +5,21 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.yushou.api.audit.AuditService;
 import com.yushou.model.entity.Conversation;
 import com.yushou.model.entity.ConversationMessage;
-import com.yushou.api.conversation.mapper.ConversationMapper;
-import com.yushou.api.conversation.mapper.ConversationMessageMapper;
+import com.yushou.mapper.ConversationMapper;
+import com.yushou.mapper.ConversationMessageMapper;
 import com.yushou.common.api.ErrorCode;
 import com.yushou.common.api.PageResult;
 import com.yushou.api.framework.auth.UserPrincipal;
 import com.yushou.common.api.TraceContext;
 import com.yushou.common.exception.BizException;
-import com.yushou.api.confirmation.mapper.ConfirmationCenterMapper;
+import com.yushou.mapper.ConfirmationMapper;
 import com.yushou.api.document.service.DocAccessService;
 import com.yushou.model.entity.FileObject;
 import com.yushou.mapper.FileObjectMapper;
 import com.yushou.model.entity.Document;
 import com.yushou.model.entity.KnowledgeBase;
-import com.yushou.api.knowledge.mapper.DocumentMapper;
-import com.yushou.api.knowledge.mapper.KnowledgeBaseMapper;
+import com.yushou.mapper.DocumentMapper;
+import com.yushou.mapper.KnowledgeBaseMapper;
 import com.yushou.api.knowledge.service.KbAccessService;
 import com.yushou.api.task.dto.CreateTaskRequest;
 import com.yushou.api.task.dto.StatusTransitionRequest;
@@ -35,9 +35,9 @@ import com.yushou.api.task.dto.TaskTransitionResponse;
 import com.yushou.model.entity.TaskEvent;
 import com.yushou.model.entity.Task;
 import com.yushou.model.entity.TaskStep;
-import com.yushou.api.task.mapper.TaskCenterMapper;
-import com.yushou.api.task.mapper.TaskEventMapper;
-import com.yushou.api.task.mapper.TaskStepMapper;
+import com.yushou.mapper.TaskMapper;
+import com.yushou.mapper.TaskEventMapper;
+import com.yushou.mapper.TaskStepMapper;
 import com.yushou.api.util.SnowflakeIdGenerator;
 import com.yushou.api.util.TimeFormat;
 import org.slf4j.Logger;
@@ -94,10 +94,10 @@ public class TaskCenterService {
 
     private final TaskExecutionService taskExecution;
     private final TaskRunService taskRunService;
-    private final TaskCenterMapper taskMapper;
+    private final TaskMapper taskMapper;
     private final TaskStepMapper stepMapper;
     private final TaskEventMapper eventMapper;
-    private final ConfirmationCenterMapper confirmationMapper;
+    private final ConfirmationMapper confirmationMapper;
     private final KbAccessService kbAccess;
     private final DocAccessService docAccess;
     private final ConversationMapper conversationMapper;
@@ -111,10 +111,10 @@ public class TaskCenterService {
 
     public TaskCenterService(TaskExecutionService taskExecution,
                              TaskRunService taskRunService,
-                             TaskCenterMapper taskMapper,
+                             TaskMapper taskMapper,
                              TaskStepMapper stepMapper,
                              TaskEventMapper eventMapper,
-                             ConfirmationCenterMapper confirmationMapper,
+                             ConfirmationMapper confirmationMapper,
                              KbAccessService kbAccess,
                              DocAccessService docAccess,
                              ConversationMapper conversationMapper,
@@ -275,7 +275,7 @@ public class TaskCenterService {
             page = (int) pages;
         }
         long offset = (long) (page - 1) * size;
-        List<Task> rows = taskMapper.selectList(tenantId, view, userId, deptId, statuses, scene,
+        List<Task> rows = taskMapper.selectTaskList(tenantId, view, userId, deptId, statuses, scene,
                 keywordLike, conversationId, createdFrom, createdTo, sortBy, sortOrder, size, offset);
         List<TaskSummaryView> list = new ArrayList<>(rows.size());
         for (Task row : rows) {
@@ -374,7 +374,7 @@ public class TaskCenterService {
                         continue;
                     }
                 }
-                Task task = taskMapper.selectById(taskId, tenantId);
+                Task task = taskMapper.selectTaskById(taskId, tenantId);
                 if (task == null || TERMINAL_STATUSES.contains(task.getStatus())) {
                     // 状态更新与终态事件写入存在极小时间差，补发一次尾部事件后关闭
                     sleepQuietly(200L);
@@ -427,7 +427,7 @@ public class TaskCenterService {
         long tenantId = KbAccessService.parseId(user.tenantId(), "tenantId");
         long userId = KbAccessService.parseId(user.userId(), "userId");
         long taskId = parseId(taskIdRaw, "taskId");
-        Task task = taskMapper.selectById(taskId, tenantId);
+        Task task = taskMapper.selectTaskById(taskId, tenantId);
         if (task == null) {
             throw new BizException(ErrorCode.NOT_FOUND, "task not found: " + taskId);
         }
@@ -494,7 +494,7 @@ public class TaskCenterService {
                 }
             }
         }
-        Task saved = taskMapper.selectById(taskId, tenantId);
+        Task saved = taskMapper.selectTaskById(taskId, tenantId);
         audit.record(user, tenantId, userId, "TASK_STATUS_TRANSITION", "TASK", String.valueOf(taskId),
                 current + "->" + target + (reason.isEmpty() ? "" : ":" + reason), taskId);
         return new TaskTransitionResponse(String.valueOf(taskId), saved == null ? target : saved.getStatus(),
@@ -508,7 +508,7 @@ public class TaskCenterService {
         long tenantId = KbAccessService.parseId(user.tenantId(), "tenantId");
         long userId = KbAccessService.parseId(user.userId(), "userId");
         long taskId = parseId(taskIdRaw, "taskId");
-        Task task = taskMapper.selectById(taskId, tenantId);
+        Task task = taskMapper.selectTaskById(taskId, tenantId);
         if (task == null) {
             throw new BizException(ErrorCode.NOT_FOUND, "task not found: " + taskId);
         }
@@ -540,7 +540,7 @@ public class TaskCenterService {
         event.put("previousStatus", current);
         event.put("occurredAt", TimeFormat.gmt(OffsetDateTime.now(ZoneOffset.UTC)));
         taskExecution.appendEvent(tenantId, taskId, "task.status", event);
-        Task saved = taskMapper.selectById(taskId, tenantId);
+        Task saved = taskMapper.selectTaskById(taskId, tenantId);
         audit.record(user, tenantId, userId, "TASK_TAKEOVER", "TASK", String.valueOf(taskId),
                 (reason.isEmpty() ? "takeover" : reason), taskId);
         return new TaskTakeoverResponse(String.valueOf(taskId), "PAUSED", true,
@@ -555,7 +555,7 @@ public class TaskCenterService {
         long tenantId = KbAccessService.parseId(user.tenantId(), "tenantId");
         long userId = KbAccessService.parseId(user.userId(), "userId");
         long taskId = parseId(taskIdRaw, "taskId");
-        Task task = taskMapper.selectById(taskId, tenantId);
+        Task task = taskMapper.selectTaskById(taskId, tenantId);
         if (task == null) {
             throw new BizException(ErrorCode.NOT_FOUND, "task not found: " + taskId);
         }
