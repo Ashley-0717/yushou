@@ -20,7 +20,7 @@ import com.yushou.common.api.ErrorCode;
 import com.yushou.common.api.PageResult;
 import com.yushou.api.framework.auth.UserPrincipal;
 import com.yushou.common.exception.BizException;
-import com.yushou.api.knowledge.service.KbAccessService;
+import com.yushou.api.knowledge.support.KbIds;
 import com.yushou.api.util.SnowflakeIdGenerator;
 import com.yushou.api.util.TimeFormat;
 import org.springframework.stereotype.Service;
@@ -70,8 +70,8 @@ public class ConversationServiceImpl implements ConversationService {
     @Override
     public ConversationView create(CreateConversationRequest request) {
         UserPrincipal user = chatAccess.requireUser();
-        long tenantId = KbAccessService.parseId(user.tenantId(), "tenantId");
-        long userId = KbAccessService.parseId(user.userId(), "userId");
+        long tenantId = KbIds.parseId(user.tenantId(), "tenantId");
+        long userId = KbIds.parseId(user.userId(), "userId");
         String title = "新对话";
         String primaryScene = null;
         List<Long> kbIds = List.of();
@@ -106,8 +106,8 @@ public class ConversationServiceImpl implements ConversationService {
     public PageResult<ConversationView> list(String keyword, Integer pageNum, Integer pageSize,
                                              String sortByRaw, String sortOrderRaw) {
         UserPrincipal user = chatAccess.requireUser();
-        long tenantId = KbAccessService.parseId(user.tenantId(), "tenantId");
-        long userId = KbAccessService.parseId(user.userId(), "userId");
+        long tenantId = KbIds.parseId(user.tenantId(), "tenantId");
+        long userId = KbIds.parseId(user.userId(), "userId");
         if (StringUtils.hasText(sortByRaw) && !"updatedAt".equals(sortByRaw.trim())) {
             throw new BizException(ErrorCode.PARAM_INVALID, "unsupported sortBy: " + sortByRaw);
         }
@@ -149,8 +149,8 @@ public class ConversationServiceImpl implements ConversationService {
     @Override
     public ConversationView detail(String conversationIdRaw) {
         UserPrincipal user = chatAccess.requireUser();
-        long tenantId = KbAccessService.parseId(user.tenantId(), "tenantId");
-        long userId = KbAccessService.parseId(user.userId(), "userId");
+        long tenantId = KbIds.parseId(user.tenantId(), "tenantId");
+        long userId = KbIds.parseId(user.userId(), "userId");
         Conversation conversation = chatAccess.requireOwned(tenantId, userId, conversationIdRaw);
         return toView(conversation);
     }
@@ -160,8 +160,8 @@ public class ConversationServiceImpl implements ConversationService {
     @Override
     public Map<String, Object> delete(String conversationIdRaw) {
         UserPrincipal user = chatAccess.requireUser();
-        long tenantId = KbAccessService.parseId(user.tenantId(), "tenantId");
-        long userId = KbAccessService.parseId(user.userId(), "userId");
+        long tenantId = KbIds.parseId(user.tenantId(), "tenantId");
+        long userId = KbIds.parseId(user.userId(), "userId");
         long conversationId = chatAccess.parseId(conversationIdRaw, "conversationId");
         Conversation conversation = conversationMapper.selectAny(conversationId, tenantId);
         if (conversation == null) {
@@ -182,8 +182,8 @@ public class ConversationServiceImpl implements ConversationService {
     public PageResult<MessageView> listMessages(String conversationIdRaw, Integer pageNum, Integer pageSize,
                                                 String sortOrderRaw) {
         UserPrincipal user = chatAccess.requireUser();
-        long tenantId = KbAccessService.parseId(user.tenantId(), "tenantId");
-        long userId = KbAccessService.parseId(user.userId(), "userId");
+        long tenantId = KbIds.parseId(user.tenantId(), "tenantId");
+        long userId = KbIds.parseId(user.userId(), "userId");
         Conversation conversation = chatAccess.requireOwned(tenantId, userId, conversationIdRaw);
         String sortOrder;
         if (!StringUtils.hasText(sortOrderRaw)) {
@@ -236,8 +236,8 @@ public class ConversationServiceImpl implements ConversationService {
     @Override
     public FeedbackResponse submitFeedback(String messageIdRaw, FeedbackRequest request) {
         UserPrincipal user = chatAccess.requireUser();
-        long tenantId = KbAccessService.parseId(user.tenantId(), "tenantId");
-        long userId = KbAccessService.parseId(user.userId(), "userId");
+        long tenantId = KbIds.parseId(user.tenantId(), "tenantId");
+        long userId = KbIds.parseId(user.userId(), "userId");
         long messageId = chatAccess.parseId(messageIdRaw, "messageId");
         if (request == null) {
             throw new BizException(ErrorCode.PARAM_MISSING, "request body is required");

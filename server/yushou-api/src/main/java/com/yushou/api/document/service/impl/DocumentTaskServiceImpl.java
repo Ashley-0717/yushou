@@ -26,6 +26,7 @@ import com.yushou.api.storage.service.FileStorageService;
 import com.yushou.model.entity.Document;
 import com.yushou.mapper.DocumentMapper;
 import com.yushou.api.knowledge.service.KbAccessService;
+import com.yushou.api.knowledge.support.KbIds;
 import com.yushou.api.task.service.TaskExecutionService;
 import com.yushou.api.util.SnowflakeIdGenerator;
 import com.yushou.api.util.TimeFormat;
@@ -116,8 +117,8 @@ public class DocumentTaskServiceImpl implements DocumentTaskService {
     @Override
     public TaskAcceptedResponse summarize(String documentIdRaw, SummaryRequest request) {
         UserPrincipal user = docAccess.requireUser();
-        long tenantId = KbAccessService.parseId(user.tenantId(), "tenantId");
-        long userId = KbAccessService.parseId(user.userId(), "userId");
+        long tenantId = KbIds.parseId(user.tenantId(), "tenantId");
+        long userId = KbIds.parseId(user.userId(), "userId");
         long documentId = docAccess.parseId(documentIdRaw, "documentId");
         Document doc = documentMapper.selectActive(documentId, tenantId);
         if (doc == null) {
@@ -284,8 +285,8 @@ public class DocumentTaskServiceImpl implements DocumentTaskService {
     @Override
     public TaskAcceptedResponse compare(ComparisonRequest request) {
         UserPrincipal user = docAccess.requireUser();
-        long tenantId = KbAccessService.parseId(user.tenantId(), "tenantId");
-        long userId = KbAccessService.parseId(user.userId(), "userId");
+        long tenantId = KbIds.parseId(user.tenantId(), "tenantId");
+        long userId = KbIds.parseId(user.userId(), "userId");
         if (request == null || request.documentIds() == null || request.documentIds().isEmpty()) {
             throw new BizException(ErrorCode.PARAM_MISSING, "documentIds is required");
         }
@@ -515,8 +516,8 @@ public class DocumentTaskServiceImpl implements DocumentTaskService {
     @Override
     public TaskAcceptedResponse draft(DraftRequest request) {
         UserPrincipal user = docAccess.requireUser();
-        long tenantId = KbAccessService.parseId(user.tenantId(), "tenantId");
-        long userId = KbAccessService.parseId(user.userId(), "userId");
+        long tenantId = KbIds.parseId(user.tenantId(), "tenantId");
+        long userId = KbIds.parseId(user.userId(), "userId");
         if (request == null || !StringUtils.hasText(request.instruction())) {
             throw new BizException(ErrorCode.PARAM_MISSING, "instruction is required");
         }

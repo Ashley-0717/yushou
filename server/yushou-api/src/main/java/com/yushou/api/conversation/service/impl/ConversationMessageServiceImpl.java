@@ -23,7 +23,7 @@ import com.yushou.mapper.FileObjectMapper;
 import com.yushou.api.knowledge.dto.SearchChunk;
 import com.yushou.model.entity.KnowledgeBase;
 import com.yushou.mapper.KnowledgeBaseMapper;
-import com.yushou.api.knowledge.service.KbAccessService;
+import com.yushou.api.knowledge.support.KbIds;
 import com.yushou.api.knowledge.service.KbSearchService;
 import com.yushou.api.task.service.TaskExecutionService;
 import com.yushou.api.util.SnowflakeIdGenerator;
@@ -103,8 +103,8 @@ public class ConversationMessageServiceImpl implements ConversationMessageServic
     @Transactional
     public SendMessageResponse send(String conversationIdRaw, SendMessageRequest request) {
         UserPrincipal user = chatAccess.requireUser();
-        long tenantId = KbAccessService.parseId(user.tenantId(), "tenantId");
-        long userId = KbAccessService.parseId(user.userId(), "userId");
+        long tenantId = KbIds.parseId(user.tenantId(), "tenantId");
+        long userId = KbIds.parseId(user.userId(), "userId");
         Conversation conversation = chatAccess.requireOwned(tenantId, userId, conversationIdRaw);
 
         String content = request == null || request.content() == null ? "" : request.content().trim();

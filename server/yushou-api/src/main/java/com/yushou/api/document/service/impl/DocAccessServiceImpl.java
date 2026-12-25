@@ -7,6 +7,7 @@ import com.yushou.api.framework.auth.UserPrincipal;
 import com.yushou.common.exception.BizException;
 import com.yushou.model.entity.Document;
 import com.yushou.api.knowledge.service.KbAccessService;
+import com.yushou.api.knowledge.support.KbIds;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
@@ -51,7 +52,7 @@ public class DocAccessServiceImpl implements DocAccessService {
         if (doc == null || user == null) {
             return false;
         }
-        long userId = KbAccessService.parseId(user.userId(), "userId");
+        long userId = KbIds.parseId(user.userId(), "userId");
         if (doc.getOwnerId() != null && doc.getOwnerId() == userId) {
             return true;
         }

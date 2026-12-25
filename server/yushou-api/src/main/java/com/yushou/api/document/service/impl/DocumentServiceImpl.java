@@ -31,6 +31,7 @@ import com.yushou.model.entity.KnowledgeBase;
 import com.yushou.mapper.DocumentMapper;
 import com.yushou.mapper.KnowledgeBaseDocumentMapper;
 import com.yushou.api.knowledge.service.KbAccessService;
+import com.yushou.api.knowledge.support.KbIds;
 import com.yushou.api.task.service.TaskExecutionService;
 import com.yushou.api.util.SnowflakeIdGenerator;
 import com.yushou.api.util.TimeFormat;
@@ -145,8 +146,8 @@ public class DocumentServiceImpl implements DocumentService {
     @Transactional
     public DocumentView upload(MultipartFile file, String sensitivityLevelRaw, String kbIdRaw, String nameRaw) {
         UserPrincipal user = docAccess.requireUser();
-        long tenantId = KbAccessService.parseId(user.tenantId(), "tenantId");
-        long userId = KbAccessService.parseId(user.userId(), "userId");
+        long tenantId = KbIds.parseId(user.tenantId(), "tenantId");
+        long userId = KbIds.parseId(user.userId(), "userId");
         if (file == null || file.isEmpty()) {
             throw new BizException(ErrorCode.PARAM_MISSING, "file is required and must not be empty");
         }
@@ -275,8 +276,8 @@ public class DocumentServiceImpl implements DocumentService {
                                                 Integer pageNum, Integer pageSize,
                                                 String sortByRaw, String sortOrderRaw) {
         UserPrincipal user = docAccess.requireUser();
-        long tenantId = KbAccessService.parseId(user.tenantId(), "tenantId");
-        long userId = KbAccessService.parseId(user.userId(), "userId");
+        long tenantId = KbIds.parseId(user.tenantId(), "tenantId");
+        long userId = KbIds.parseId(user.userId(), "userId");
 
         String fileType = null;
         if (StringUtils.hasText(fileTypeRaw)) {
@@ -359,7 +360,7 @@ public class DocumentServiceImpl implements DocumentService {
     @Override
     public DocumentView detail(String documentIdRaw) {
         UserPrincipal user = docAccess.requireUser();
-        long tenantId = KbAccessService.parseId(user.tenantId(), "tenantId");
+        long tenantId = KbIds.parseId(user.tenantId(), "tenantId");
         long documentId = docAccess.parseId(documentIdRaw, "documentId");
         Document doc = documentMapper.selectActive(documentId, tenantId);
         if (doc == null) {
@@ -376,8 +377,8 @@ public class DocumentServiceImpl implements DocumentService {
     @Transactional
     public DocumentDeleteOutcome delete(String documentIdRaw) {
         UserPrincipal user = docAccess.requireUser();
-        long tenantId = KbAccessService.parseId(user.tenantId(), "tenantId");
-        long userId = KbAccessService.parseId(user.userId(), "userId");
+        long tenantId = KbIds.parseId(user.tenantId(), "tenantId");
+        long userId = KbIds.parseId(user.userId(), "userId");
         long documentId = docAccess.parseId(documentIdRaw, "documentId");
         Document doc = documentMapper.selectAny(documentId, tenantId);
         if (doc == null) {
@@ -421,7 +422,7 @@ public class DocumentServiceImpl implements DocumentService {
     @Override
     public ParseResultResponse parseResult(String documentIdRaw, Integer pageNo, String blockTypeRaw) {
         UserPrincipal user = docAccess.requireUser();
-        long tenantId = KbAccessService.parseId(user.tenantId(), "tenantId");
+        long tenantId = KbIds.parseId(user.tenantId(), "tenantId");
         long documentId = docAccess.parseId(documentIdRaw, "documentId");
         if (pageNo != null && pageNo < 1) {
             throw new BizException(ErrorCode.PARAM_INVALID, "pageNo must be >= 1");

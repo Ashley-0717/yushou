@@ -21,6 +21,7 @@ import com.yushou.model.entity.KnowledgeBase;
 import com.yushou.mapper.DocumentMapper;
 import com.yushou.mapper.KnowledgeBaseMapper;
 import com.yushou.api.knowledge.service.KbAccessService;
+import com.yushou.api.knowledge.support.KbIds;
 import com.yushou.api.task.dto.CreateTaskRequest;
 import com.yushou.api.task.dto.StatusTransitionRequest;
 import com.yushou.api.task.dto.TaskAcceptedResponse;
@@ -148,8 +149,8 @@ public class TaskCenterService {
     public TaskAcceptedResponse create(CreateTaskRequest request) {
         UserPrincipal user = kbAccess.requireUser();
         kbAccess.requirePermission(user, "task:create");
-        long tenantId = KbAccessService.parseId(user.tenantId(), "tenantId");
-        long userId = KbAccessService.parseId(user.userId(), "userId");
+        long tenantId = KbIds.parseId(user.tenantId(), "tenantId");
+        long userId = KbIds.parseId(user.userId(), "userId");
         if (request == null) {
             throw new BizException(ErrorCode.PARAM_MISSING, "request body is required");
         }
@@ -219,8 +220,8 @@ public class TaskCenterService {
                                             String sortOrderRaw, String viewRaw) {
         UserPrincipal user = kbAccess.requireUser();
         kbAccess.requirePermission(user, "task:read");
-        long tenantId = KbAccessService.parseId(user.tenantId(), "tenantId");
-        long userId = KbAccessService.parseId(user.userId(), "userId");
+        long tenantId = KbIds.parseId(user.tenantId(), "tenantId");
+        long userId = KbIds.parseId(user.userId(), "userId");
 
         String view = StringUtils.hasText(viewRaw) ? viewRaw.trim().toLowerCase(Locale.ROOT) : "mine";
         Long deptId = null;
@@ -424,8 +425,8 @@ public class TaskCenterService {
 
     public TaskTransitionResponse transition(String taskIdRaw, StatusTransitionRequest request) {
         UserPrincipal user = kbAccess.requireUser();
-        long tenantId = KbAccessService.parseId(user.tenantId(), "tenantId");
-        long userId = KbAccessService.parseId(user.userId(), "userId");
+        long tenantId = KbIds.parseId(user.tenantId(), "tenantId");
+        long userId = KbIds.parseId(user.userId(), "userId");
         long taskId = parseId(taskIdRaw, "taskId");
         Task task = taskMapper.selectTaskById(taskId, tenantId);
         if (task == null) {
@@ -505,8 +506,8 @@ public class TaskCenterService {
 
     public TaskTakeoverResponse takeover(String taskIdRaw, TaskTakeoverRequest request) {
         UserPrincipal user = kbAccess.requireUser();
-        long tenantId = KbAccessService.parseId(user.tenantId(), "tenantId");
-        long userId = KbAccessService.parseId(user.userId(), "userId");
+        long tenantId = KbIds.parseId(user.tenantId(), "tenantId");
+        long userId = KbIds.parseId(user.userId(), "userId");
         long taskId = parseId(taskIdRaw, "taskId");
         Task task = taskMapper.selectTaskById(taskId, tenantId);
         if (task == null) {
@@ -552,8 +553,8 @@ public class TaskCenterService {
 
     private Task requireAccessibleTask(String taskIdRaw) {
         UserPrincipal user = kbAccess.requireUser();
-        long tenantId = KbAccessService.parseId(user.tenantId(), "tenantId");
-        long userId = KbAccessService.parseId(user.userId(), "userId");
+        long tenantId = KbIds.parseId(user.tenantId(), "tenantId");
+        long userId = KbIds.parseId(user.userId(), "userId");
         long taskId = parseId(taskIdRaw, "taskId");
         Task task = taskMapper.selectTaskById(taskId, tenantId);
         if (task == null) {

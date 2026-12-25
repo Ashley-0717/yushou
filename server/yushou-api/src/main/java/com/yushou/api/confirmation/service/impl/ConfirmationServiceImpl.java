@@ -17,6 +17,7 @@ import com.yushou.api.confirmation.dto.DecisionRequest;
 import com.yushou.model.entity.Confirmation;
 import com.yushou.mapper.ConfirmationMapper;
 import com.yushou.api.knowledge.service.KbAccessService;
+import com.yushou.api.knowledge.support.KbIds;
 import com.yushou.model.entity.Task;
 import com.yushou.mapper.TaskMapper;
 import com.yushou.mapper.TaskStepMapper;
@@ -88,8 +89,8 @@ public class ConfirmationServiceImpl implements ConfirmationService {
                                                     String assigneeScopeRaw, Integer pageNum, Integer pageSize,
                                                     String sortByRaw, String sortOrderRaw) {
         UserPrincipal user = kbAccess.requireUser();
-        long tenantId = KbAccessService.parseId(user.tenantId(), "tenantId");
-        long userId = KbAccessService.parseId(user.userId(), "userId");
+        long tenantId = KbIds.parseId(user.tenantId(), "tenantId");
+        long userId = KbIds.parseId(user.userId(), "userId");
         expireOverdue(tenantId);
 
         boolean createdScope = false;
@@ -145,8 +146,8 @@ public class ConfirmationServiceImpl implements ConfirmationService {
     @Override
     public ConfirmationView detail(String confirmationIdRaw) {
         UserPrincipal user = kbAccess.requireUser();
-        long tenantId = KbAccessService.parseId(user.tenantId(), "tenantId");
-        long userId = KbAccessService.parseId(user.userId(), "userId");
+        long tenantId = KbIds.parseId(user.tenantId(), "tenantId");
+        long userId = KbIds.parseId(user.userId(), "userId");
         long confirmationId = parseId(confirmationIdRaw, "confirmationId");
         Confirmation record = confirmationMapper.selectCenterById(confirmationId, tenantId);
         if (record == null) {
@@ -166,8 +167,8 @@ public class ConfirmationServiceImpl implements ConfirmationService {
     @Override
     public ConfirmationView decide(String confirmationIdRaw, DecisionRequest request) {
         UserPrincipal user = kbAccess.requireUser();
-        long tenantId = KbAccessService.parseId(user.tenantId(), "tenantId");
-        long userId = KbAccessService.parseId(user.userId(), "userId");
+        long tenantId = KbIds.parseId(user.tenantId(), "tenantId");
+        long userId = KbIds.parseId(user.userId(), "userId");
         long confirmationId = parseId(confirmationIdRaw, "confirmationId");
         Confirmation record = confirmationMapper.selectCenterById(confirmationId, tenantId);
         if (record == null) {
