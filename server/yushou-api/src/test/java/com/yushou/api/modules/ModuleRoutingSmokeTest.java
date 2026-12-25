@@ -4,6 +4,9 @@ import com.yushou.api.auth.JwtService;
 import com.yushou.api.framework.auth.PermissionProvider;
 import com.yushou.api.framework.auth.TokenSessionValidator;
 import com.yushou.api.framework.auth.UserPrincipal;
+import com.yushou.api.modules.meeting.dto.MeetingListQuery;
+import com.yushou.api.modules.meeting.service.MeetingService;
+import com.yushou.common.api.PageResult;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -18,7 +21,6 @@ import java.util.List;
 import java.util.Map;
 
 import static org.hamcrest.Matchers.containsString;
-import static org.hamcrest.Matchers.nullValue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -55,12 +57,20 @@ class ModuleRoutingSmokeTest {
     @MockBean
     private PermissionProvider permissionProvider;
 
+    // Step 3 后会议纪要已为真实实现（会查询数据库），本冒烟测试不连库，桩掉 Service 验证路由与拦截链可达
+    @MockBean
+    private MeetingService meetingService;
+
     @BeforeEach
     void stubSessionValidator() {
         when(sessionValidator.validate(any(), any())).thenAnswer(invocation -> invocation.getArgument(0));
         when(permissionProvider.permissionsOf(any(UserPrincipal.class))).thenAnswer(invocation -> {
             UserPrincipal principal = invocation.getArgument(0);
             return principal == null ? null : principal.permissions();
+        });
+        when(meetingService.list(any(MeetingListQuery.class))).thenAnswer(invocation -> {
+            MeetingListQuery query = invocation.getArgument(0);
+            return PageResult.of(List.of(), 0, query);
         });
     }
 
@@ -88,14 +98,14 @@ class ModuleRoutingSmokeTest {
     }
 
     @Test
-    void getMeetingsWithReadPermissionReachesControllerStub() throws Exception {
+    void getMeetingsWithReadPermissionReachesController() throws Exception {
         mockMvc.perform(get("/api/meetings").header("Authorization", bearer("meeting:read")))
-                .andExpect(status().isServiceUnavailable())
-                .andExpect(jsonPath("$.errorCode").value("B0201"))
-                .andExpect(jsonPath("$.errorMessage").value("not implemented yet: 10.2 GET /api/meetings"))
-                .andExpect(jsonPath("$.userTip").value("当前部分功能暂时受限，其他功能仍可使用。"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.errorCode").value("00000"))
                 .andExpect(jsonPath("$.traceId").isNotEmpty())
-                .andExpect(jsonPath("$.data").value(nullValue()));
+                .andExpect(jsonPath("$.data.pageNum").value(1))
+                .andExpect(jsonPath("$.data.total").value(0))
+                .andExpect(jsonPath("$.data.list").isArray());
     }
 
     @Test

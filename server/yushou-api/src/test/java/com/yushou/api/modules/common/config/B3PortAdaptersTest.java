@@ -1,0 +1,347 @@
+package com.yushou.api.modules.common.config;
+
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.yushou.api.audit.AuditService;
+import com.yushou.api.framework.auth.AuthContext;
+import com.yushou.api.framework.auth.UserPrincipal;
+import com.yushou.api.modules.common.port.AuditPort;
+import com.yushou.api.modules.common.port.ConfirmationPort;
+import com.yushou.api.modules.common.port.FileServicePort;
+import com.yushou.api.modules.common.port.TaskPort;
+import com.yushou.api.modules.common.port.UserDirectoryPort;
+import com.yushou.api.modules.support.ContractTestSupport;
+import com.yushou.api.task.service.TaskExecutionService;
+import com.yushou.common.exception.BizException;
+import com.yushou.mapper.AppUserMapper;
+import com.yushou.mapper.ConfirmationCommandMapper;
+import com.yushou.mapper.FileObjectMapper;
+import com.yushou.mapper.UserIdentityMapper;
+import com.yushou.model.entity.AppUser;
+import com.yushou.model.entity.FileObject;
+import com.yushou.model.entity.Task;
+import com.yushou.model.entity.UserIdentity;
+import com.yushou.model.enums.ConfirmationConfirmationType;
+import com.yushou.model.enums.ConfirmationRiskLevel;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyMap;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+/**
+ * B3 端口真实适配（{@link B3PortAdapters}）单测：用户/文件/审计/任务/确认单端口到主线服务的映射。
+ */
+class B3PortAdaptersTest {
+
+    private static final long TENANT_ID = 1938471029384750000L;
+    private static final long USER_ID = 1938471029384751001L;
+    private static final long OTHER_TENANT_ID = 1938471029384759999L;
+    private static final String TENANT = String.valueOf(TENANT_ID);
+    private static final String USER = String.valueOf(USER_ID);
+
+    @AfterEach
+    void tearDown() {
+        AuthContext.clear();
+    }
+
+    private UserPrincipal principal() {
+        return new UserPrincipal(USER, TENANT, "d-1", "张三", "zhangsan@example.com",
+                Set.of("EMPLOYEE"), Set.of("meeting:manage"), 1);
+    }
+
+    private AppUser appUser(long id, long tenantId, String name, String email, String status) {
+        AppUser user = new AppUser();
+        user.setId(id);
+        user.setTenantId(tenantId);
+        user.setDeptId(300L);
+        user.setName(name);
+        user.setEmail(email);
+        user.setStatus(status);
+        return user;
+    }
+
+    // ===================== 用户目录 =====================
+
+    @Test
+    void userDirectoryPort_findByIdAndBatchRespectTenant() {
+        AppUserMapper appUserMapper = mock(AppUserMapper.class);
+        UserIdentityMapper identityMapper = mock(UserIdentityMapper.class);
+        UserDirectoryPort port = new B3PortAdapters().userDirectoryPort(appUserMapper, identityMapper);
+        AppUser user = appUser(2001L, TENANT_ID, "李四", "lisi@example.com", "ACTIVE");
+        AppUser otherTenant = appUser(3001L, OTHER_TENANT_ID, "别租户", "other@example.com", "ACTIVE");
+        when(appUserMapper.selectById(2001L)).thenReturn(user);
+        when(appUserMapper.selectBatchIds(any())).thenReturn(List.of(user, otherTenant));
+
+        Optional<UserDirectoryPort.UserInfo> found = port.findById(TENANT, "2001");
+        assertThat(found).isPresent();
+        UserDirectoryPort.UserInfo info = found.get();
+        assertThat(info.userId()).isEqualTo("2001");
+        assertThat(info.tenantId()).isEqualTo(TENANT);
+        assertThat(info.name()).isEqualTo("李四");
+        assertThat(info.email()).isEqualTo("lisi@example.com");
+        assertThat(info.deptId()).isEqualTo("300");
+        assertThat(info.status()).isEqualTo("ACTIVE");
+
+        assertThat(port.findById(TENANT, "3001")).isEmpty();
+        assertThat(port.findById("999", "2001")).isEmpty();
+        assertThat(port.findById(TENANT, "bad")).isEmpty();
+
+        List<UserDirectoryPort.UserInfo> batch = port.findByIds(TENANT, List.of("2001", "3001", "bad", "2001"));
+        assertThat(batch).extracting(UserDirectoryPort.UserInfo::userId).containsExactly("2001");
+        assertThat(port.findByIds(TENANT, List.of())).isEmpty();
+        assertThat(port.findByIds("999", List.of("2001"))).isEmpty();
+    }
+
+    @Test
+    void userDirectoryPort_mapsFeishuIdentityToPlatformUser() {
+        AppUserMapper appUserMapper = mock(AppUserMapper.class);
+        UserIdentityMapper identityMapper = mock(UserIdentityMapper.class);
+        UserDirectoryPort port = new B3PortAdapters().userDirectoryPort(appUserMapper, identityMapper);
+        UserIdentity identity = new UserIdentity();
+        identity.setId(9001L);
+        identity.setTenantId(TENANT_ID);
+        identity.setUserId(2001L);
+        identity.setProvider("FEISHU");
+        identity.setOpenId("ou_1");
+        identity.setUnionId("on_1");
+        when(identityMapper.selectOne(any())).thenReturn(identity);
+        when(appUserMapper.selectById(2001L)).thenReturn(appUser(2001L, TENANT_ID, "李四", "lisi@example.com", "ACTIVE"));
+
+        Optional<UserDirectoryPort.UserIdentity> mapped = port.findByFeishuIdentity("ou_1", null);
+
+        assertThat(mapped).isPresent();
+        assertThat(mapped.get().userId()).isEqualTo("2001");
+        assertThat(mapped.get().tenantId()).isEqualTo(TENANT);
+        assertThat(mapped.get().name()).isEqualTo("李四");
+        assertThat(mapped.get().email()).isEqualTo("lisi@example.com");
+        assertThat(port.findByFeishuIdentity("", "")).isEmpty();
+    }
+
+    // ===================== 文件服务 =====================
+
+    @Test
+    void fileServicePort_mapsFileObjectToFileMeta() {
+        FileObjectMapper fileMapper = mock(FileObjectMapper.class);
+        FileServicePort port = new B3PortAdapters().fileServicePort(fileMapper);
+        FileObject file = new FileObject();
+        file.setId(5001L);
+        file.setTenantId(TENANT_ID);
+        file.setName("meeting.mp3");
+        file.setMimeType("audio/mpeg");
+        file.setSizeBytes(1024L);
+        file.setStatus("AVAILABLE");
+        file.setBizType("MEETING_AUDIO");
+        when(fileMapper.selectActive(5001L, TENANT_ID)).thenReturn(file);
+
+        Optional<FileServicePort.FileMeta> meta = port.findById(TENANT, "5001");
+
+        assertThat(meta).isPresent();
+        assertThat(meta.get().fileId()).isEqualTo("5001");
+        assertThat(meta.get().name()).isEqualTo("meeting.mp3");
+        assertThat(meta.get().mimeType()).isEqualTo("audio/mpeg");
+        assertThat(meta.get().sizeBytes()).isEqualTo(1024L);
+        assertThat(meta.get().status()).isEqualTo("AVAILABLE");
+        assertThat(meta.get().bizType()).isEqualTo("MEETING_AUDIO");
+        assertThat(port.findById(TENANT, "abc")).isEmpty();
+    }
+
+    @Test
+    void fileServicePort_returnsEmptyWhenFileMissingOrOtherTenant() {
+        FileObjectMapper fileMapper = mock(FileObjectMapper.class);
+        FileServicePort port = new B3PortAdapters().fileServicePort(fileMapper);
+        when(fileMapper.selectActive(5001L, TENANT_ID)).thenReturn(null);
+        assertThat(port.findById(TENANT, "5001")).isEmpty();
+        assertThat(port.findById(TENANT, "bad")).isEmpty();
+    }
+
+    // ===================== 审计 =====================
+
+    @Test
+    void auditPort_recordsThroughAuditService() {
+        AuditService auditService = mock(AuditService.class);
+        AuditPort port = new B3PortAdapters().auditPort(auditService);
+        UserPrincipal principal = principal();
+        AuthContext.set(principal);
+
+        port.record(new AuditPort.AuditEvent(TENANT, USER, "meeting.create", "MEETING", "1001",
+                "SUCCESS", "participantCount=2"));
+        verify(auditService).record(principal, TENANT_ID, USER_ID, "meeting.create", "MEETING",
+                "1001", "participantCount=2");
+
+        // detail 为空时退回 result 作为摘要
+        port.record(new AuditPort.AuditEvent(TENANT, USER, "meeting.update", "MEETING", "1001",
+                "FAILED", ""));
+        verify(auditService).record(principal, TENANT_ID, USER_ID, "meeting.update", "MEETING",
+                "1001", "FAILED");
+
+        port.record(null);
+        verify(auditService, org.mockito.Mockito.times(2)).record(any(), anyLong(), anyLong(),
+                anyString(), anyString(), anyString(), anyString());
+    }
+
+    // ===================== 任务编排 =====================
+
+    @Test
+    void taskPort_createTaskDelegatesToTaskExecutionService() {
+        TaskExecutionService taskExecutionService = mock(TaskExecutionService.class);
+        ObjectMapper objectMapper = ContractTestSupport.objectMapper();
+        TaskPort port = new B3PortAdapters().taskPort(taskExecutionService, objectMapper);
+        when(taskExecutionService.createTask(eq(TENANT_ID), eq(USER_ID), eq("MEETING_MINUTES"),
+                eq("会议纪要"), isNull(), isNull(), anyMap(), isNull())).thenReturn(555L);
+        Map<String, Object> input = Map.of("meetingId", "1001");
+
+        TaskPort.TaskCreated created = port.createTask(new TaskPort.CreateTaskCommand(
+                "MEETING_MINUTES", "会议纪要", TENANT, USER, input));
+
+        assertThat(created.taskId()).isEqualTo("555");
+        assertThat(created.status()).isEqualTo("CREATED");
+        verify(taskExecutionService).createTask(TENANT_ID, USER_ID, "MEETING_MINUTES", "会议纪要",
+                null, null, input, null);
+    }
+
+    @Test
+    void taskPort_getTaskMapsStatusRefsAndErrors() {
+        TaskExecutionService taskExecutionService = mock(TaskExecutionService.class);
+        ObjectMapper objectMapper = ContractTestSupport.objectMapper();
+        TaskPort port = new B3PortAdapters().taskPort(taskExecutionService, objectMapper);
+        AuthContext.set(principal());
+
+        Task task = new Task();
+        task.setId(555L);
+        task.setTenantId(TENANT_ID);
+        task.setScene("MEETING_MINUTES");
+        task.setStatus("SUCCEEDED");
+        task.setResultSummary("已生成纪要");
+        task.setOutputRefs("{\"minutesId\":\"3001\"}");
+        task.setError("{}");
+        when(taskExecutionService.findTask(555L, TENANT_ID)).thenReturn(task);
+
+        TaskPort.TaskInfo info = port.getTask("555");
+        assertThat(info.taskId()).isEqualTo("555");
+        assertThat(info.scene()).isEqualTo("MEETING_MINUTES");
+        assertThat(info.status()).isEqualTo("SUCCEEDED");
+        assertThat(info.resultSummary()).isEqualTo("已生成纪要");
+        assertThat(info.outputRefs()).containsEntry("minutesId", "3001");
+        assertThat(info.errorCode()).isEmpty();
+        assertThat(info.errorMessage()).isEmpty();
+
+        Task failed = new Task();
+        failed.setId(556L);
+        failed.setTenantId(TENANT_ID);
+        failed.setScene("MEETING_MINUTES");
+        failed.setStatus("FAILED");
+        failed.setResultSummary("");
+        failed.setOutputRefs("{}");
+        failed.setError("{\"errorCode\":\"C0101\",\"errorMessage\":\"model down\"}");
+        when(taskExecutionService.findTask(556L, TENANT_ID)).thenReturn(failed);
+
+        TaskPort.TaskInfo failedInfo = port.getTask("556");
+        assertThat(failedInfo.errorCode()).isEqualTo("C0101");
+        assertThat(failedInfo.errorMessage()).isEqualTo("model down");
+
+        assertThatThrownBy(() -> port.getTask("abc"))
+                .isInstanceOfSatisfying(BizException.class,
+                        e -> assertThat(e.getErrorCode()).isEqualTo("A0402"));
+        assertThatThrownBy(() -> port.getTask("999"))
+                .isInstanceOfSatisfying(BizException.class,
+                        e -> assertThat(e.getErrorCode()).isEqualTo("A0420"));
+    }
+
+    // ===================== 确认单 =====================
+
+    @Test
+    void confirmationPort_insertsPendingConfirmationWithEditableFields() throws Exception {
+        ConfirmationCommandMapper commandMapper = mock(ConfirmationCommandMapper.class);
+        ObjectMapper objectMapper = ContractTestSupport.objectMapper();
+        ConfirmationPort port = new B3PortAdapters().confirmationPort(commandMapper, objectMapper);
+        OffsetDateTime expiresAt = OffsetDateTime.of(2026, 12, 25, 8, 0, 0, 0, ZoneOffset.UTC);
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("meetingId", "1001");
+        payload.put("message", "请查收");
+
+        ConfirmationPort.CreatedConfirmation created = port.create(new ConfirmationPort.CreateConfirmationCommand(
+                TENANT, USER, ConfirmationConfirmationType.MINUTES_DISTRIBUTE,
+                "分发会议纪要：产品评审会", "向 2 个接收人分发", ConfirmationRiskLevel.MEDIUM,
+                payload, Set.of("message", "recipientUserIds", "actionItems"), expiresAt, null, null));
+
+        ArgumentCaptor<String> payloadCaptor = ArgumentCaptor.forClass(String.class);
+        verify(commandMapper).insertPending(anyLong(), eq(TENANT_ID), eq("MINUTES_DISTRIBUTE"),
+                isNull(), isNull(), eq(USER_ID), eq("分发会议纪要：产品评审会"), eq("向 2 个接收人分发"),
+                payloadCaptor.capture(), eq("MEDIUM"), eq(expiresAt));
+        Map<String, Object> saved = objectMapper.readValue(payloadCaptor.getValue(),
+                new TypeReference<Map<String, Object>>() {
+                });
+        assertThat(saved)
+                .containsEntry("meetingId", "1001")
+                .containsEntry("message", "请查收");
+        assertThat(((List<?>) saved.get("editableFields")).stream().map(String::valueOf).toList())
+                .containsExactlyInAnyOrder("message", "recipientUserIds", "actionItems");
+        assertThat(created.status()).isEqualTo("PENDING");
+        assertThat(created.expiresAt()).isEqualTo(expiresAt);
+        assertThat(created.confirmationId()).isNotBlank();
+        assertThat(Long.parseLong(created.confirmationId())).isPositive();
+    }
+
+    @Test
+    void confirmationPort_defaultsExpiryRiskLevelAndTruncatesText() throws Exception {
+        ConfirmationCommandMapper commandMapper = mock(ConfirmationCommandMapper.class);
+        ObjectMapper objectMapper = ContractTestSupport.objectMapper();
+        ConfirmationPort port = new B3PortAdapters().confirmationPort(commandMapper, objectMapper);
+
+        port.create(new ConfirmationPort.CreateConfirmationCommand(
+                TENANT, USER, ConfirmationConfirmationType.CALENDAR_CREATE,
+                "t".repeat(200), "s".repeat(400), null, Map.of(), null, null, null, null));
+
+        ArgumentCaptor<String> titleCaptor = ArgumentCaptor.forClass(String.class);
+        ArgumentCaptor<String> summaryCaptor = ArgumentCaptor.forClass(String.class);
+        ArgumentCaptor<String> payloadCaptor = ArgumentCaptor.forClass(String.class);
+        ArgumentCaptor<String> riskCaptor = ArgumentCaptor.forClass(String.class);
+        ArgumentCaptor<OffsetDateTime> expiresCaptor = ArgumentCaptor.forClass(OffsetDateTime.class);
+        verify(commandMapper).insertPending(anyLong(), eq(TENANT_ID), eq("CALENDAR_CREATE"),
+                isNull(), isNull(), eq(USER_ID), titleCaptor.capture(), summaryCaptor.capture(),
+                payloadCaptor.capture(), riskCaptor.capture(), expiresCaptor.capture());
+        assertThat(titleCaptor.getValue()).hasSize(128);
+        assertThat(summaryCaptor.getValue()).hasSize(300);
+        assertThat(riskCaptor.getValue()).isEqualTo("MEDIUM");
+        assertThat(expiresCaptor.getValue())
+                .isAfter(OffsetDateTime.now(ZoneOffset.UTC).plusHours(23))
+                .isBefore(OffsetDateTime.now(ZoneOffset.UTC).plusHours(25));
+        Map<String, Object> saved = objectMapper.readValue(payloadCaptor.getValue(),
+                new TypeReference<Map<String, Object>>() {
+                });
+        assertThat(saved).isEmpty();
+    }
+
+    @Test
+    void confirmationPort_rejectsNonNumericTenantOrRequester() {
+        ConfirmationCommandMapper commandMapper = mock(ConfirmationCommandMapper.class);
+        ConfirmationPort port = new B3PortAdapters().confirmationPort(commandMapper, ContractTestSupport.objectMapper());
+        assertThatThrownBy(() -> port.create(new ConfirmationPort.CreateConfirmationCommand(
+                "abc", USER, ConfirmationConfirmationType.MINUTES_DISTRIBUTE, "t", "s",
+                ConfirmationRiskLevel.MEDIUM, Map.of(), null, null, null, null)))
+                .isInstanceOfSatisfying(BizException.class,
+                        e -> assertThat(e.getErrorCode()).isEqualTo("A0402"));
+        verify(commandMapper, org.mockito.Mockito.never()).insertPending(anyLong(), anyLong(), anyString(),
+                any(), any(), anyLong(), anyString(), anyString(), anyString(), anyString(), any());
+    }
+}
