@@ -35,7 +35,8 @@ import java.util.UUID;
  *
  * <p>修复：callback 统一委托 {@link AuthService#login}，由第五章 {@code TokenService.createSession}
  * 签发 sub=数值 userId、tenantId=数值 tenantId、带 jti/sessionVersion 的正式 accessToken，
- * 并纳入 jti 黑名单与 refreshToken 轮换体系。前端拿到的 {@code ?token=} 因此与
+ * 并纳入 jti 黑名单与 refreshToken 轮换体系。回调同时回传 {@code ?refresh_token=} 供前端静默续期。
+ * 前端拿到的 {@code ?token=} 因此与
  * {@code POST /api/auth/feishu_login} 完全等价；已签发的旧令牌由 JwtAuthFilter 的
  * 数值型 claim 门禁与 AuthSessionValidator 明确拒绝（A0202）。</p>
  *
@@ -84,10 +85,14 @@ public class FeishuAuthController {
             // 不再自签旧 JWT：统一走第五章 5.1 正式登录，令牌携带数值型 tenantId / userId
             LoginResponse login = authService.login(new FeishuLoginRequest(code, props.getRedirectUri()));
             String token = login.accessToken();
+            String refreshToken = login.refreshToken();
             String name = login.user() == null ? "" : login.user().name();
 
+            // 同时回传 refreshToken：前端在 accessToken 过期后静默调用 POST /api/auth/refresh 续期，
+            // 仅当 refreshToken 也失效（超过 7 天或已吊销）时才引导用户重新飞书登录。
             String target = UriComponentsBuilder.fromUriString(props.getWebBaseUrl())
                     .queryParam("token", token)
+                    .queryParam("refresh_token", refreshToken)
                     .queryParam("name", URLEncoder.encode(name, StandardCharsets.UTF_8))
                     .build().toUriString();
             log.info("feishu oidc login success via chapter5 auth: userId={}, name={}",

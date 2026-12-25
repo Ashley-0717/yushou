@@ -78,6 +78,7 @@ class FeishuAuthControllerTest {
                         .param("code", "feishu-code-1").param("state", "valid-state"))
                 .andExpect(status().isFound())
                 .andExpect(header().string("Location", containsString("token=" + FORMAL_TOKEN)))
+                .andExpect(header().string("Location", containsString("refresh_token=rt_formal")))
                 .andExpect(header().string("Location", containsString("name=")));
 
         ArgumentCaptor<FeishuLoginRequest> captor = ArgumentCaptor.forClass(FeishuLoginRequest.class);

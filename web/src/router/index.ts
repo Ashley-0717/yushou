@@ -67,24 +67,29 @@ const router = createRouter({
 })
 
 const TOKEN_KEY = 'yushou_token'
+const REFRESH_KEY = 'yushou_refresh_token'
 const USER_KEY = 'yushou_user'
 
-// 飞书 OIDC 回调：后端 302 回 /?token=xxx&name=xxx，失败为 /?login_error=xxx
+// 飞书 OIDC 回调：后端 302 回 /?token=xxx&refresh_token=xxx&name=xxx，失败为 /?login_error=xxx
 const params = new URLSearchParams(window.location.search)
 const token = params.get('token')
+const refreshToken = params.get('refresh_token')
 const loginError = params.get('login_error')
 const cleanPath = window.location.pathname
 if (token) {
   localStorage.setItem(TOKEN_KEY, token)
+  if (refreshToken) localStorage.setItem(REFRESH_KEY, refreshToken)
   const name = params.get('name')
   if (name) localStorage.setItem(USER_KEY, name)
 }
 if (loginError) {
   // 回调失败时清掉残留的旧登录态，避免已失效 token 继续渲染旧用户与原型数据
   localStorage.removeItem(TOKEN_KEY)
+  localStorage.removeItem(REFRESH_KEY)
   localStorage.removeItem(USER_KEY)
 }
-if (token || loginError) {
+if (token || refreshToken || loginError) {
+  // 令牌不留在地址栏/历史记录中
   window.history.replaceState({}, '', cleanPath)
 }
 

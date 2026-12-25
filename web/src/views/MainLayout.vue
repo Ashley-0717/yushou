@@ -94,11 +94,14 @@ async function markAllRead() {
 /** 5.3 退出登录 */
 async function logout() {
   try {
-    await api.post('/auth/logout', {})
+    await api.post('/auth/logout', {
+      refreshToken: localStorage.getItem('yushou_refresh_token') || undefined,
+    })
   } catch {
     /* 忽略：本地登录态照常清除 */
   } finally {
     localStorage.removeItem('yushou_token')
+    localStorage.removeItem('yushou_refresh_token')
     localStorage.removeItem('yushou_user')
     router.push('/login')
   }
