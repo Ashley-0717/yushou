@@ -80,6 +80,14 @@ public interface MeetingMinuteMapper extends BaseMapper<MeetingMinute> {
                          @Param("actionItems") String actionItems,
                          @Param("expectedVersion") int expectedVersion);
 
+    /** 10.7 异步生成失败：GENERATING 回退为 DRAFT，允许重新发起生成。 */
+    @Update("""
+            UPDATE meeting_minute
+               SET status = 'DRAFT', updated_at = now()
+             WHERE id = #{id} AND tenant_id = #{tenantId} AND status = 'GENERATING'
+            """)
+    int resetGenerating(@Param("id") long id, @Param("tenantId") long tenantId);
+
     /** 10.11 确认执行成功：纪要置 CONFIRMED 并回写确认人/确认时间。 */
     @Update("""
             UPDATE meeting_minute
