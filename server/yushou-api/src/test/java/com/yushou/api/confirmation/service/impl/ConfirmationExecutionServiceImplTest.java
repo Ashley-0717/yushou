@@ -1,0 +1,370 @@
+package com.yushou.api.confirmation.service.impl;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.yushou.api.audit.service.AuditService;
+import com.yushou.api.config.FeishuProperties;
+import com.yushou.api.knowledge.service.KbIndexService;
+import com.yushou.api.modules.common.port.UserDirectoryPort;
+import com.yushou.api.modules.feishu.port.FeishuCalendarPort;
+import com.yushou.api.modules.feishu.port.FeishuImPort;
+import com.yushou.api.modules.feishu.port.FeishuTaskPort;
+import com.yushou.api.task.service.TaskExecutionService;
+import com.yushou.common.api.ErrorCode;
+import com.yushou.common.exception.BizException;
+import com.yushou.mapper.ConfirmationMapper;
+import com.yushou.mapper.DocumentChunkMapper;
+import com.yushou.mapper.DocumentMapper;
+import com.yushou.mapper.KnowledgeBaseDocumentMapper;
+import com.yushou.mapper.KnowledgeBaseMapper;
+import com.yushou.mapper.MeetingMinuteMapper;
+import com.yushou.mapper.ScheduleMapper;
+import com.yushou.mapper.TaskMapper;
+import com.yushou.mapper.TaskStepMapper;
+import com.yushou.mapper.UserIdentityMapper;
+import com.yushou.mapper.WorkItemMapper;
+import com.yushou.model.entity.Confirmation;
+import com.yushou.model.entity.MeetingMinute;
+import com.yushou.model.entity.Schedule;
+import com.yushou.model.entity.UserIdentity;
+import com.yushou.model.entity.WorkItem;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
+
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.concurrent.atomic.AtomicReference;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+/**
+ * 6.2 确认单执行器单测：CALENDAR_CREATE/UPDATE/DELETE、WORK_ITEM_SYNC、MINUTES_DISTRIBUTE 的成功/失败回写。
+ */
+class ConfirmationExecutionServiceImplTest {
+
+    private static final long TENANT_ID = 100L;
+    private static final long CONFIRMATION_ID = 9001L;
+    private static final long REQUESTED_BY = 200L;
+
+    private ConfirmationMapper confirmationMapper;
+    private TaskMapper taskMapper;
+    private TaskStepMapper stepMapper;
+    private TaskExecutionService taskExecution;
+    private ScheduleMapper scheduleMapper;
+    private WorkItemMapper workItemMapper;
+    private MeetingMinuteMapper minuteMapper;
+    private UserIdentityMapper identityMapper;
+    private UserDirectoryPort userDirectoryPort;
+    private FeishuCalendarPort calendarPort;
+    private FeishuTaskPort taskPort;
+    private FeishuImPort imPort;
+    private ConfirmationExecutionServiceImpl service;
+    private final ObjectMapper objectMapper = new ObjectMapper();
+    private final AtomicReference<Runnable> submitted = new AtomicReference<>();
+
+    @BeforeEach
+    void setUp() {
+        confirmationMapper = mock(ConfirmationMapper.class);
+        taskMapper = mock(TaskMapper.class);
+        stepMapper = mock(TaskStepMapper.class);
+        taskExecution = mock(TaskExecutionService.class);
+        DocumentMapper documentMapper = mock(DocumentMapper.class);
+        KnowledgeBaseDocumentMapper linkMapper = mock(KnowledgeBaseDocumentMapper.class);
+        DocumentChunkMapper chunkMapper = mock(DocumentChunkMapper.class);
+        KnowledgeBaseMapper kbMapper = mock(KnowledgeBaseMapper.class);
+        KbIndexService indexService = mock(KbIndexService.class);
+        AuditService audit = mock(AuditService.class);
+        scheduleMapper = mock(ScheduleMapper.class);
+        workItemMapper = mock(WorkItemMapper.class);
+        minuteMapper = mock(MeetingMinuteMapper.class);
+        identityMapper = mock(UserIdentityMapper.class);
+        userDirectoryPort = mock(UserDirectoryPort.class);
+        calendarPort = mock(FeishuCalendarPort.class);
+        taskPort = mock(FeishuTaskPort.class);
+        imPort = mock(FeishuImPort.class);
+        FeishuProperties properties = new FeishuProperties();
+        properties.setWebBaseUrl("https://yushou.yanlei.fun");
+        ThreadPoolTaskExecutor executor = mock(ThreadPoolTaskExecutor.class);
+        submitted.set(null);
+        doAnswer(inv -> {
+            submitted.set(inv.getArgument(0));
+            return null;
+        }).when(executor).execute(any(Runnable.class));
+
+        service = new ConfirmationExecutionServiceImpl(confirmationMapper, taskMapper, stepMapper, taskExecution,
+                documentMapper, linkMapper, chunkMapper, kbMapper, indexService, audit, objectMapper, executor,
+                scheduleMapper, workItemMapper, minuteMapper, identityMapper, userDirectoryPort,
+                calendarPort, taskPort, imPort, properties);
+
+        when(confirmationMapper.finishExecution(anyLong(), anyLong(), anyString(), anyString())).thenReturn(1);
+        when(userDirectoryPort.findById(eq(String.valueOf(TENANT_ID)), eq(String.valueOf(REQUESTED_BY))))
+                .thenReturn(Optional.of(new UserDirectoryPort.UserInfo(String.valueOf(REQUESTED_BY),
+                        String.valueOf(TENANT_ID), "林晓彤", "a@example.com", "300", "ACTIVE")));
+    }
+
+    private Confirmation confirmation(String type, Map<String, Object> payload) {
+        Confirmation c = new Confirmation();
+        c.setId(CONFIRMATION_ID);
+        c.setTenantId(TENANT_ID);
+        c.setConfirmationType(type);
+        c.setRequestedBy(REQUESTED_BY);
+        c.setStatus("EXECUTING");
+        c.setTitle("测试确认单");
+        try {
+            c.setPayload(objectMapper.writeValueAsString(payload));
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
+        }
+        when(confirmationMapper.selectCenterById(CONFIRMATION_ID, TENANT_ID)).thenReturn(c);
+        return c;
+    }
+
+    private String runAndCaptureResult(String expectedStatus) {
+        assertThat(submitted.get()).isNotNull();
+        submitted.get().run();
+        ArgumentCaptor<String> resultCaptor = ArgumentCaptor.forClass(String.class);
+        verify(confirmationMapper).finishExecution(eq(CONFIRMATION_ID), eq(TENANT_ID), eq(expectedStatus),
+                resultCaptor.capture());
+        return resultCaptor.getValue();
+    }
+
+    @Test
+    void calendarCreate_success_insertsScheduleWithExternalEventId() {
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("draftId", "5001");
+        payload.put("title", "周会");
+        payload.put("startTime", "2026-12-26 07:00:00");
+        payload.put("endTime", "2026-12-26 08:00:00");
+        payload.put("location", "会议室A");
+        payload.put("roomId", "");
+        payload.put("attendeeUserIds", List.of("3001"));
+        payload.put("reminderMinutes", List.of(15));
+        confirmation("CALENDAR_CREATE", payload);
+        when(calendarPort.createEvent(any())).thenReturn(new FeishuCalendarPort.CreatedEvent("evt_1", ""));
+        when(scheduleMapper.selectBySourceDraftId(TENANT_ID, 5001L)).thenReturn(null);
+        when(userDirectoryPort.findByIds(eq(String.valueOf(TENANT_ID)), any()))
+                .thenReturn(List.of(new UserDirectoryPort.UserInfo("3001", String.valueOf(TENANT_ID),
+                        "张三", "z@example.com", "300", "ACTIVE")));
+
+        service.executeAsync(CONFIRMATION_ID, TENANT_ID, "trace-1");
+        String result = runAndCaptureResult("EXECUTED");
+
+        ArgumentCaptor<Schedule> scheduleCaptor = ArgumentCaptor.forClass(Schedule.class);
+        verify(scheduleMapper).insertSchedule(scheduleCaptor.capture());
+        Schedule saved = scheduleCaptor.getValue();
+        assertThat(saved.getExternalEventId()).isEqualTo("evt_1");
+        assertThat(saved.getSyncStatus()).isEqualTo("SYNCED");
+        assertThat(saved.getSourceDraftId()).isEqualTo(5001L);
+        assertThat(saved.getOrganizerId()).isEqualTo(REQUESTED_BY);
+        assertThat(saved.getOrganizerName()).isEqualTo("林晓彤");
+        assertThat(saved.getAttendees()).contains("3001").contains("张三").contains("INVITED");
+        assertThat(saved.getReminderMinutes()).isEqualTo("[15]");
+        assertThat(result).contains("evt_1").contains("SYNCED");
+
+        ArgumentCaptor<FeishuCalendarPort.CreateEventCommand> cmdCaptor =
+                ArgumentCaptor.forClass(FeishuCalendarPort.CreateEventCommand.class);
+        verify(calendarPort).createEvent(cmdCaptor.capture());
+        assertThat(cmdCaptor.getValue().idempotencyKey()).isEqualTo("confirmation-" + CONFIRMATION_ID);
+    }
+
+    @Test
+    void calendarCreate_idempotentReplayUpdatesExistingSchedule() {
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("draftId", "5001");
+        payload.put("title", "周会");
+        payload.put("startTime", "2026-12-26 07:00:00");
+        payload.put("endTime", "2026-12-26 08:00:00");
+        confirmation("CALENDAR_CREATE", payload);
+        when(calendarPort.createEvent(any())).thenReturn(new FeishuCalendarPort.CreatedEvent("evt_1", ""));
+        Schedule existing = new Schedule();
+        existing.setId(7001L);
+        when(scheduleMapper.selectBySourceDraftId(TENANT_ID, 5001L)).thenReturn(existing);
+
+        service.executeAsync(CONFIRMATION_ID, TENANT_ID, null);
+        runAndCaptureResult("EXECUTED");
+
+        verify(scheduleMapper, never()).insertSchedule(any());
+        verify(scheduleMapper).markCreatedSynced(eq(7001L), eq(TENANT_ID), eq("evt_1"), any());
+    }
+
+    @Test
+    void calendarUpdate_success_writesBackSchedule() {
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("scheduleId", "7001");
+        payload.put("title", "周会（改）");
+        payload.put("startTime", "2026-12-26 09:00:00");
+        payload.put("endTime", "2026-12-26 10:00:00");
+        payload.put("location", "会议室B");
+        payload.put("attendeeUserIds", List.of("3001"));
+        payload.put("reminderMinutes", List.of(5));
+        payload.put("externalEventId", "evt_1");
+        confirmation("CALENDAR_UPDATE", payload);
+        Schedule existing = new Schedule();
+        existing.setId(7001L);
+        existing.setExternalEventId("evt_1");
+        existing.setStatus("ACTIVE");
+        when(scheduleMapper.selectByIdAndTenant(7001L, TENANT_ID)).thenReturn(existing);
+        when(calendarPort.updateEvent(any())).thenReturn(new FeishuCalendarPort.UpdatedEvent("evt_1", true));
+        when(scheduleMapper.updateFromConfirmation(any(), any())).thenReturn(1);
+
+        service.executeAsync(CONFIRMATION_ID, TENANT_ID, null);
+        String result = runAndCaptureResult("EXECUTED");
+
+        ArgumentCaptor<Schedule> captor = ArgumentCaptor.forClass(Schedule.class);
+        verify(scheduleMapper).updateFromConfirmation(captor.capture(), any());
+        assertThat(captor.getValue().getTitle()).isEqualTo("周会（改）");
+        assertThat(captor.getValue().getExternalEventId()).isEqualTo("evt_1");
+        assertThat(result).contains("updated").contains("true");
+    }
+
+    @Test
+    void calendarUpdate_feishuFailure_marksSyncFailedAndConfirmationFailed() {
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("scheduleId", "7001");
+        payload.put("externalEventId", "evt_1");
+        payload.put("title", "周会");
+        payload.put("startTime", "2026-12-26 09:00:00");
+        payload.put("endTime", "2026-12-26 10:00:00");
+        confirmation("CALENDAR_UPDATE", payload);
+        Schedule existing = new Schedule();
+        existing.setId(7001L);
+        existing.setExternalEventId("evt_1");
+        when(scheduleMapper.selectByIdAndTenant(7001L, TENANT_ID)).thenReturn(existing);
+        when(calendarPort.updateEvent(any())).thenThrow(
+                new BizException(ErrorCode.FEISHU_API_ERROR, "feishu down"));
+
+        service.executeAsync(CONFIRMATION_ID, TENANT_ID, null);
+        String result = runAndCaptureResult("FAILED");
+
+        verify(scheduleMapper).markSyncFailed(eq(7001L), eq(TENANT_ID), any());
+        assertThat(result).contains("C0201");
+    }
+
+    @Test
+    void calendarDelete_success_marksCancelled() {
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("scheduleId", "7001");
+        payload.put("externalEventId", "evt_1");
+        confirmation("CALENDAR_DELETE", payload);
+        Schedule existing = new Schedule();
+        existing.setId(7001L);
+        existing.setStatus("ACTIVE");
+        existing.setExternalEventId("evt_1");
+        when(scheduleMapper.selectByIdAndTenant(7001L, TENANT_ID)).thenReturn(existing);
+        when(calendarPort.deleteEvent(eq("evt_1"), anyString()))
+                .thenReturn(new FeishuCalendarPort.DeletedEvent("evt_1", true));
+
+        service.executeAsync(CONFIRMATION_ID, TENANT_ID, null);
+        String result = runAndCaptureResult("EXECUTED");
+
+        verify(scheduleMapper).markCancelled(eq(7001L), eq(TENANT_ID), any());
+        assertThat(result).contains("cancelled").contains("true");
+    }
+
+    @Test
+    void workItemSync_partialFailure_writesBackAndReportsFailures() {
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("workItemIds", List.of("8001", "8002"));
+        payload.put("items", List.of(Map.of("workItemId", "8001"), Map.of("workItemId", "8002")));
+        confirmation("WORK_ITEM_SYNC", payload);
+        WorkItem first = new WorkItem();
+        first.setId(8001L);
+        first.setTenantId(TENANT_ID);
+        first.setTitle("待办一");
+        first.setStatus("TODO");
+        first.setPriority("MEDIUM");
+        WorkItem second = new WorkItem();
+        second.setId(8002L);
+        second.setTenantId(TENANT_ID);
+        second.setTitle("待办二");
+        second.setStatus("TODO");
+        second.setPriority("HIGH");
+        when(workItemMapper.selectByIdAndTenant(8001L, TENANT_ID)).thenReturn(first);
+        when(workItemMapper.selectByIdAndTenant(8002L, TENANT_ID)).thenReturn(second);
+        when(taskPort.createTask(any()))
+                .thenReturn(new FeishuTaskPort.CreatedTask("mock_task_1"))
+                .thenThrow(new BizException(ErrorCode.FEISHU_API_ERROR, "feishu task failed"));
+
+        service.executeAsync(CONFIRMATION_ID, TENANT_ID, null);
+        String result = runAndCaptureResult("FAILED");
+
+        verify(workItemMapper).updateSyncResult(eq(8001L), eq(TENANT_ID), eq("mock_task_1"),
+                eq("SYNCED"), any());
+        verify(workItemMapper).updateSyncResult(eq(8002L), eq(TENANT_ID), eq(""),
+                eq("SYNC_FAILED"), any());
+        assertThat(result).contains("failures").contains("C0201").contains("8002");
+    }
+
+    @Test
+    void minutesDistribute_success_sendsCardsCreatesWorkItemsAndConfirmsMinute() {
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("meetingId", "6001");
+        payload.put("meetingTitle", "季度复盘");
+        payload.put("minutesId", "6101");
+        payload.put("minutesVersion", 2);
+        payload.put("summary", "本次会议总结");
+        payload.put("keyPoints", List.of("目标已对齐"));
+        payload.put("actionItems", List.of(Map.of("title", "输出需求清单", "ownerName", "张三",
+                "priority", "HIGH", "description", "整理需求")));
+        payload.put("recipients", List.of(Map.of("recipientType", "USER", "userId", "3001", "name", "张三"),
+                Map.of("recipientType", "CHAT", "chatId", "oc_group_1")));
+        payload.put("createWorkItems", true);
+        payload.put("syncFeishuTasks", true);
+        payload.put("message", "请查收");
+        confirmation("MINUTES_DISTRIBUTE", payload);
+
+        MeetingMinute minute = new MeetingMinute();
+        minute.setId(6101L);
+        minute.setTenantId(TENANT_ID);
+        minute.setVersion(2);
+        when(minuteMapper.selectMinuteById(TENANT_ID, 6101L)).thenReturn(minute);
+        UserIdentity identity = new UserIdentity();
+        identity.setUserId(3001L);
+        identity.setTenantId(TENANT_ID);
+        identity.setProvider("FEISHU");
+        identity.setOpenId("ou_3001");
+        when(identityMapper.selectOne(any())).thenReturn(identity);
+        when(imPort.sendCard(any())).thenReturn(new FeishuImPort.SentMessage("msg_1"));
+        when(workItemMapper.selectList(any())).thenReturn(new ArrayList<>());
+        when(taskPort.createTask(any())).thenReturn(new FeishuTaskPort.CreatedTask("mock_task_9"));
+        when(workItemMapper.selectByIdAndTenant(anyLong(), eq(TENANT_ID))).thenAnswer(inv -> {
+            WorkItem item = new WorkItem();
+            item.setId(inv.getArgument(0));
+            item.setTenantId(TENANT_ID);
+            item.setTitle("输出需求清单");
+            item.setStatus("TODO");
+            item.setPriority("HIGH");
+            return item;
+        });
+
+        service.executeAsync(CONFIRMATION_ID, TENANT_ID, null);
+        String result = runAndCaptureResult("EXECUTED");
+
+        verify(imPort, org.mockito.Mockito.times(2)).sendCard(any());
+        ArgumentCaptor<WorkItem> itemCaptor = ArgumentCaptor.forClass(WorkItem.class);
+        verify(workItemMapper).insertWorkItem(itemCaptor.capture());
+        assertThat(itemCaptor.getValue().getTitle()).isEqualTo("输出需求清单");
+        assertThat(itemCaptor.getValue().getSourceType()).isEqualTo("MEETING_MINUTES");
+        assertThat(itemCaptor.getValue().getSourceId()).isEqualTo(6001L);
+        assertThat(itemCaptor.getValue().getPriority()).isEqualTo("HIGH");
+        verify(workItemMapper).updateSyncResult(anyLong(), eq(TENANT_ID), eq("mock_task_9"),
+                eq("SYNCED"), any());
+        verify(minuteMapper).markConfirmed(eq(6101L), eq(TENANT_ID), eq(REQUESTED_BY), eq("林晓彤"), any());
+        assertThat(result).contains("CONFIRMED").contains("mock_task_9").contains("sentRecipients");
+    }
+}

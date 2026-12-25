@@ -44,4 +44,26 @@ public class FeishuProperties {
 
     /** 登录成功后跳回的前端地址 */
     private String webBaseUrl = "http://localhost:5173";
+
+    /**
+     * 飞书业务端口 Mock 开关：true 时由 MockFeishuPortConfiguration 注册 6 个内存适配器
+     * （不访问飞书开放平台，返回可预测的假 ID），用于本地联调与单测；生产保持 false。
+     */
+    private boolean mockEnabled;
+
+    /**
+     * 16.1 群聊消息授权群 ID 白名单（逗号分隔的 chat_id，oc_xxx）；为空表示不处理任何群聊消息。
+     */
+    private String authorizedGroupIds = "";
+
+    /**
+     * 6.1 飞书开放平台 API 根地址（默认 https://open.feishu.cn；本地 HTTP 桩测试时通过配置覆盖）。
+     */
+    private String apiBaseUrl = "https://open.feishu.cn";
+
+    /**
+     * 6.1 真实日历适配器创建/更新/取消日程所用日历 ID（应用需为该日历协作者）；
+     * 为空时真实日历写操作直接失败 C0201，不猜测用户主日历。
+     */
+    private String calendarId = "";
 }

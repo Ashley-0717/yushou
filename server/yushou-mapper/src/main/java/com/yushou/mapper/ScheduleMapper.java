@@ -2,9 +2,11 @@ package com.yushou.mapper;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.yushou.model.entity.Schedule;
+import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
+import org.apache.ibatis.annotations.Update;
 
 import java.time.OffsetDateTime;
 import java.util.Collection;
@@ -107,4 +109,79 @@ public interface ScheduleMapper extends BaseMapper<Schedule> {
                                              @Param("excludeScheduleId") Long excludeScheduleId,
                                              @Param("startTime") OffsetDateTime startTime,
                                              @Param("endTime") OffsetDateTime endTime);
+
+    /** 11.3 确认执行幂等：同一草稿已转为日程时返回既有行。 */
+    @Select("SELECT " + COLUMNS + " FROM schedule WHERE tenant_id = #{tenantId} AND source_draft_id = #{draftId}"
+            + " ORDER BY id DESC LIMIT 1")
+    Schedule selectBySourceDraftId(@Param("tenantId") long tenantId, @Param("draftId") long draftId);
+
+    /** 11.3 确认执行成功：由草稿生成日程（attendees / reminder_minutes 为 jsonb）。 */
+    @Insert("""
+            INSERT INTO schedule
+              (id, tenant_id, organizer_id, organizer_name, title, start_time, end_time, location,
+               room_id, room_name, attendees, reminder_minutes, source, external_event_id, sync_status,
+               status, source_draft_id, version, created_at, updated_at)
+            VALUES
+              (#{s.id}, #{s.tenantId}, #{s.organizerId}, #{s.organizerName}, #{s.title},
+               #{s.startTime,jdbcType=TIMESTAMP}, #{s.endTime,jdbcType=TIMESTAMP}, #{s.location},
+               #{s.roomId}, #{s.roomName}, CAST(#{s.attendees} AS jsonb), CAST(#{s.reminderMinutes} AS jsonb),
+               #{s.source}, #{s.externalEventId}, #{s.syncStatus}, #{s.status}, #{s.sourceDraftId,jdbcType=BIGINT},
+               #{s.version}, #{s.createdAt,jdbcType=TIMESTAMP}, #{s.updatedAt,jdbcType=TIMESTAMP})
+            """)
+    int insertSchedule(@Param("s") Schedule schedule);
+
+    /** 11.3 确认执行：日程已存在（幂等重放）时只回写飞书事件与同步状态。 */
+    @Update("""
+            UPDATE schedule
+               SET external_event_id = #{externalEventId},
+                   sync_status = 'SYNCED',
+                   version = version + 1,
+                   updated_at = #{now,jdbcType=TIMESTAMP}
+             WHERE id = #{id} AND tenant_id = #{tenantId}
+            """)
+    int markCreatedSynced(@Param("id") long id, @Param("tenantId") long tenantId,
+                          @Param("externalEventId") String externalEventId,
+                          @Param("now") OffsetDateTime now);
+
+    /** 11.6 确认执行成功：回写日程修改内容与同步状态。 */
+    @Update("""
+            UPDATE schedule
+               SET title = #{s.title},
+                   start_time = #{s.startTime,jdbcType=TIMESTAMP},
+                   end_time = #{s.endTime,jdbcType=TIMESTAMP},
+                   location = #{s.location},
+                   room_id = #{s.roomId},
+                   room_name = #{s.roomName},
+                   attendees = CAST(#{s.attendees} AS jsonb),
+                   reminder_minutes = CAST(#{s.reminderMinutes} AS jsonb),
+                   external_event_id = #{s.externalEventId},
+                   sync_status = 'SYNCED',
+                   version = version + 1,
+                   updated_at = #{now,jdbcType=TIMESTAMP}
+             WHERE id = #{s.id} AND tenant_id = #{s.tenantId} AND status = 'ACTIVE'
+            """)
+    int updateFromConfirmation(@Param("s") Schedule schedule, @Param("now") OffsetDateTime now);
+
+    /** 11.7 确认执行成功：取消日程并回写同步状态。 */
+    @Update("""
+            UPDATE schedule
+               SET status = 'CANCELLED',
+                   sync_status = 'SYNCED',
+                   version = version + 1,
+                   updated_at = #{now,jdbcType=TIMESTAMP}
+             WHERE id = #{id} AND tenant_id = #{tenantId}
+            """)
+    int markCancelled(@Param("id") long id, @Param("tenantId") long tenantId,
+                      @Param("now") OffsetDateTime now);
+
+    /** 飞书写操作失败：仅更新同步状态为 SYNC_FAILED，保留日程可重试。 */
+    @Update("""
+            UPDATE schedule
+               SET sync_status = 'SYNC_FAILED',
+                   version = version + 1,
+                   updated_at = #{now,jdbcType=TIMESTAMP}
+             WHERE id = #{id} AND tenant_id = #{tenantId}
+            """)
+    int markSyncFailed(@Param("id") long id, @Param("tenantId") long tenantId,
+                       @Param("now") OffsetDateTime now);
 }

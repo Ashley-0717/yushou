@@ -1,24 +1,41 @@
 package com.yushou.api.confirmation.service.impl;
 
+import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.yushou.api.audit.service.AuditService;
-import com.yushou.api.confirmation.service.ConfirmationExecutionService;
-import com.yushou.model.entity.Confirmation;
-import com.yushou.mapper.ConfirmationMapper;
 import com.yushou.api.config.AsyncConfig;
-import com.yushou.model.entity.Document;
-import com.yushou.model.entity.KnowledgeBase;
+import com.yushou.api.config.FeishuProperties;
+import com.yushou.api.confirmation.service.ConfirmationExecutionService;
+import com.yushou.api.knowledge.service.KbIndexService;
+import com.yushou.api.modules.common.port.UserDirectoryPort;
+import com.yushou.api.modules.feishu.port.FeishuCalendarPort;
+import com.yushou.api.modules.feishu.port.FeishuImPort;
+import com.yushou.api.modules.feishu.port.FeishuTaskPort;
+import com.yushou.api.task.service.TaskExecutionService;
+import com.yushou.api.util.SnowflakeIdGenerator;
+import com.yushou.api.util.TimeFormat;
+import com.yushou.common.api.ErrorCode;
+import com.yushou.common.exception.BizException;
+import com.yushou.mapper.ConfirmationMapper;
 import com.yushou.mapper.DocumentChunkMapper;
 import com.yushou.mapper.DocumentMapper;
 import com.yushou.mapper.KnowledgeBaseDocumentMapper;
 import com.yushou.mapper.KnowledgeBaseMapper;
-import com.yushou.api.knowledge.service.KbIndexService;
-import com.yushou.model.entity.Task;
+import com.yushou.mapper.MeetingMinuteMapper;
+import com.yushou.mapper.ScheduleMapper;
 import com.yushou.mapper.TaskMapper;
 import com.yushou.mapper.TaskStepMapper;
-import com.yushou.api.task.service.TaskExecutionService;
-import com.yushou.api.util.TimeFormat;
+import com.yushou.mapper.UserIdentityMapper;
+import com.yushou.mapper.WorkItemMapper;
+import com.yushou.model.entity.Confirmation;
+import com.yushou.model.entity.Document;
+import com.yushou.model.entity.KnowledgeBase;
+import com.yushou.model.entity.MeetingMinute;
+import com.yushou.model.entity.Schedule;
+import com.yushou.model.entity.Task;
+import com.yushou.model.entity.UserIdentity;
+import com.yushou.model.entity.WorkItem;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
@@ -27,22 +44,37 @@ import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * 确认单执行器：决策 APPROVE/MODIFY 后由后台线程执行外部写操作并回写确认单。
- * 当前已接入 DOCUMENT_DELETE（逻辑删除文档、清理切片与知识库关联并重算计数）；
- * 其余外部写类型（日程/待办/纪要分发等）待对应章节接入后在此扩展，暂以 FAILED 保留草稿。
+ *
+ * <p>已接入 6 类：{@code DOCUMENT_DELETE}（逻辑删除文档）、{@code CALENDAR_CREATE/UPDATE/DELETE}
+ * （飞书日历并回写 schedule）、{@code WORK_ITEM_SYNC}（飞书任务并回写 work_item）、
+ * {@code MINUTES_DISTRIBUTE}（纪要分发：卡片 → 待办 → 飞书任务 → 纪要 CONFIRMED）。
+ * 外部写一律带确定性幂等键；单条失败写入 executionResult.failures 并保留草稿/待办可重试。</p>
  */
 @Service
 public class ConfirmationExecutionServiceImpl implements ConfirmationExecutionService {
 
     private static final Logger log = LoggerFactory.getLogger(ConfirmationExecutionServiceImpl.class);
+
+    private static final DateTimeFormatter GMT_FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
+    private static final Set<String> TASK_TERMINAL = Set.of("SUCCEEDED", "FAILED", "CANCELLED");
+    private static final Set<String> PRIORITIES = Set.of("LOW", "MEDIUM", "HIGH", "URGENT");
 
     private final ConfirmationMapper confirmationMapper;
     private final TaskMapper taskMapper;
@@ -56,19 +88,37 @@ public class ConfirmationExecutionServiceImpl implements ConfirmationExecutionSe
     private final AuditService audit;
     private final ObjectMapper objectMapper;
     private final ThreadPoolTaskExecutor taskExecutor;
+    private final ScheduleMapper scheduleMapper;
+    private final WorkItemMapper workItemMapper;
+    private final MeetingMinuteMapper minuteMapper;
+    private final UserIdentityMapper identityMapper;
+    private final UserDirectoryPort userDirectoryPort;
+    private final FeishuCalendarPort feishuCalendarPort;
+    private final FeishuTaskPort feishuTaskPort;
+    private final FeishuImPort feishuImPort;
+    private final FeishuProperties feishuProperties;
 
     public ConfirmationExecutionServiceImpl(ConfirmationMapper confirmationMapper,
-                                        TaskMapper taskMapper,
-                                        TaskStepMapper stepMapper,
-                                        TaskExecutionService taskExecution,
-                                        DocumentMapper documentMapper,
-                                        KnowledgeBaseDocumentMapper linkMapper,
-                                        DocumentChunkMapper chunkMapper,
-                                        KnowledgeBaseMapper kbMapper,
-                                        KbIndexService indexService,
-                                        AuditService audit,
-                                        ObjectMapper objectMapper,
-                                        @Qualifier(AsyncConfig.TASK_EXECUTOR) ThreadPoolTaskExecutor taskExecutor) {
+                                            TaskMapper taskMapper,
+                                            TaskStepMapper stepMapper,
+                                            TaskExecutionService taskExecution,
+                                            DocumentMapper documentMapper,
+                                            KnowledgeBaseDocumentMapper linkMapper,
+                                            DocumentChunkMapper chunkMapper,
+                                            KnowledgeBaseMapper kbMapper,
+                                            KbIndexService indexService,
+                                            AuditService audit,
+                                            ObjectMapper objectMapper,
+                                            @Qualifier(AsyncConfig.TASK_EXECUTOR) ThreadPoolTaskExecutor taskExecutor,
+                                            ScheduleMapper scheduleMapper,
+                                            WorkItemMapper workItemMapper,
+                                            MeetingMinuteMapper minuteMapper,
+                                            UserIdentityMapper identityMapper,
+                                            UserDirectoryPort userDirectoryPort,
+                                            FeishuCalendarPort feishuCalendarPort,
+                                            FeishuTaskPort feishuTaskPort,
+                                            FeishuImPort feishuImPort,
+                                            FeishuProperties feishuProperties) {
         this.confirmationMapper = confirmationMapper;
         this.taskMapper = taskMapper;
         this.stepMapper = stepMapper;
@@ -81,6 +131,15 @@ public class ConfirmationExecutionServiceImpl implements ConfirmationExecutionSe
         this.audit = audit;
         this.objectMapper = objectMapper;
         this.taskExecutor = taskExecutor;
+        this.scheduleMapper = scheduleMapper;
+        this.workItemMapper = workItemMapper;
+        this.minuteMapper = minuteMapper;
+        this.identityMapper = identityMapper;
+        this.userDirectoryPort = userDirectoryPort;
+        this.feishuCalendarPort = feishuCalendarPort;
+        this.feishuTaskPort = feishuTaskPort;
+        this.feishuImPort = feishuImPort;
+        this.feishuProperties = feishuProperties;
     }
 
     @Override
@@ -113,9 +172,18 @@ public class ConfirmationExecutionServiceImpl implements ConfirmationExecutionSe
         try {
             outcome = switch (record.getConfirmationType()) {
                 case "DOCUMENT_DELETE" -> executeDocumentDelete(record, payload);
+                case "CALENDAR_CREATE" -> executeCalendarCreate(record, payload);
+                case "CALENDAR_UPDATE" -> executeCalendarUpdate(record, payload);
+                case "CALENDAR_DELETE" -> executeCalendarDelete(record, payload);
+                case "WORK_ITEM_SYNC" -> executeWorkItemSync(record, payload);
+                case "MINUTES_DISTRIBUTE" -> executeMinutesDistribute(record, payload);
                 default -> ExecutionOutcome.fail("C0201", "external execution is not configured for "
                         + record.getConfirmationType(), "外部系统尚未接入，确认单未能执行。");
             };
+        } catch (BizException e) {
+            log.warn("confirmation execution failed, confirmationId={}, code={}", confirmationId, e.getErrorCode());
+            outcome = ExecutionOutcome.fail(e.getErrorCode(),
+                    e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage(), e.getUserTip());
         } catch (Exception e) {
             log.warn("confirmation execution failed, confirmationId={}", confirmationId, e);
             outcome = ExecutionOutcome.fail("B0001",
@@ -139,12 +207,14 @@ public class ConfirmationExecutionServiceImpl implements ConfirmationExecutionSe
                 record.getTaskId(), record.getRequestedBy(), OffsetDateTime.now(ZoneOffset.UTC));
     }
 
+    // ================================================================== DOCUMENT_DELETE
+
     private ExecutionOutcome executeDocumentDelete(Confirmation record, Map<String, Object> payload) {
         Long documentId = parseLong(payload.get("documentId"));
         if (documentId == null || documentId <= 0) {
             return ExecutionOutcome.fail("A0402", "payload.documentId is missing or invalid", "确认单内容不完整，无法删除文档。");
         }
-        long tenantId = record.getTenantId() == null ? 0L : record.getTenantId();
+        long tenantId = tenant(record);
         Document doc = documentMapper.selectAny(documentId, tenantId);
         if (doc == null) {
             return ExecutionOutcome.fail("A0420", "document not found: " + documentId, "文档不存在或已被删除。");
@@ -181,12 +251,546 @@ public class ConfirmationExecutionServiceImpl implements ConfirmationExecutionSe
         return ExecutionOutcome.ok(result);
     }
 
+    // ================================================================== CALENDAR_CREATE
+
+    private ExecutionOutcome executeCalendarCreate(Confirmation record, Map<String, Object> payload) {
+        long tenantId = tenant(record);
+        long organizerId = record.getRequestedBy() == null ? 0L : record.getRequestedBy();
+        String title = stringValue(payload.get("title")).trim();
+        OffsetDateTime start = parseTime(payload.get("startTime"));
+        OffsetDateTime end = parseTime(payload.get("endTime"));
+        if (!StringUtils.hasText(title) || start == null || end == null || !end.isAfter(start)) {
+            return ExecutionOutcome.fail("A0402", "payload requires title and valid startTime/endTime",
+                    "日程信息不完整，无法创建。");
+        }
+        String location = stringValue(payload.get("location"));
+        String roomId = stringValue(payload.get("roomId"));
+        List<String> attendeeIds = stringList(payload.get("attendeeUserIds"));
+        List<Integer> reminderMinutes = intList(payload.get("reminderMinutes"));
+
+        FeishuCalendarPort.CreatedEvent created = feishuCalendarPort.createEvent(
+                new FeishuCalendarPort.CreateEventCommand(title, start, end, attendeeIds, location, roomId,
+                        reminderMinutes, idempotencyKey(record)));
+        if (created == null || !StringUtils.hasText(created.eventId())) {
+            return ExecutionOutcome.fail("C0201", "feishu calendar createEvent returned empty eventId",
+                    "飞书日程创建失败，请稍后重试。");
+        }
+        OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
+        Long draftId = parseLong(payload.get("draftId"));
+        Schedule existing = draftId == null ? null : scheduleMapper.selectBySourceDraftId(tenantId, draftId);
+        long scheduleId;
+        if (existing != null) {
+            scheduleMapper.markCreatedSynced(existing.getId(), tenantId, created.eventId(), now);
+            scheduleId = existing.getId();
+        } else {
+            Schedule schedule = new Schedule();
+            schedule.setId(SnowflakeIdGenerator.nextId());
+            schedule.setTenantId(tenantId);
+            schedule.setOrganizerId(organizerId);
+            schedule.setOrganizerName(resolveUserName(tenantId, organizerId));
+            schedule.setTitle(truncate(title, 100));
+            schedule.setStartTime(start);
+            schedule.setEndTime(end);
+            schedule.setLocation(truncate(location, 200));
+            schedule.setRoomId(truncate(roomId, 64));
+            schedule.setRoomName("");
+            schedule.setAttendees(buildAttendeesJson(tenantId, attendeeIds));
+            schedule.setReminderMinutes(toJson(reminderMinutes));
+            schedule.setSource("PLATFORM");
+            schedule.setExternalEventId(created.eventId());
+            schedule.setSyncStatus("SYNCED");
+            schedule.setStatus("ACTIVE");
+            schedule.setSourceDraftId(draftId);
+            schedule.setVersion(0);
+            schedule.setCreatedAt(now);
+            schedule.setUpdatedAt(now);
+            scheduleMapper.insertSchedule(schedule);
+            scheduleId = schedule.getId();
+        }
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("scheduleId", String.valueOf(scheduleId));
+        result.put("draftId", draftId == null ? "" : String.valueOf(draftId));
+        result.put("externalEventId", created.eventId());
+        result.put("meetingUrl", nullToEmpty(created.meetingUrl()));
+        result.put("syncStatus", "SYNCED");
+        return ExecutionOutcome.ok(result);
+    }
+
+    // ================================================================== CALENDAR_UPDATE
+
+    private ExecutionOutcome executeCalendarUpdate(Confirmation record, Map<String, Object> payload) {
+        long tenantId = tenant(record);
+        Long scheduleId = parseLong(payload.get("scheduleId"));
+        if (scheduleId == null || scheduleId <= 0) {
+            return ExecutionOutcome.fail("A0402", "payload.scheduleId is missing or invalid", "确认单内容不完整，无法修改日程。");
+        }
+        Schedule schedule = scheduleMapper.selectByIdAndTenant(scheduleId, tenantId);
+        if (schedule == null) {
+            return ExecutionOutcome.fail("A0420", "schedule not found: " + scheduleId, "日程不存在或已被删除。");
+        }
+        OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
+        String eventId = firstText(payload.get("externalEventId"), schedule.getExternalEventId());
+        if (!StringUtils.hasText(eventId)) {
+            scheduleMapper.markSyncFailed(scheduleId, tenantId, now);
+            return ExecutionOutcome.fail("A0430", "schedule has no externalEventId to update",
+                    "日程尚未同步到飞书，请重新创建日程。");
+        }
+        String title = firstText(payload.get("title"), schedule.getTitle());
+        OffsetDateTime start = parseTime(payload.get("startTime"));
+        OffsetDateTime end = parseTime(payload.get("endTime"));
+        if (start == null) {
+            start = schedule.getStartTime();
+        }
+        if (end == null) {
+            end = schedule.getEndTime();
+        }
+        if (!StringUtils.hasText(title) || start == null || end == null || !end.isAfter(start)) {
+            return ExecutionOutcome.fail("A0402", "payload requires valid title/startTime/endTime",
+                    "日程信息不完整，无法修改。");
+        }
+        String location = payload.containsKey("location")
+                ? stringValue(payload.get("location")) : nullToEmpty(schedule.getLocation());
+        String roomId = payload.containsKey("roomId")
+                ? stringValue(payload.get("roomId")) : nullToEmpty(schedule.getRoomId());
+        String roomName = payload.containsKey("roomName")
+                ? stringValue(payload.get("roomName")) : nullToEmpty(schedule.getRoomName());
+        List<String> attendeeIds = payload.containsKey("attendeeUserIds")
+                ? stringList(payload.get("attendeeUserIds")) : new ArrayList<>();
+        List<Integer> reminderMinutes = payload.containsKey("reminderMinutes")
+                ? intList(payload.get("reminderMinutes")) : new ArrayList<>();
+        String attendeesJson = payload.containsKey("attendees")
+                ? toJson(payload.get("attendees")) : buildAttendeesJson(tenantId, attendeeIds);
+
+        FeishuCalendarPort.UpdatedEvent updated;
+        try {
+            updated = feishuCalendarPort.updateEvent(
+                    new FeishuCalendarPort.UpdateEventCommand(eventId, title, start, end, attendeeIds, location,
+                            reminderMinutes, idempotencyKey(record)));
+        } catch (BizException e) {
+            scheduleMapper.markSyncFailed(scheduleId, tenantId, now);
+            return ExecutionOutcome.fail(e.getErrorCode(),
+                    e.getMessage() == null ? "feishu calendar updateEvent failed" : e.getMessage(),
+                    StringUtils.hasText(e.getUserTip()) ? e.getUserTip() : "飞书日程修改失败，请稍后重试。");
+        }
+        if (updated == null || !updated.updatedFlag()) {
+            scheduleMapper.markSyncFailed(scheduleId, tenantId, now);
+            return ExecutionOutcome.fail("C0201", "feishu calendar updateEvent did not apply",
+                    "飞书日程修改失败，请稍后重试。");
+        }
+        Schedule toSave = new Schedule();
+        toSave.setId(scheduleId);
+        toSave.setTenantId(tenantId);
+        toSave.setTitle(truncate(title, 100));
+        toSave.setStartTime(start);
+        toSave.setEndTime(end);
+        toSave.setLocation(truncate(location, 200));
+        toSave.setRoomId(truncate(roomId, 64));
+        toSave.setRoomName(truncate(roomName, 100));
+        toSave.setAttendees(attendeesJson);
+        toSave.setReminderMinutes(toJson(reminderMinutes));
+        toSave.setExternalEventId(StringUtils.hasText(updated.eventId()) ? updated.eventId() : eventId);
+        int rows = scheduleMapper.updateFromConfirmation(toSave, now);
+        if (rows == 0) {
+            return ExecutionOutcome.fail("A0430", "schedule is not active: " + scheduleId, "日程状态已变化，请刷新后重试。");
+        }
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("scheduleId", String.valueOf(scheduleId));
+        result.put("externalEventId", toSave.getExternalEventId());
+        result.put("updated", true);
+        result.put("syncStatus", "SYNCED");
+        return ExecutionOutcome.ok(result);
+    }
+
+    // ================================================================== CALENDAR_DELETE
+
+    private ExecutionOutcome executeCalendarDelete(Confirmation record, Map<String, Object> payload) {
+        long tenantId = tenant(record);
+        Long scheduleId = parseLong(payload.get("scheduleId"));
+        if (scheduleId == null || scheduleId <= 0) {
+            return ExecutionOutcome.fail("A0402", "payload.scheduleId is missing or invalid", "确认单内容不完整，无法取消日程。");
+        }
+        Schedule schedule = scheduleMapper.selectByIdAndTenant(scheduleId, tenantId);
+        if (schedule == null) {
+            return ExecutionOutcome.fail("A0420", "schedule not found: " + scheduleId, "日程不存在或已被删除。");
+        }
+        OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
+        String eventId = firstText(payload.get("externalEventId"), schedule.getExternalEventId());
+        if ("CANCELLED".equals(schedule.getStatus())) {
+            Map<String, Object> result = new LinkedHashMap<>();
+            result.put("scheduleId", String.valueOf(scheduleId));
+            result.put("externalEventId", eventId);
+            result.put("cancelled", true);
+            result.put("alreadyCancelled", true);
+            return ExecutionOutcome.ok(result);
+        }
+        if (StringUtils.hasText(eventId)) {
+            FeishuCalendarPort.DeletedEvent deleted;
+            try {
+                deleted = feishuCalendarPort.deleteEvent(eventId, idempotencyKey(record));
+            } catch (BizException e) {
+                scheduleMapper.markSyncFailed(scheduleId, tenantId, now);
+                return ExecutionOutcome.fail(e.getErrorCode(),
+                        e.getMessage() == null ? "feishu calendar deleteEvent failed" : e.getMessage(),
+                        StringUtils.hasText(e.getUserTip()) ? e.getUserTip() : "飞书日程取消失败，请稍后重试。");
+            }
+            if (deleted == null || !deleted.cancelledFlag()) {
+                scheduleMapper.markSyncFailed(scheduleId, tenantId, now);
+                return ExecutionOutcome.fail("C0201", "feishu calendar deleteEvent did not apply",
+                        "飞书日程取消失败，请稍后重试。");
+            }
+        }
+        scheduleMapper.markCancelled(scheduleId, tenantId, now);
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("scheduleId", String.valueOf(scheduleId));
+        result.put("externalEventId", eventId);
+        result.put("cancelled", true);
+        result.put("syncStatus", "SYNCED");
+        return ExecutionOutcome.ok(result);
+    }
+
+    // ================================================================== WORK_ITEM_SYNC
+
+    private ExecutionOutcome executeWorkItemSync(Confirmation record, Map<String, Object> payload) {
+        long tenantId = tenant(record);
+        OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
+        List<Map<String, Object>> items = mapList(payload.get("items"));
+        if (items.isEmpty()) {
+            List<String> ids = stringList(payload.get("workItemIds"));
+            for (String idText : ids) {
+                Map<String, Object> item = new LinkedHashMap<>();
+                item.put("workItemId", idText);
+                items.add(item);
+            }
+        }
+        if (items.isEmpty()) {
+            return ExecutionOutcome.fail("A0402", "payload.items is empty", "确认单中没有可同步的待办。");
+        }
+        int synced = 0;
+        List<Map<String, Object>> failures = new ArrayList<>();
+        List<Map<String, Object>> results = new ArrayList<>();
+        for (Map<String, Object> item : items) {
+            Long workItemId = parseLong(item.get("workItemId"));
+            if (workItemId == null || workItemId <= 0) {
+                failures.add(failure("", "A0402", "invalid workItemId"));
+                continue;
+            }
+            WorkItem workItem = workItemMapper.selectByIdAndTenant(workItemId, tenantId);
+            if (workItem == null) {
+                failures.add(failure(String.valueOf(workItemId), "A0420", "work item not found"));
+                continue;
+            }
+            try {
+                String externalTaskId = nullToEmpty(workItem.getExternalTaskId()).trim();
+                String key = "work-item-" + workItemId + "-" + workItemHash(workItem);
+                if (!StringUtils.hasText(externalTaskId)) {
+                    FeishuTaskPort.CreatedTask created = feishuTaskPort.createTask(
+                            new FeishuTaskPort.CreateTaskCommand(
+                                    truncate(nullToEmpty(workItem.getTitle()), 120),
+                                    truncate(nullToEmpty(workItem.getDescription()), 2000),
+                                    workItem.getDueTime(),
+                                    workItem.getOwnerId() == null ? "" : String.valueOf(workItem.getOwnerId()),
+                                    key));
+                    if (created == null || !StringUtils.hasText(created.taskId())) {
+                        throw new BizException(ErrorCode.FEISHU_API_ERROR,
+                                "feishu task createTask returned empty taskId");
+                    }
+                    externalTaskId = created.taskId();
+                } else {
+                    FeishuTaskPort.UpdatedTask updated = feishuTaskPort.updateTask(
+                            new FeishuTaskPort.UpdateTaskCommand(externalTaskId,
+                                    truncate(nullToEmpty(workItem.getTitle()), 120),
+                                    truncate(nullToEmpty(workItem.getDescription()), 2000),
+                                    nullToEmpty(workItem.getStatus()),
+                                    workItem.getOwnerId() == null ? "" : String.valueOf(workItem.getOwnerId()),
+                                    workItem.getDueTime(), key));
+                    if (updated == null || !updated.updatedFlag()) {
+                        throw new BizException(ErrorCode.FEISHU_API_ERROR,
+                                "feishu task updateTask did not apply");
+                    }
+                }
+                workItemMapper.updateSyncResult(workItemId, tenantId, externalTaskId, "SYNCED", now);
+                synced++;
+                Map<String, Object> row = new LinkedHashMap<>();
+                row.put("workItemId", String.valueOf(workItemId));
+                row.put("externalTaskId", externalTaskId);
+                row.put("syncStatus", "SYNCED");
+                results.add(row);
+            } catch (Exception e) {
+                String code = e instanceof BizException be ? be.getErrorCode() : ErrorCode.FEISHU_API_ERROR.getCode();
+                String message = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
+                workItemMapper.updateSyncResult(workItemId, tenantId,
+                        nullToEmpty(workItem.getExternalTaskId()), "SYNC_FAILED", now);
+                failures.add(failure(String.valueOf(workItemId), code, message));
+            }
+        }
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("total", items.size());
+        result.put("synced", synced);
+        result.put("items", results);
+        result.put("failures", failures);
+        if (!failures.isEmpty()) {
+            String code = String.valueOf(failures.get(0).get("errorCode"));
+            String tip = synced > 0
+                    ? "部分待办同步失败，已同步项已回写，可对失败项重新发起同步。"
+                    : "待办同步失败，待办已保留，请稍后重试。";
+            return ExecutionOutcome.failWithResult(code,
+                    synced + "/" + items.size() + " work items synced, " + failures.size() + " failed",
+                    tip, result);
+        }
+        return ExecutionOutcome.ok(result);
+    }
+
+    // ================================================================== MINUTES_DISTRIBUTE
+
+    private ExecutionOutcome executeMinutesDistribute(Confirmation record, Map<String, Object> payload) {
+        long tenantId = tenant(record);
+        long requestedBy = record.getRequestedBy() == null ? 0L : record.getRequestedBy();
+        OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
+        Long meetingId = parseLong(payload.get("meetingId"));
+        Long minutesId = parseLong(payload.get("minutesId"));
+        if (meetingId == null || minutesId == null) {
+            return ExecutionOutcome.fail("A0402", "payload.meetingId/minutesId is missing",
+                    "确认单内容不完整，无法分发纪要。");
+        }
+        MeetingMinute minute = minuteMapper.selectMinuteById(tenantId, minutesId);
+        if (minute == null) {
+            return ExecutionOutcome.fail("A0420", "minutes not found: " + minutesId, "纪要不存在或已被删除。");
+        }
+        String meetingTitle = nullToEmpty(stringValue(payload.get("meetingTitle")));
+        String summary = nullToEmpty(stringValue(payload.get("summary")));
+        List<String> keyPoints = stringList(payload.get("keyPoints"));
+        List<Map<String, Object>> actionItems = mapList(payload.get("actionItems"));
+        List<Map<String, Object>> recipients = mapList(payload.get("recipients"));
+        String message = nullToEmpty(stringValue(payload.get("message")));
+        int minutesVersion = intValue(payload.get("minutesVersion"), minute.getVersion() == null ? 0 : minute.getVersion());
+        boolean createWorkItems = boolValue(payload.get("createWorkItems"), true);
+        boolean syncFeishuTasks = boolValue(payload.get("syncFeishuTasks"), false);
+
+        List<Map<String, Object>> failures = new ArrayList<>();
+        List<Map<String, Object>> sentRecipients = new ArrayList<>();
+        Map<String, Object> card = buildMinutesCard(meetingId, meetingTitle, summary, keyPoints, actionItems, message);
+        int recipientIndex = 0;
+        for (Map<String, Object> recipient : recipients) {
+            recipientIndex++;
+            String type = stringValue(recipient.get("recipientType")).toUpperCase(Locale.ROOT);
+            String receiveIdType;
+            String receiveId;
+            String targetKey;
+            if ("CHAT".equals(type)) {
+                receiveIdType = "chat_id";
+                receiveId = stringValue(recipient.get("chatId")).trim();
+                targetKey = "chat-" + receiveId;
+            } else {
+                String userId = stringValue(recipient.get("userId")).trim();
+                receiveIdType = "open_id";
+                receiveId = resolveFeishuOpenId(tenantId, parseLong(userId));
+                targetKey = "user-" + userId;
+            }
+            if (!StringUtils.hasText(receiveId)) {
+                failures.add(failure("recipient-" + recipientIndex, "A0420",
+                        "recipient feishu identity is not bound: " + targetKey));
+                continue;
+            }
+            try {
+                String idemKey = "minutes-" + minutesId + "-v" + minutesVersion + "-" + targetKey;
+                FeishuImPort.SentMessage sent = feishuImPort.sendCard(
+                        new FeishuImPort.SendCardCommand(receiveIdType, receiveId, card, idemKey));
+                Map<String, Object> row = new LinkedHashMap<>();
+                row.put("recipientType", type);
+                row.put("receiveIdType", receiveIdType);
+                row.put("receiveId", receiveId);
+                row.put("messageId", sent == null ? "" : nullToEmpty(sent.messageId()));
+                sentRecipients.add(row);
+            } catch (Exception e) {
+                failures.add(failure(targetKey, errorCode(e), errorMessage(e)));
+            }
+        }
+
+        List<Map<String, Object>> createdWorkItems = new ArrayList<>();
+        if (createWorkItems) {
+            String creatorName = resolveUserName(tenantId, requestedBy);
+            for (Map<String, Object> actionItem : actionItems) {
+                String title = stringValue(actionItem.get("title")).trim();
+                if (!StringUtils.hasText(title)) {
+                    continue;
+                }
+                try {
+                    WorkItem existing = findExistingMinutesWorkItem(tenantId, meetingId, title);
+                    long workItemId;
+                    boolean alreadyExists = existing != null;
+                    if (alreadyExists) {
+                        workItemId = existing.getId();
+                    } else {
+                        WorkItem item = new WorkItem();
+                        item.setId(SnowflakeIdGenerator.nextId());
+                        item.setTenantId(tenantId);
+                        item.setTitle(truncate(title, 120));
+                        item.setDescription(truncate(stringValue(actionItem.get("description")), 2000));
+                        item.setStatus("TODO");
+                        String priority = stringValue(actionItem.get("priority")).toUpperCase(Locale.ROOT);
+                        item.setPriority(PRIORITIES.contains(priority) ? priority : "MEDIUM");
+                        Long ownerId = parseLong(actionItem.get("ownerId"));
+                        item.setOwnerId(ownerId);
+                        item.setOwnerName(truncate(stringValue(actionItem.get("ownerName")), 64));
+                        item.setCreatorId(requestedBy);
+                        item.setCreatorName(truncate(creatorName, 64));
+                        item.setDueTime(parseTime(actionItem.get("dueTime")));
+                        item.setSourceType("MEETING_MINUTES");
+                        item.setSourceId(meetingId);
+                        item.setExternalTaskId("");
+                        item.setSyncStatus("NOT_SYNCED");
+                        item.setCompletedAt(null);
+                        item.setVersion(0);
+                        item.setCreatedAt(now);
+                        item.setUpdatedAt(now);
+                        item.setDeletedAt(null);
+                        workItemMapper.insertWorkItem(item);
+                        workItemId = item.getId();
+                    }
+                    Map<String, Object> row = new LinkedHashMap<>();
+                    row.put("workItemId", String.valueOf(workItemId));
+                    row.put("title", title);
+                    row.put("existing", alreadyExists);
+                    createdWorkItems.add(row);
+                } catch (Exception e) {
+                    failures.add(failure("work-item:" + title, errorCode(e), errorMessage(e)));
+                }
+            }
+        }
+
+        int feishuTasksSynced = 0;
+        if (syncFeishuTasks) {
+            for (Map<String, Object> row : createdWorkItems) {
+                Long workItemId = parseLong(row.get("workItemId"));
+                if (workItemId == null) {
+                    continue;
+                }
+                WorkItem item = workItemMapper.selectByIdAndTenant(workItemId, tenantId);
+                if (item == null) {
+                    continue;
+                }
+                if (StringUtils.hasText(item.getExternalTaskId())) {
+                    feishuTasksSynced++;
+                    continue;
+                }
+                try {
+                    String key = "work-item-" + workItemId + "-" + workItemHash(item);
+                    FeishuTaskPort.CreatedTask created = feishuTaskPort.createTask(
+                            new FeishuTaskPort.CreateTaskCommand(
+                                    truncate(nullToEmpty(item.getTitle()), 120),
+                                    truncate(nullToEmpty(item.getDescription()), 2000),
+                                    item.getDueTime(),
+                                    item.getOwnerId() == null ? "" : String.valueOf(item.getOwnerId()),
+                                    key));
+                    if (created == null || !StringUtils.hasText(created.taskId())) {
+                        throw new BizException(ErrorCode.FEISHU_API_ERROR,
+                                "feishu task createTask returned empty taskId");
+                    }
+                    workItemMapper.updateSyncResult(workItemId, tenantId, created.taskId(), "SYNCED", now);
+                    row.put("externalTaskId", created.taskId());
+                    row.put("syncStatus", "SYNCED");
+                    feishuTasksSynced++;
+                } catch (Exception e) {
+                    workItemMapper.updateSyncResult(workItemId, tenantId, "", "SYNC_FAILED", now);
+                    failures.add(failure("feishu-task:" + workItemId, errorCode(e), errorMessage(e)));
+                }
+            }
+        }
+
+        minuteMapper.markConfirmed(minutesId, tenantId, requestedBy, truncate(resolveUserName(tenantId, requestedBy), 64), now);
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("meetingId", String.valueOf(meetingId));
+        result.put("minutesId", String.valueOf(minutesId));
+        result.put("minutesVersion", minutesVersion);
+        result.put("minutesStatus", "CONFIRMED");
+        result.put("sentRecipients", sentRecipients);
+        result.put("workItems", createdWorkItems);
+        result.put("feishuTasksSynced", feishuTasksSynced);
+        result.put("failures", failures);
+        if (!failures.isEmpty()) {
+            String code = String.valueOf(failures.get(0).get("errorCode"));
+            return ExecutionOutcome.failWithResult(code,
+                    "minutes distribution completed with " + failures.size() + " failure(s)",
+                    "纪要分发部分失败，已发送/已创建的记录已保留，可稍后重试。", result);
+        }
+        return ExecutionOutcome.ok(result);
+    }
+
+    private WorkItem findExistingMinutesWorkItem(long tenantId, long meetingId, String title) {
+        List<WorkItem> existing = workItemMapper.selectList(Wrappers.<WorkItem>lambdaQuery()
+                .eq(WorkItem::getTenantId, tenantId)
+                .eq(WorkItem::getSourceType, "MEETING_MINUTES")
+                .eq(WorkItem::getSourceId, meetingId)
+                .eq(WorkItem::getTitle, truncate(title, 120))
+                .last("LIMIT 1"));
+        return existing == null || existing.isEmpty() ? null : existing.get(0);
+    }
+
+    private Map<String, Object> buildMinutesCard(long meetingId, String meetingTitle, String summary,
+                                                 List<String> keyPoints, List<Map<String, Object>> actionItems,
+                                                 String message) {
+        Map<String, Object> card = new LinkedHashMap<>();
+        Map<String, Object> header = new LinkedHashMap<>();
+        header.put("title", Map.of("tag", "plain_text", "content", "会议纪要：" + nullToEmpty(meetingTitle)));
+        card.put("header", header);
+        List<Map<String, Object>> elements = new ArrayList<>();
+        StringBuilder content = new StringBuilder();
+        if (StringUtils.hasText(summary)) {
+            content.append("**摘要**\n").append(truncate(summary, 1500)).append("\n\n");
+        }
+        if (keyPoints != null && !keyPoints.isEmpty()) {
+            content.append("**关键要点**\n");
+            for (String point : keyPoints) {
+                if (StringUtils.hasText(point)) {
+                    content.append("- ").append(truncate(point, 300)).append("\n");
+                }
+            }
+            content.append("\n");
+        }
+        if (actionItems != null && !actionItems.isEmpty()) {
+            content.append("**待办事项**\n");
+            for (Map<String, Object> item : actionItems) {
+                String title = stringValue(item.get("title"));
+                if (!StringUtils.hasText(title)) {
+                    continue;
+                }
+                String ownerName = stringValue(item.get("ownerName"));
+                String dueTime = stringValue(item.get("dueTime"));
+                content.append("- ").append(truncate(title, 200));
+                if (StringUtils.hasText(ownerName)) {
+                    content.append("（").append(ownerName).append("）");
+                }
+                if (StringUtils.hasText(dueTime)) {
+                    content.append(" 截止 ").append(dueTime);
+                }
+                content.append("\n");
+            }
+            content.append("\n");
+        }
+        if (StringUtils.hasText(message)) {
+            content.append("**备注**\n").append(truncate(message, 500));
+        }
+        if (content.length() == 0) {
+            content.append("会议纪要已生成，请登录御助手查看。");
+        }
+        elements.add(Map.of("tag", "div", "text", Map.of("tag", "lark_md", "content", content.toString())));
+        String webBaseUrl = feishuProperties == null ? "" : nullToEmpty(feishuProperties.getWebBaseUrl());
+        if (StringUtils.hasText(webBaseUrl)) {
+            elements.add(Map.of("tag", "note", "elements", List.of(Map.of("tag", "plain_text",
+                    "content", "查看详情：" + webBaseUrl + "/meetings/" + meetingId))));
+        }
+        card.put("elements", elements);
+        return card;
+    }
+
+    // ================================================================== 任务联动
+
     private void handleTask(Confirmation record, ExecutionOutcome outcome, Map<String, Object> result) {
         if (record.getTaskId() == null) {
             return;
         }
         Task task = taskMapper.selectTaskById(record.getTaskId(), record.getTenantId());
-        if (task == null || SetOfTerminal.contains(task.getStatus())) {
+        if (task == null || TASK_TERMINAL.contains(task.getStatus())) {
             return;
         }
         if (outcome.success()) {
@@ -206,7 +810,88 @@ public class ConfirmationExecutionServiceImpl implements ConfirmationExecutionSe
         }
     }
 
-    private static final java.util.Set<String> SetOfTerminal = java.util.Set.of("SUCCEEDED", "FAILED", "CANCELLED");
+    // ================================================================== 辅助
+
+    private long tenant(Confirmation record) {
+        return record.getTenantId() == null ? 0L : record.getTenantId();
+    }
+
+    private static String idempotencyKey(Confirmation record) {
+        return "confirmation-" + record.getId();
+    }
+
+    private static String workItemHash(WorkItem item) {
+        String raw = nullToEmpty(item.getTitle()) + "|" + nullToEmpty(item.getDescription()) + "|"
+                + (item.getDueTime() == null ? "" : TimeFormat.gmt(item.getDueTime())) + "|"
+                + (item.getOwnerId() == null ? "" : item.getOwnerId()) + "|"
+                + nullToEmpty(item.getStatus()) + "|" + nullToEmpty(item.getPriority());
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256").digest(raw.getBytes(StandardCharsets.UTF_8));
+            return HexFormat.of().formatHex(digest).substring(0, 16);
+        } catch (Exception e) {
+            return Integer.toHexString(raw.hashCode());
+        }
+    }
+
+    private String resolveUserName(long tenantId, long userId) {
+        if (userId <= 0) {
+            return "";
+        }
+        try {
+            return userDirectoryPort.findById(String.valueOf(tenantId), String.valueOf(userId))
+                    .map(UserDirectoryPort.UserInfo::name).orElse("");
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    private String resolveFeishuOpenId(long tenantId, Long userId) {
+        if (userId == null || userId <= 0) {
+            return "";
+        }
+        try {
+            UserIdentity identity = identityMapper.selectOne(Wrappers.<UserIdentity>lambdaQuery()
+                    .eq(UserIdentity::getTenantId, tenantId)
+                    .eq(UserIdentity::getUserId, userId)
+                    .eq(UserIdentity::getProvider, "FEISHU")
+                    .last("LIMIT 1"));
+            return identity == null ? "" : nullToEmpty(identity.getOpenId()).trim();
+        } catch (Exception e) {
+            log.warn("resolve feishu openId failed, tenantId={}, userId={}", tenantId, userId);
+            return "";
+        }
+    }
+
+    private String buildAttendeesJson(long tenantId, List<String> attendeeIds) {
+        List<Map<String, Object>> attendees = new ArrayList<>();
+        if (attendeeIds != null && !attendeeIds.isEmpty()) {
+            Map<String, String> nameMap = new LinkedHashMap<>();
+            try {
+                List<UserDirectoryPort.UserInfo> users = userDirectoryPort.findByIds(
+                        String.valueOf(tenantId), attendeeIds);
+                if (users != null) {
+                    for (UserDirectoryPort.UserInfo user : users) {
+                        if (user != null && user.userId() != null) {
+                            nameMap.put(user.userId(), nullToEmpty(user.name()));
+                        }
+                    }
+                }
+            } catch (Exception e) {
+                log.warn("resolve attendee names failed, tenantId={}", tenantId);
+            }
+            for (String id : attendeeIds) {
+                if (!StringUtils.hasText(id)) {
+                    continue;
+                }
+                Map<String, Object> attendee = new LinkedHashMap<>();
+                attendee.put("userId", id.trim());
+                attendee.put("name", nameMap.getOrDefault(id.trim(), ""));
+                attendee.put("status", "INVITED");
+                attendees.add(attendee);
+            }
+        }
+        return toJson(attendees);
+    }
 
     private Long parseLong(Object value) {
         if (value == null) {
@@ -217,6 +902,114 @@ public class ConfirmationExecutionServiceImpl implements ConfirmationExecutionSe
         } catch (NumberFormatException e) {
             return null;
         }
+    }
+
+    private OffsetDateTime parseTime(Object value) {
+        if (value == null) {
+            return null;
+        }
+        if (value instanceof OffsetDateTime odt) {
+            return odt;
+        }
+        String text = String.valueOf(value).trim();
+        if (!StringUtils.hasText(text)) {
+            return null;
+        }
+        try {
+            if (text.contains("T") || text.endsWith("Z")) {
+                return OffsetDateTime.parse(text.replace(" ", "T")).withOffsetSameInstant(ZoneOffset.UTC);
+            }
+            return LocalDateTime.parse(text, GMT_FMT).atOffset(ZoneOffset.UTC);
+        } catch (DateTimeParseException e) {
+            return null;
+        }
+    }
+
+    private List<String> stringList(Object value) {
+        List<String> result = new ArrayList<>();
+        if (value instanceof List<?> list) {
+            for (Object item : list) {
+                if (item != null && StringUtils.hasText(String.valueOf(item))) {
+                    result.add(String.valueOf(item).trim());
+                }
+            }
+        }
+        return result;
+    }
+
+    private List<Integer> intList(Object value) {
+        List<Integer> result = new ArrayList<>();
+        if (value instanceof List<?> list) {
+            for (Object item : list) {
+                int parsed = intValue(item, -1);
+                if (parsed >= 0) {
+                    result.add(parsed);
+                }
+            }
+        }
+        return result;
+    }
+
+    @SuppressWarnings("unchecked")
+    private List<Map<String, Object>> mapList(Object value) {
+        List<Map<String, Object>> result = new ArrayList<>();
+        if (value instanceof List<?> list) {
+            for (Object item : list) {
+                if (item instanceof Map<?, ?> map) {
+                    result.add((Map<String, Object>) map);
+                }
+            }
+        }
+        return result;
+    }
+
+    private static int intValue(Object value, int defaultValue) {
+        if (value instanceof Number n) {
+            return n.intValue();
+        }
+        try {
+            return Integer.parseInt(String.valueOf(value).trim());
+        } catch (Exception e) {
+            return defaultValue;
+        }
+    }
+
+    private static boolean boolValue(Object value, boolean defaultValue) {
+        if (value instanceof Boolean b) {
+            return b;
+        }
+        if (value == null) {
+            return defaultValue;
+        }
+        String text = String.valueOf(value).trim();
+        if ("true".equalsIgnoreCase(text)) {
+            return true;
+        }
+        if ("false".equalsIgnoreCase(text)) {
+            return false;
+        }
+        return defaultValue;
+    }
+
+    private static String firstText(Object first, String fallback) {
+        String value = stringValue(first).trim();
+        return StringUtils.hasText(value) ? value : nullToEmpty(fallback);
+    }
+
+    private static Map<String, Object> failure(String target, String errorCode, String errorMessage) {
+        Map<String, Object> failure = new LinkedHashMap<>();
+        failure.put("target", target);
+        failure.put("errorCode", errorCode);
+        failure.put("errorMessage", truncate(errorMessage, 300));
+        return failure;
+    }
+
+    private static String errorCode(Exception e) {
+        return e instanceof BizException be ? be.getErrorCode() : ErrorCode.FEISHU_API_ERROR.getCode();
+    }
+
+    private static String errorMessage(Exception e) {
+        return e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
     }
 
     private Map<String, Object> parseMap(String json) {
@@ -239,6 +1032,10 @@ public class ConfirmationExecutionServiceImpl implements ConfirmationExecutionSe
         } catch (Exception e) {
             throw new IllegalStateException("json serialize failed", e);
         }
+    }
+
+    private static String stringValue(Object value) {
+        return value == null ? "" : String.valueOf(value);
     }
 
     private static String nullToEmpty(String value) {
@@ -265,6 +1062,19 @@ public class ConfirmationExecutionServiceImpl implements ConfirmationExecutionSe
             result.put("errorMessage", errorMessage);
             result.put("userTip", userTip);
             return new ExecutionOutcome(false, errorCode, errorMessage, userTip, result);
+        }
+
+        static ExecutionOutcome failWithResult(String errorCode, String errorMessage, String userTip,
+                                               Map<String, Object> result) {
+            Map<String, Object> merged = new LinkedHashMap<>();
+            merged.put("success", false);
+            merged.put("errorCode", errorCode);
+            merged.put("errorMessage", errorMessage);
+            merged.put("userTip", userTip);
+            if (result != null) {
+                merged.putAll(result);
+            }
+            return new ExecutionOutcome(false, errorCode, errorMessage, userTip, merged);
         }
     }
 }

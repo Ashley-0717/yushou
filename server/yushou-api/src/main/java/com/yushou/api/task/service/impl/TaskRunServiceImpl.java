@@ -2,6 +2,7 @@ package com.yushou.api.task.service.impl;
 
 import com.yushou.api.task.service.TaskExecutionService;
 import com.yushou.api.task.service.TaskRunService;
+import com.yushou.api.task.service.TaskSceneHandler;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -58,6 +59,7 @@ public class TaskRunServiceImpl implements TaskRunService {
     private final KbSearchService kbSearchService;
     private final ObjectMapper objectMapper;
     private final ThreadPoolTaskExecutor taskExecutor;
+    private final List<TaskSceneHandler> sceneHandlers;
     private final Set<Long> activeTasks = ConcurrentHashMap.newKeySet();
 
     public TaskRunServiceImpl(TaskExecutionService taskExecution,
@@ -67,7 +69,8 @@ public class TaskRunServiceImpl implements TaskRunService {
                           KnowledgeBaseMapper kbMapper,
                           KbSearchService kbSearchService,
                           ObjectMapper objectMapper,
-                          @Qualifier(AsyncConfig.TASK_EXECUTOR) ThreadPoolTaskExecutor taskExecutor) {
+                          @Qualifier(AsyncConfig.TASK_EXECUTOR) ThreadPoolTaskExecutor taskExecutor,
+                          List<TaskSceneHandler> sceneHandlers) {
         this.taskExecution = taskExecution;
         this.taskMapper = taskMapper;
         this.stepMapper = stepMapper;
@@ -76,6 +79,7 @@ public class TaskRunServiceImpl implements TaskRunService {
         this.kbSearchService = kbSearchService;
         this.objectMapper = objectMapper;
         this.taskExecutor = taskExecutor;
+        this.sceneHandlers = sceneHandlers == null ? List.of() : List.copyOf(sceneHandlers);
     }
 
     /** 提交任务执行；同一任务已有活跃线程时跳过，避免重复执行 */
@@ -143,7 +147,7 @@ public class TaskRunServiceImpl implements TaskRunService {
                     truncate(inputPreview(input), 500));
             taskExecution.startStep(tenantId, taskId, mainStepId, mainCode, agentCode);
 
-            RunResult result = buildResult(scene, input, tenantId, userId, actor);
+            RunResult result = buildResult(taskId, scene, input, tenantId, userId, actor);
 
             if (!waitRunnable(taskId, tenantId)) {
                 return;
@@ -225,7 +229,18 @@ public class TaskRunServiceImpl implements TaskRunService {
 
     // ------------------------------------------------------------------ 本地场景结果生成
 
-    private RunResult buildResult(String scene, Map<String, Object> input, long tenantId, long userId, UserPrincipal actor) {
+    private RunResult buildResult(long taskId, String scene, Map<String, Object> input,
+                                  long tenantId, long userId, UserPrincipal actor) {
+        for (TaskSceneHandler handler : sceneHandlers) {
+            if (handler != null && handler.supports(scene, input)) {
+                TaskSceneHandler.Result handled = handler.handle(new TaskSceneHandler.Context(
+                        taskId, tenantId, userId, actor, scene, input));
+                String summary = handled == null ? "" : nullToEmpty(handled.summary());
+                Map<String, Object> refs = handled == null || handled.outputRefs() == null
+                        ? Map.of() : handled.outputRefs();
+                return new RunResult(summary, refs);
+            }
+        }
         return switch (scene) {
             case "KNOWLEDGE_QA" -> buildKnowledgeResult(input, tenantId, userId, actor);
             case "DOCUMENT_PROCESSING" -> buildDocumentResult(input, tenantId);

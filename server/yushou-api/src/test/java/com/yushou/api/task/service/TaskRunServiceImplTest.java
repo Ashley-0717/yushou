@@ -78,7 +78,7 @@ class TaskRunServiceImplTest {
             return null;
         }).when(taskExecutor).execute(any(Runnable.class));
         service = new TaskRunServiceImpl(taskExecution, taskMapper, stepMapper, documentMapper,
-                kbMapper, kbSearchService, objectMapper, taskExecutor);
+                kbMapper, kbSearchService, objectMapper, taskExecutor, List.of());
 
         when(stepMapper.maxSeq(TASK_ID, TENANT_ID)).thenReturn(1);
         when(taskExecution.addStep(anyLong(), anyLong(), anyInt(), anyString(), anyString(),

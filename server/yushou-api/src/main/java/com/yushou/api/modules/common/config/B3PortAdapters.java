@@ -5,14 +5,17 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.yushou.api.audit.service.AuditService;
 import com.yushou.api.framework.auth.AuthContext;
+import com.yushou.api.framework.auth.UserPrincipal;
 import com.yushou.api.modules.common.port.AuditPort;
 import com.yushou.api.modules.common.port.ConfirmationPort;
 import com.yushou.api.modules.common.port.FileServicePort;
 import com.yushou.api.modules.common.port.TaskPort;
 import com.yushou.api.modules.common.port.UserDirectoryPort;
 import com.yushou.api.task.service.TaskExecutionService;
+import com.yushou.api.task.service.TaskRunService;
 import com.yushou.api.util.SnowflakeIdGenerator;
 import com.yushou.common.api.ErrorCode;
+import com.yushou.common.api.TraceContext;
 import com.yushou.common.exception.BizException;
 import com.yushou.mapper.AppUserMapper;
 import com.yushou.mapper.ConfirmationCommandMapper;
@@ -21,6 +24,8 @@ import com.yushou.mapper.UserIdentityMapper;
 import com.yushou.model.entity.AppUser;
 import com.yushou.model.entity.FileObject;
 import com.yushou.model.entity.Task;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.util.StringUtils;
@@ -46,6 +51,8 @@ import java.util.Set;
  */
 @Configuration
 public class B3PortAdapters {
+
+    private static final Logger log = LoggerFactory.getLogger(B3PortAdapters.class);
 
     // ===================== B1 用户目录 =====================
 
@@ -173,7 +180,8 @@ public class B3PortAdapters {
     // ===================== M2 任务编排 =====================
 
     @Bean
-    public TaskPort taskPort(TaskExecutionService taskExecutionService, ObjectMapper objectMapper) {
+    public TaskPort taskPort(TaskExecutionService taskExecutionService, ObjectMapper objectMapper,
+                             TaskRunService taskRunService) {
         return new TaskPort() {
             @Override
             public TaskCreated createTask(CreateTaskCommand command) {
@@ -190,6 +198,8 @@ public class B3PortAdapters {
                 Map<String, Object> input = command.input() == null ? Map.of() : command.input();
                 long taskId = taskExecutionService.createTask(tenantId, userId, scene, title,
                         null, null, input, null);
+                // 6.3：创建后立即触发执行器（12.4 等场景不再停在 CREATED）；提交失败不回滚任务，可由 13.7 重试
+                submitTask(taskRunService, taskId, tenantId, userId, scene);
                 return new TaskCreated(String.valueOf(taskId), "CREATED");
             }
 
@@ -257,6 +267,24 @@ public class B3PortAdapters {
     }
 
     // ===================== helpers =====================
+
+    /** 触发异步执行器；actor 优先取当前请求上下文，后台调用时退化为最小主体。 */
+    private static void submitTask(TaskRunService taskRunService, long taskId, long tenantId,
+                                   long userId, String scene) {
+        if (taskRunService == null) {
+            return;
+        }
+        try {
+            UserPrincipal actor = AuthContext.get();
+            if (actor == null) {
+                actor = new UserPrincipal(String.valueOf(userId), String.valueOf(tenantId), "",
+                        "", "", Set.of(), Set.of(), 0);
+            }
+            taskRunService.submit(taskId, tenantId, userId, actor, scene, TraceContext.currentOrNew());
+        } catch (Exception e) {
+            log.warn("submit task failed after create, taskId={}, scene={}", taskId, scene, e);
+        }
+    }
 
     private static Long parseLongOrNull(String raw) {
         if (!StringUtils.hasText(raw)) {
