@@ -2,7 +2,7 @@ package com.yushou.api.modules.common.config;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.yushou.api.audit.AuditService;
+import com.yushou.api.audit.service.AuditService;
 import com.yushou.api.framework.auth.AuthContext;
 import com.yushou.api.framework.auth.UserPrincipal;
 import com.yushou.api.modules.common.port.AuditPort;

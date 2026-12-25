@@ -3,7 +3,7 @@ package com.yushou.api.modules.common.config;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.yushou.api.audit.AuditService;
+import com.yushou.api.audit.service.AuditService;
 import com.yushou.api.framework.auth.AuthContext;
 import com.yushou.api.modules.common.port.AuditPort;
 import com.yushou.api.modules.common.port.ConfirmationPort;

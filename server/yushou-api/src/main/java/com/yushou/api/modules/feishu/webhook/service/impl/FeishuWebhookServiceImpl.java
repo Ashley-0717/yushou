@@ -1,4 +1,4 @@
-package com.yushou.api.modules.feishu.webhook.impl;
+package com.yushou.api.modules.feishu.webhook.service.impl;
 
 import com.baomidou.mybatisplus.core.toolkit.IdWorker;
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -9,7 +9,7 @@ import com.yushou.api.modules.feishu.webhook.FeishuWebhookCrypto;
 import com.yushou.api.modules.feishu.webhook.FeishuWebhookDeduplicator;
 import com.yushou.api.modules.feishu.webhook.FeishuWebhookQueue;
 import com.yushou.api.modules.feishu.webhook.FeishuWebhookResult;
-import com.yushou.api.modules.feishu.webhook.FeishuWebhookService;
+import com.yushou.api.modules.feishu.webhook.service.FeishuWebhookService;
 import com.yushou.mapper.WebhookEventMapper;
 import com.yushou.model.entity.WebhookEvent;
 import com.yushou.model.enums.WebhookEventStatus;
