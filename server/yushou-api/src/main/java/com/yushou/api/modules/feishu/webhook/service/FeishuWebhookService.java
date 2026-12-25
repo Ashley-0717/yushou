@@ -1,4 +1,6 @@
-package com.yushou.api.modules.feishu.webhook;
+package com.yushou.api.modules.feishu.webhook.service;
+
+import com.yushou.api.modules.feishu.webhook.FeishuWebhookResult;
 
 /**
  * 16.1 飞书事件订阅与卡片回调统一入口服务。

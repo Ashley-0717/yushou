@@ -2,6 +2,7 @@ package com.yushou.api.modules.feishu.webhook;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.yushou.api.config.FeishuProperties;
+import com.yushou.api.modules.feishu.webhook.service.impl.FeishuWebhookServiceImpl;
 import com.yushou.mapper.WebhookEventMapper;
 import com.yushou.model.entity.WebhookEvent;
 import org.junit.jupiter.api.BeforeEach;

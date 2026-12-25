@@ -1,6 +1,7 @@
 package com.yushou.api.modules.feishu.webhook;
 
 import com.yushou.api.config.GlobalExceptionHandler;
+import com.yushou.api.modules.feishu.webhook.service.FeishuWebhookService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;

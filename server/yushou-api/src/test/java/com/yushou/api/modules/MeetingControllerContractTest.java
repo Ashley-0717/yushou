@@ -1,22 +1,31 @@
 package com.yushou.api.modules;
 
 import com.yushou.api.modules.meeting.controller.MeetingController;
-import com.yushou.api.modules.meeting.service.impl.MeetingServiceImpl;
+import com.yushou.api.modules.meeting.dto.CreateMeetingRequest;
+import com.yushou.api.modules.meeting.dto.MeetingListQuery;
+import com.yushou.api.modules.meeting.service.MeetingService;
+import com.yushou.api.modules.meeting.vo.MeetingVO;
 import com.yushou.api.modules.support.ContractTestSupport;
+import com.yushou.common.api.PageResult;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 
+import java.util.List;
+
 import static org.hamcrest.Matchers.containsString;
-import static org.hamcrest.Matchers.nullValue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
- * 会议模块（10.1~10.11）契约测试：参数校验错误码、分页/排序边界、统一信封与未实现占位行为。
+ * 会议模块（10.1~10.11）契约测试：参数校验错误码、分页/排序边界、统一信封；
+ * Service 用 Mockito 桩替换，验证合法请求能通过绑定与校验到达业务层。
  */
 class MeetingControllerContractTest {
 
@@ -24,7 +33,20 @@ class MeetingControllerContractTest {
 
     @BeforeEach
     void setUp() {
-        mockMvc = ContractTestSupport.mockMvc(new MeetingController(new MeetingServiceImpl()));
+        MeetingService meetingService = mock(MeetingService.class);
+        when(meetingService.create(any(CreateMeetingRequest.class))).thenAnswer(invocation -> {
+            CreateMeetingRequest request = invocation.getArgument(0);
+            MeetingVO vo = new MeetingVO();
+            vo.setMeetingId("1980000000000000001");
+            vo.setTitle(request.getTitle());
+            vo.setStatus("CREATED");
+            return vo;
+        });
+        when(meetingService.list(any(MeetingListQuery.class))).thenAnswer(invocation -> {
+            MeetingListQuery query = invocation.getArgument(0);
+            return PageResult.of(List.of(), 0, query);
+        });
+        mockMvc = ContractTestSupport.mockMvc(new MeetingController(meetingService));
     }
 
     private static final String VALID_CREATE_BODY = """
@@ -41,16 +63,16 @@ class MeetingControllerContractTest {
             """;
 
     @Test
-    void createMeeting_validBodyPassesBindingThenReturnsNotImplementedEnvelope() throws Exception {
+    void createMeeting_validBodyPassesBindingAndReachesService() throws Exception {
         mockMvc.perform(post("/api/meetings")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(VALID_CREATE_BODY))
-                .andExpect(status().isServiceUnavailable())
-                .andExpect(jsonPath("$.errorCode").value("B0201"))
-                .andExpect(jsonPath("$.errorMessage").value("not implemented yet: 10.1 POST /api/meetings"))
-                .andExpect(jsonPath("$.userTip").value("当前部分功能暂时受限，其他功能仍可使用。"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.errorCode").value("00000"))
                 .andExpect(jsonPath("$.traceId").isNotEmpty())
-                .andExpect(jsonPath("$.data").value(nullValue()));
+                .andExpect(jsonPath("$.data.meetingId").value("1980000000000000001"))
+                .andExpect(jsonPath("$.data.title").value("产品评审会"))
+                .andExpect(jsonPath("$.data.status").value("CREATED"));
     }
 
     @Test
@@ -102,9 +124,12 @@ class MeetingControllerContractTest {
     @Test
     void listMeetings_pageNumBelowOneIsClampedAndReachesService() throws Exception {
         mockMvc.perform(get("/api/meetings").param("pageNum", "0").param("pageSize", "20"))
-                .andExpect(status().isServiceUnavailable())
-                .andExpect(jsonPath("$.errorCode").value("B0201"))
-                .andExpect(jsonPath("$.errorMessage").value("not implemented yet: 10.2 GET /api/meetings"));
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.errorCode").value("00000"))
+                .andExpect(jsonPath("$.data.pageNum").value(1))
+                .andExpect(jsonPath("$.data.pageSize").value(20))
+                .andExpect(jsonPath("$.data.total").value(0))
+                .andExpect(jsonPath("$.data.list").isArray());
     }
 
     @Test
@@ -137,8 +162,9 @@ class MeetingControllerContractTest {
                         .param("startTimeTo", "2026-12-31 23:59:59")
                         .param("pageNum", "1")
                         .param("pageSize", "20"))
-                .andExpect(status().isServiceUnavailable())
-                .andExpect(jsonPath("$.errorCode").value("B0201"));
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.errorCode").value("00000"))
+                .andExpect(jsonPath("$.data.pageNum").value(1));
     }
 
     @Test
