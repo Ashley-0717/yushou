@@ -61,6 +61,12 @@ const router = createRouter({
           component: () => import('../views/TodoView.vue'),
           meta: { title: '待办提醒' },
         },
+        {
+          path: 'admin/users',
+          name: 'admin-users',
+          component: () => import('../views/AdminUsersView.vue'),
+          meta: { title: '成员开通与管理' },
+        },
       ],
     },
   ],

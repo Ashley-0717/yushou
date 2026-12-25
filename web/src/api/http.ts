@@ -170,8 +170,10 @@ export const api = {
   get<T = any>(url: string, params?: Record<string, any>): Promise<T> {
     return http.get(url, { params }) as unknown as Promise<T>
   },
-  post<T = any>(url: string, data?: any, idempotent = false): Promise<T> {
-    return http.post(url, data, { headers: idemHeaders(idempotent) }) as unknown as Promise<T>
+  post<T = any>(url: string, data?: any, idempotent = false, extraHeaders?: Record<string, string>): Promise<T> {
+    return http.post(url, data, {
+      headers: { ...idemHeaders(idempotent), ...(extraHeaders || {}) },
+    }) as unknown as Promise<T>
   },
   put<T = any>(url: string, data?: any, idempotent = false): Promise<T> {
     return http.put(url, data, { headers: idemHeaders(idempotent) }) as unknown as Promise<T>
