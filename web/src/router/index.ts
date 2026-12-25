@@ -66,15 +66,41 @@ const router = createRouter({
   ],
 })
 
-// 飞书 OIDC 回调：后端 302 回 /?token=xxx&name=xxx
+const TOKEN_KEY = 'yushou_token'
+const USER_KEY = 'yushou_user'
+
+// 飞书 OIDC 回调：后端 302 回 /?token=xxx&name=xxx，失败为 /?login_error=xxx
 const params = new URLSearchParams(window.location.search)
 const token = params.get('token')
+const loginError = params.get('login_error')
+const cleanPath = window.location.pathname
 if (token) {
-  localStorage.setItem('yushou_token', token)
+  localStorage.setItem(TOKEN_KEY, token)
   const name = params.get('name')
-  if (name) localStorage.setItem('yushou_user', name)
-  window.history.replaceState({}, '', '/')
-  router.replace('/')
+  if (name) localStorage.setItem(USER_KEY, name)
 }
+if (loginError) {
+  // 回调失败时清掉残留的旧登录态，避免已失效 token 继续渲染旧用户与原型数据
+  localStorage.removeItem(TOKEN_KEY)
+  localStorage.removeItem(USER_KEY)
+}
+if (token || loginError) {
+  window.history.replaceState({}, '', cleanPath)
+}
+
+// 未登录统一引导到登录页，不再直接渲染首页原型数据
+router.beforeEach((to) => {
+  if (to.path === '/login') return true
+  if (!localStorage.getItem(TOKEN_KEY)) {
+    return {
+      path: '/login',
+      query: {
+        ...(loginError ? { login_error: loginError } : {}),
+        ...(to.fullPath !== '/' ? { redirect: to.fullPath } : {}),
+      },
+    }
+  }
+  return true
+})
 
 export default router

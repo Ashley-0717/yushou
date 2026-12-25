@@ -22,8 +22,8 @@ const sceneMenus = [
 ]
 
 const pageTitle = computed(() => (route.meta.title as string) || '工作台')
-const userName = ref(localStorage.getItem('yushou_user') || '林晓彤')
-const avatarChar = computed(() => userName.value.slice(0, 1))
+const userName = ref(localStorage.getItem('yushou_user') || '')
+const avatarChar = computed(() => (userName.value ? userName.value.slice(0, 1) : '?'))
 const live = ref(false)
 
 const notifOpen = ref(false)
@@ -57,6 +57,9 @@ async function loadMe() {
     live.value = true
   } catch {
     live.value = false
+    if (!localStorage.getItem('yushou_token')) {
+      router.replace('/login')
+    }
   }
 }
 
@@ -159,9 +162,9 @@ onBeforeUnmount(() => document.removeEventListener('click', closePanels))
       <div class="user-card">
         <div class="avatar">{{ avatarChar }}</div>
         <div>
-          <div class="user-name">{{ userName }}</div>
+          <div class="user-name">{{ userName || '未登录' }}</div>
           <div class="user-role" style="cursor: pointer" title="调用 POST /api/auth/logout" @click.stop="logout">
-            产品部 · 点击退出登录
+            {{ live ? '点击退出登录' : '未连接后端 · 点击退出登录' }}
           </div>
         </div>
       </div>

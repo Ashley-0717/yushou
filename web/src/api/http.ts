@@ -49,6 +49,16 @@ http.interceptors.request.use((cfg) => {
   return cfg
 })
 
+/** 登录态失效（A0201 未登录 / A0202 凭证无效）时清本地态并引导登录 */
+function redirectToLogin(code: string): boolean {
+  if ((code !== 'A0201' && code !== 'A0202') || window.location.pathname === '/login') return false
+  localStorage.removeItem('yushou_token')
+  localStorage.removeItem('yushou_user')
+  const redirect = window.location.pathname + window.location.search
+  window.location.assign('/login?redirect=' + encodeURIComponent(redirect))
+  return true
+}
+
 http.interceptors.response.use(
   (res) => {
     const body = res.data
@@ -58,7 +68,9 @@ http.interceptors.response.use(
     const path = cfg.url || ''
     if (body && typeof body.errorCode === 'string' && body.errorCode !== '00000') {
       record(method, path, body.errorCode, body.errorMessage || '请求失败', ms)
-      ElMessage.error(body.userTip || body.errorMessage || '请求失败')
+      if (!redirectToLogin(body.errorCode)) {
+        ElMessage.error(body.userTip || body.errorMessage || '请求失败')
+      }
       return Promise.reject(new Error(body.errorMessage))
     }
     record(method, path, '00000', 'success', ms)
@@ -71,7 +83,9 @@ http.interceptors.response.use(
     const body = err.response?.data
     const code = body?.errorCode || `HTTP ${err.response?.status || 'ERR'}`
     record((cfg?.method || 'get').toUpperCase(), cfg?.url || '', String(code), body?.errorMessage || err.message || '网络异常', ms)
-    ElMessage.error(body?.userTip || body?.errorMessage || err.message || '网络异常')
+    if (!redirectToLogin(String(code))) {
+      ElMessage.error(body?.userTip || body?.errorMessage || err.message || '网络异常')
+    }
     return Promise.reject(err)
   },
 )

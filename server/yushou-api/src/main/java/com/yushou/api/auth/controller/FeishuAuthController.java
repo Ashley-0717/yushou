@@ -39,9 +39,10 @@ import java.util.UUID;
  * {@code POST /api/auth/feishu_login} 完全等价；已签发的旧令牌由 JwtAuthFilter 的
  * 数值型 claim 门禁与 AuthSessionValidator 明确拒绝（A0202）。</p>
  *
- * <p>注意：/login 授权页仍读 {@code yushou.feishu.*}（FeishuProperties），而正式登录链路
- * 换 code 读 {@code yushou.auth.feishu.*}（AuthProperties.Feishu）。生产切换真实飞书模式时
- * 两套配置的 appId/appSecret/redirectUri 需保持一致。</p>
+ * <p>配置口径：/login 授权页读 {@code yushou.feishu.*}（FeishuProperties），正式登录链路
+ * 换 code 读 {@code yushou.auth.feishu.*}（AuthProperties.Feishu）；两组配置在 application.yml
+ * 中绑定同一批 {@code FEISHU_APP_ID / FEISHU_APP_SECRET / FEISHU_REDIRECT_URI} 环境变量，
+ * 生产只需保证该组环境变量与飞书开放平台登记值一致。</p>
  */
 @Slf4j
 @RestController
@@ -89,10 +90,12 @@ public class FeishuAuthController {
                     .queryParam("token", token)
                     .queryParam("name", URLEncoder.encode(name, StandardCharsets.UTF_8))
                     .build().toUriString();
-            log.info("feishu oidc login success via chapter5 auth: name={}", name);
+            log.info("feishu oidc login success via chapter5 auth: userId={}, name={}",
+                    login.user() == null ? "" : login.user().userId(), name);
             return ResponseEntity.status(HttpStatus.FOUND).header("Location", target).build();
         } catch (BizException e) {
-            log.warn("feishu oidc callback failed: {}", e.getMessage());
+            log.warn("feishu oidc callback failed: state={}, errorCode={}, reason={}",
+                    state, e.getErrorCode(), e.getMessage());
             return redirectError(e.getMessage());
         }
     }

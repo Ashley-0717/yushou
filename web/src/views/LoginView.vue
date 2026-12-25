@@ -11,7 +11,11 @@ const devToken = ref('')
 
 onMounted(() => {
   const err = route.query.login_error as string | undefined
-  if (err) ElMessage.error(err)
+  if (err) {
+    ElMessage.error(err)
+    // 展示后清空 query，避免刷新页面重复弹出上一次的回调错误
+    void router.replace({ query: {} })
+  }
 })
 
 function login() {
@@ -31,6 +35,8 @@ async function enter() {
     ElMessage.success(`已连接后端：${me?.user?.name || ''}`)
     router.push('/')
   } catch {
+    localStorage.removeItem('yushou_token')
+    localStorage.removeItem('yushou_user')
     ElMessage.error('登录态无效或已过期，请重新用飞书登录')
   }
 }
