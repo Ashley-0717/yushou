@@ -4,6 +4,7 @@ import com.yushou.api.admin.dto.AdminDtos;
 import com.yushou.api.admin.dto.AdminRequests;
 import com.yushou.api.admin.service.impl.AdminUserServiceImpl;
 import com.yushou.api.admin.support.AdminAuditRecorder;
+import com.yushou.api.auth.support.ProvisionRequestStore;
 import com.yushou.api.framework.auth.AuthContext;
 import com.yushou.api.framework.auth.UserPrincipal;
 import com.yushou.common.exception.BizException;
@@ -39,6 +40,7 @@ import java.util.Set;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -62,6 +64,7 @@ class AdminUserProvisionTest {
     @Mock private OrganizationSyncJobMapper syncJobMapper;
     @Mock private UserIdentityMapper identityMapper;
     @Mock private TenantMapper tenantMapper;
+    @Mock private ProvisionRequestStore store;
     @Mock private AdminAuditRecorder audit;
 
     @InjectMocks private AdminUserServiceImpl service;
@@ -190,6 +193,62 @@ class AdminUserProvisionTest {
         assertThatThrownBy(() -> service.provision(request))
                 .isInstanceOf(BizException.class)
                 .extracting("errorCode").isEqualTo("A0401");
+        verify(appUserMapper, never()).insert(any(AppUser.class));
+    }
+
+    @Test
+    void listsProvisionRequestsWithMaskedOpenId() {
+        activeTenant();
+        long now = System.currentTimeMillis();
+        ProvisionRequestStore.ProvisionRequest claimed = new ProvisionRequestStore.ProvisionRequest(
+                TENANT_ID, "199a29a06fd61bb3", OPEN_ID, "", "李艳雪", "li@example.com", now, 2);
+        when(store.list(TENANT_ID)).thenReturn(List.of(claimed));
+
+        List<AdminDtos.ProvisionRequestVO> list = service.provisionRequests();
+
+        assertThat(list).hasSize(1);
+        AdminDtos.ProvisionRequestVO vo = list.get(0);
+        assertThat(vo.getRequestId()).isEqualTo(ProvisionRequestStore.requestIdOf(OPEN_ID));
+        assertThat(vo.getName()).isEqualTo("李艳雪");
+        assertThat(vo.getOpenIdMasked()).isEqualTo("ou_6dd****cdef");
+        assertThat(vo.getEmailMasked()).isEqualTo("l***@example.com");
+        assertThat(vo.getRequestCount()).isEqualTo(2);
+        assertThat(vo.getOpenIdMasked()).doesNotContain(OPEN_ID);
+    }
+
+    @Test
+    void approvesClaimedRequestReusingProvisionAndRemovesClaim() {
+        activeTenant();
+        long now = System.currentTimeMillis();
+        ProvisionRequestStore.ProvisionRequest claimed = new ProvisionRequestStore.ProvisionRequest(
+                TENANT_ID, "199a29a06fd61bb3", OPEN_ID, "on_abc", "李艳雪", "li@example.com", now, 1);
+        String requestId = ProvisionRequestStore.requestIdOf(OPEN_ID);
+        when(store.find(TENANT_ID, requestId)).thenReturn(java.util.Optional.of(claimed));
+        when(identityMapper.selectOne(any())).thenReturn(null);
+        when(roleMapper.selectList(any())).thenReturn(List.of(employeeRole()));
+        when(departmentMapper.selectList(any())).thenReturn(List.of());
+
+        AdminDtos.AdminUserVO vo = service.approveProvisionRequest(requestId, new AdminRequests.ApproveProvisionRequest());
+
+        assertThat(vo.getName()).isEqualTo("李艳雪");
+        assertThat(vo.getRoleCodes()).containsExactly("EMPLOYEE");
+        ArgumentCaptor<UserIdentity> captor = ArgumentCaptor.forClass(UserIdentity.class);
+        verify(identityMapper).insert(captor.capture());
+        assertThat(captor.getValue().getOpenId()).isEqualTo(OPEN_ID);
+        assertThat(captor.getValue().getUnionId()).isEqualTo("on_abc");
+        verify(store).remove(TENANT_ID, OPEN_ID);
+        verify(audit).record(eq("USER_PROVISION"), eq("app_user"), eq(vo.getUserId()), anyString());
+    }
+
+    @Test
+    void rejectsExpiredOrUnknownClaimedRequest() {
+        activeTenant();
+        String requestId = ProvisionRequestStore.requestIdOf(OPEN_ID);
+        when(store.find(TENANT_ID, requestId)).thenReturn(java.util.Optional.empty());
+
+        assertThatThrownBy(() -> service.approveProvisionRequest(requestId, null))
+                .isInstanceOf(BizException.class)
+                .extracting("errorCode").isEqualTo("A0420");
         verify(appUserMapper, never()).insert(any(AppUser.class));
     }
 }

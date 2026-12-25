@@ -13,7 +13,11 @@ onMounted(() => {
   const err = route.query.login_error as string | undefined
   const expired = route.query.reason === 'expired'
   if (err) {
-    ElMessage.error(err)
+    // 兼容尚未升级后端的环境：英文研发 reason 不直出登录页
+    const tip = err.includes('user not provisioned in platform')
+      ? '账号未开通或已停用，已提交开通申请，请联系管理员'
+      : err
+    ElMessage.error(tip)
   } else if (expired) {
     ElMessage.warning('登录已过期，请重新通过飞书登录')
   }

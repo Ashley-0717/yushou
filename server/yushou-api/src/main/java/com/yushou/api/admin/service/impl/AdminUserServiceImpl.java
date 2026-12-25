@@ -1,6 +1,7 @@
 package com.yushou.api.admin.service.impl;
 
 import com.yushou.api.admin.service.AdminUserService;
+import com.yushou.api.auth.support.ProvisionRequestStore;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.toolkit.IdWorker;
@@ -41,6 +42,8 @@ import org.springframework.util.StringUtils;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.time.Duration;
+import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.HexFormat;
@@ -66,6 +69,7 @@ public class AdminUserServiceImpl implements AdminUserService {
     private final OrganizationSyncJobMapper syncJobMapper;
     private final UserIdentityMapper identityMapper;
     private final TenantMapper tenantMapper;
+    private final ProvisionRequestStore provisionRequestStore;
     private final AdminAuditRecorder audit;
 
     /** 15.2 受控开通成员并绑定飞书身份（接口设计文档 V1.1）。 */
@@ -163,6 +167,62 @@ public class AdminUserServiceImpl implements AdminUserService {
         }
         audit.record("USER_PROVISION", "app_user", String.valueOf(user.getId()), sha256(openId));
         return toUserVO(user, deptNames(tenantId), roles, Map.of(user.getId(), roleIds));
+    }
+
+    /** 15.2 查询当前租户 24h 内扫码认领待开通申请（接口设计文档 V1.2）。 */
+    @Override
+    public List<AdminDtos.ProvisionRequestVO> provisionRequests() {
+        requireActiveTenant();
+        return provisionRequestStore.list(AdminAuthSupport.tenantId()).stream()
+                .map(AdminUserServiceImpl::toProvisionRequestVO).toList();
+    }
+
+    /** 15.2 一键批准扫码认领申请，复用受控开通事务与审计（接口设计文档 V1.2）。 */
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public AdminDtos.AdminUserVO approveProvisionRequest(String requestId,
+                                                         AdminRequests.ApproveProvisionRequest request) {
+        long tenantId = requireActiveTenant();
+        ProvisionRequestStore.ProvisionRequest found = provisionRequestStore.find(tenantId, requestId)
+                .orElseThrow(() -> BizException.notFound("provision request not found or expired: " + requestId));
+        AdminRequests.UserProvisionRequest payload = new AdminRequests.UserProvisionRequest();
+        payload.setName(found.name());
+        payload.setOpenId(found.openId());
+        payload.setUnionId(found.unionId());
+        payload.setEmail(request != null && StringUtils.hasText(request.getEmail())
+                ? request.getEmail() : found.email());
+        payload.setDeptId(request == null ? null : request.getDeptId());
+        payload.setRoleIds(request == null ? null : request.getRoleIds());
+        AdminDtos.AdminUserVO vo = provision(payload);
+        provisionRequestStore.remove(tenantId, found.openId());
+        return vo;
+    }
+
+    private long requireActiveTenant() {
+        long tenantId = AdminAuthSupport.tenantId();
+        Tenant tenant = tenantMapper.selectById(tenantId);
+        if (tenant == null || !"ACTIVE".equals(tenant.getStatus())) {
+            throw BizException.notFound("tenant not found or inactive: " + tenantId);
+        }
+        return tenantId;
+    }
+
+    private static AdminDtos.ProvisionRequestVO toProvisionRequestVO(ProvisionRequestStore.ProvisionRequest r) {
+        AdminDtos.ProvisionRequestVO vo = new AdminDtos.ProvisionRequestVO();
+        vo.setRequestId(ProvisionRequestStore.requestIdOf(r.openId()));
+        vo.setName(r.name());
+        vo.setOpenIdMasked(ProvisionRequestStore.maskOpenId(r.openId()));
+        vo.setUnionIdMasked(ProvisionRequestStore.maskOpenId(r.unionId()));
+        vo.setEmailMasked(Masking.email(r.email()));
+        vo.setTenantKey(r.tenantKey());
+        vo.setRequestedAt(formatMillis(r.requestedAt()));
+        vo.setRequestCount(r.requestCount());
+        vo.setExpireAt(formatMillis(r.requestedAt() + Duration.ofHours(24).toMillis()));
+        return vo;
+    }
+
+    private static String formatMillis(long millis) {
+        return AdminTime.format(OffsetDateTime.ofInstant(Instant.ofEpochMilli(millis), ZoneOffset.UTC));
     }
 
     private static String sha256(String value) {
