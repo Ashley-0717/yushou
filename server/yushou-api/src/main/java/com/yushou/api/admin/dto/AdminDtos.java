@@ -41,6 +41,20 @@ public final class AdminDtos {
         private String createdAt;
     }
 
+    /** 15.2 扫码认领待开通申请（V1.2，不回显完整 openId）。 */
+    @Data
+    public static class ProvisionRequestVO {
+        private String requestId;
+        private String name;
+        private String openIdMasked;
+        private String unionIdMasked;
+        private String emailMasked;
+        private String tenantKey;
+        private String requestedAt;
+        private Integer requestCount;
+        private String expireAt;
+    }
+
     /** 15.2 部门平铺项（前端组装树）。 */
     @Data
     public static class DepartmentVO {

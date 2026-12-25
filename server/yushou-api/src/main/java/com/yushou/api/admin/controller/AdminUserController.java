@@ -23,7 +23,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
 
-/** 15.2 组织、用户与权限目录（6 端点）。 */
+/** 15.2 组织、用户与权限目录（9 端点）。 */
 @RestController
 @RequestMapping("/api/admin")
 @RequiredArgsConstructor
@@ -40,6 +40,25 @@ public class AdminUserController {
             @RequestBody AdminRequests.UserProvisionRequest request) {
         ReauthGuard.require(reauthToken);
         return ApiResponse.ok(service.provision(request));
+    }
+
+    /** 扫码认领产生的待开通申请（接口设计文档 V1.2 15.2）。 */
+    @GetMapping("/provision_requests")
+    @RequirePermissions(AdminCodes.USER_READ)
+    public ApiResponse<List<AdminDtos.ProvisionRequestVO>> provisionRequests() {
+        return ApiResponse.ok(service.provisionRequests());
+    }
+
+    /** ⚠二次验证 + 幂等；一键批准扫码认领申请并复用受控开通事务（V1.2 15.2）。 */
+    @PostMapping("/provision_requests/{requestId}/approve")
+    @Idempotent
+    @RequirePermissions(AdminCodes.USER_WRITE)
+    public ApiResponse<AdminDtos.AdminUserVO> approveProvisionRequest(
+            @PathVariable String requestId,
+            @RequestHeader(value = ReauthGuard.HEADER, required = false) String reauthToken,
+            @RequestBody(required = false) AdminRequests.ApproveProvisionRequest request) {
+        ReauthGuard.require(reauthToken);
+        return ApiResponse.ok(service.approveProvisionRequest(requestId, request));
     }
 
     @PostMapping("/organization_syncs")

@@ -18,6 +18,7 @@ import com.yushou.api.auth.dto.SessionSnapshot;
 import com.yushou.api.auth.dto.TokenBundle;
 import com.yushou.api.auth.dto.TokenResponse;
 import com.yushou.api.auth.dto.UserProfile;
+import com.yushou.api.auth.support.ProvisionRequestStore;
 import com.yushou.model.entity.Department;
 import com.yushou.model.entity.Tenant;
 import com.yushou.model.entity.UserIdentity;
@@ -52,7 +53,9 @@ public class AuthServiceImpl implements AuthService {
 
     private static final String PROVIDER_FEISHU = "FEISHU";
     private static final String TIP_ACCOUNT_UNAVAILABLE = "账号未开通或已停用，请联系管理员";
+    private static final String TIP_PROVISION_REQUESTED = "账号未开通或已停用，已提交开通申请，请联系管理员";
 
+    private final ProvisionRequestStore provisionRequestStore;
     private final AppUserMapper appUserMapper;
     private final TenantMapper tenantMapper;
     private final DepartmentMapper departmentMapper;
@@ -62,7 +65,8 @@ public class AuthServiceImpl implements AuthService {
     private final TokenService tokenService;
     private final AuthProperties props;
 
-    public AuthServiceImpl(AppUserMapper appUserMapper,
+    public AuthServiceImpl(ProvisionRequestStore provisionRequestStore,
+                       AppUserMapper appUserMapper,
                        TenantMapper tenantMapper,
                        DepartmentMapper departmentMapper,
                        RoleMapper roleMapper,
@@ -70,6 +74,7 @@ public class AuthServiceImpl implements AuthService {
                        FeishuOAuthClient feishuOAuthClient,
                        TokenService tokenService,
                        AuthProperties props) {
+        this.provisionRequestStore = provisionRequestStore;
         this.appUserMapper = appUserMapper;
         this.tenantMapper = tenantMapper;
         this.departmentMapper = departmentMapper;
@@ -135,9 +140,11 @@ public class AuthServiceImpl implements AuthService {
                     tenant.getId(), identity.openId());
         }
         if (user == null) {
-            log.warn("feishu login rejected: user not provisioned in platform, tenantId={}, openId={}, email={}",
+            // 扫码认领（V1.2）：暂存真实 openId 供管理员后台一键批准，避免运维翻日志抄 openId
+            provisionRequestStore.submit(tenant.getId(), identity.tenantKey(), identity);
+            log.warn("feishu login rejected: provision request submitted, tenantId={}, openId={}, email={}",
                     tenant.getId(), identity.openId(), maskEmail(identity.email()));
-            throw new BizException(ErrorCode.SESSION_EXPIRED, "user not provisioned in platform", TIP_ACCOUNT_UNAVAILABLE);
+            throw new BizException(ErrorCode.SESSION_EXPIRED, "user not provisioned in platform", TIP_PROVISION_REQUESTED);
         }
         if (!"ACTIVE".equals(user.getStatus())) {
             throw new BizException(ErrorCode.SESSION_EXPIRED, "user status is " + user.getStatus(), TIP_ACCOUNT_UNAVAILABLE);

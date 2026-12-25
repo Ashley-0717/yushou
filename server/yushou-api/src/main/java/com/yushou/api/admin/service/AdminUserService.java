@@ -13,6 +13,12 @@ public interface AdminUserService {
     /** 15.2 受控开通成员并绑定飞书身份（V1.1）。 */
     AdminDtos.AdminUserVO provision(AdminRequests.UserProvisionRequest request);
 
+    /** 15.2 查询扫码认领待开通申请（V1.2）。 */
+    List<AdminDtos.ProvisionRequestVO> provisionRequests();
+
+    /** 15.2 一键批准扫码认领申请（V1.2）。 */
+    AdminDtos.AdminUserVO approveProvisionRequest(String requestId, AdminRequests.ApproveProvisionRequest request);
+
     AdminDtos.SyncJobVO syncOrganization(AdminRequests.OrganizationSyncRequest request);
 
     List<AdminDtos.DepartmentVO> departments(String parentId, String keyword);

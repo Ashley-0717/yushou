@@ -44,6 +44,14 @@ public final class AdminRequests {
         private List<String> roleIds;
     }
 
+    /** 15.2 一键批准扫码认领申请（字段均选填，缺省沿用认领身份并仅赋 EMPLOYEE，V1.2）。 */
+    @Data
+    public static class ApproveProvisionRequest {
+        private String deptId;
+        private String email;
+        private List<String> roleIds;
+    }
+
     /** 15.2 组织同步。 */
     @Data
     public static class OrganizationSyncRequest {
