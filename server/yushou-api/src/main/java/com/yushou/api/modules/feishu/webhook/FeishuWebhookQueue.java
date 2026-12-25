@@ -30,6 +30,9 @@ public class FeishuWebhookQueue {
     /** 事件流键名（文档 2.7 / 16.1）。 */
     public static final String STREAM_KEY = "yushou:webhook:events";
 
+    /** 6.4 死信流键名：重试耗尽的事件写入该流留痕，不再自动消费。 */
+    public static final String DEAD_LETTER_STREAM = "yushou:webhook:dead";
+
     /** 入队字段名常量（消费者按此读取）。 */
     public static final String FIELD_EVENT_ID = "eventId";
     public static final String FIELD_EVENT_TYPE = "eventType";
@@ -53,6 +56,25 @@ public class FeishuWebhookQueue {
         StreamOperations<String, Object, Object> ops = redisTemplate.opsForStream();
         MapRecord<String, Object, Object> record =
                 StreamRecords.newRecord().in(STREAM_KEY).ofMap(new LinkedHashMap<>(fields));
+        return ops.add(record);
+    }
+
+    /**
+     * 6.4 将重试耗尽的事件写入死信流（字段：eventId / eventType / webhookEventId / payload / errorMessage / failedAt）。
+     *
+     * @return 死信流记录 ID
+     */
+    public RecordId enqueueDeadLetter(WebhookEvent event, String errorMessage, java.time.OffsetDateTime failedAt) {
+        Map<String, String> fields = new LinkedHashMap<>();
+        fields.put(FIELD_EVENT_ID, event.getEventId());
+        fields.put(FIELD_EVENT_TYPE, event.getEventType());
+        fields.put(FIELD_WEBHOOK_EVENT_ID, event.getId() == null ? "" : String.valueOf(event.getId()));
+        fields.put(FIELD_PAYLOAD, event.getPayload() == null ? "" : event.getPayload());
+        fields.put("errorMessage", errorMessage == null ? "" : errorMessage);
+        fields.put("failedAt", failedAt == null ? "" : DateTimeFormatter.ISO_INSTANT.format(failedAt.toInstant()));
+        StreamOperations<String, Object, Object> ops = redisTemplate.opsForStream();
+        MapRecord<String, Object, Object> record =
+                StreamRecords.newRecord().in(DEAD_LETTER_STREAM).ofMap(new LinkedHashMap<>(fields));
         return ops.add(record);
     }
 

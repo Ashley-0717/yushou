@@ -19,12 +19,7 @@ interface TodoItem {
   syncStatus?: string
 }
 
-const todos = ref<TodoItem[]>([
-  { id: 1, title: '提交 Q4 需求文档', source: '会议纪要提取', sourceClass: 'tag-blue', meta: '责任人：林晓彤 · 截止 12-26 · 提醒：明天 09:00', done: false },
-  { id: 2, title: '协调前端设计支持', source: '会议纪要提取', sourceClass: 'tag-blue', meta: '责任人：苏晴 · 截止 12-25', done: false },
-  { id: 3, title: '准备评审材料（PPT 初稿）', source: '对话提取', sourceClass: 'tag-purple', meta: '截止 12-26 · 重复：每周五', done: false },
-  { id: 4, title: '回复客户邮件', source: '手动创建', sourceClass: 'tag-gray', meta: '截止明天 · 提醒：18:00', done: false },
-])
+const todos = ref<TodoItem[]>([])
 const live = ref(false)
 const board = ref<any>(null)
 const detail = ref<any>(null)
@@ -111,10 +106,12 @@ async function load() {
     }
     const items: TodoItem[] = (wi?.list || []).map(toRow)
     if (items.length) rows.push(...items)
-    if (rows.length) todos.value = rows
-    else toast('后端暂无待办/通知/确认单，继续展示原型数据')
+    todos.value = rows
+    if (!rows.length) toast('后端暂无待办/通知/确认单')
   } catch {
     live.value = false
+    board.value = null
+    todos.value = []
   }
 }
 
@@ -174,7 +171,7 @@ async function toggle(t: TodoItem) {
 
 /** 12.5 详情 + 12.9 评论列表 */
 async function openDetail(t: TodoItem) {
-  if (!t.workItemId) return toast('编辑待办（原型演示）')
+  if (!t.workItemId) return toast(t.confirmationId ? '确认事项请通过左侧勾选提交决策' : '通知条目不支持编辑')
   try {
     const [d, c] = await Promise.all([
       api.get(`/work_items/${t.workItemId}`),
@@ -318,7 +315,10 @@ onMounted(load)
                 <span class="tag" :class="t.sourceClass">{{ t.source }}</span>{{ t.meta }}
               </div>
             </div>
-            <button class="btn btn-ghost btn-sm" @click="openDetail(t)">编辑</button>
+            <button class="btn btn-ghost btn-sm" @click="openDetail(t)">{{ t.workItemId ? '编辑' : '查看' }}</button>
+          </div>
+          <div v-if="!todos.length" style="padding: 18px 4px; font-size: 12.5px; color: var(--text-3)">
+            {{ live ? '暂无待办、通知或待确认事项' : '后端未连接或数据加载失败，请稍后刷新重试' }}
           </div>
         </div>
 
@@ -352,7 +352,7 @@ onMounted(load)
       <div class="card card-pad">
         <div class="card-title">
           提醒规则
-          <span style="font-size: 11.5px; color: var(--text-3)">{{ live ? '● 已连后端' : '○ 原型' }}</span>
+          <span style="font-size: 11.5px; color: var(--text-3)">{{ live ? '● 已连后端' : '○ 未连接后端' }}</span>
         </div>
 
         <!-- 12.3 待办看板 -->

@@ -1,0 +1,2891 @@
+# 御助手 OpenAPI 3.0.3 契约（B3 负责章节）——语义以 docs/08_御助手接口设计文档_V1.2.md 为准
+openapi: "3.0.3"
+info:
+  title: "御助手 B3 接口 OpenAPI 契约（第 10/11/12/13.9-13.11/16.1 章）"
+  version: "1.2.0"
+  description: "对应《08_御助手接口设计文档_V1.2.md》第十章（10.1~10.11 会议纪要）、第十一章（11.1~11.9 日程管理）、第十二章（12.1~12.11 任务协同）、第十三章（13.9~13.11 确认单）及 16.1 飞书 Webhook。其余章节契约归各模块负责人维护并合并至本文件。语义以接口设计文档 V1.2 为准。"
+servers:
+  - url: "/"
+    description: "同域（生产 https://yushou.yanlei.fun）"
+tags:
+  - name: "10-会议纪要"
+  - name: "11-日程管理"
+  - name: "12-任务协同"
+  - name: "13-确认单"
+  - name: "16-飞书Webhook"
+paths:
+  /api/meetings:
+    post:
+      tags:
+        - "10-会议纪要"
+      summary: "10.1 创建会议"
+      operationId: "create"
+      description: "需要权限：`meeting:manage`；支持 `Idempotency-Key` 幂等重放；同 Key 不同载荷返回 `A0429`"
+      x-permission: "meeting:manage"
+      parameters:
+        - name: "Idempotency-Key"
+          in: "header"
+          required: true
+          description: "幂等键，16~64 位字母数字或 _-"
+          schema:
+            type: "string"
+            minLength: 16
+            maxLength: 64
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              "$ref": "#/components/schemas/CreateMeetingRequest"
+      responses:
+        200:
+          description: "成功"
+          content:
+            application/json:
+              schema:
+                type: "object"
+                properties:
+                  errorCode:
+                    type: "string"
+                    description: "00000 表示成功"
+                  errorMessage:
+                    type: "string"
+                  userTip:
+                    type: "string"
+                  traceId:
+                    type: "string"
+                  data:
+                    "$ref": "#/components/schemas/MeetingVO"
+        400:
+          description: "参数校验失败（A0401/A0402）或缺少幂等键"
+        401:
+          description: "未认证或登录态失效（A0201）"
+        409:
+          description: "状态冲突或幂等键载荷不一致（A0429）"
+    get:
+      tags:
+        - "10-会议纪要"
+      summary: "10.2 会议列表"
+      operationId: "list"
+      description: "需要权限：`meeting:read`"
+      x-permission: "meeting:read"
+      parameters:
+        - name: "pageNum"
+          in: "query"
+          required: false
+          schema:
+            type: "integer"
+            format: "int32"
+        - name: "pageSize"
+          in: "query"
+          required: false
+          schema:
+            type: "integer"
+            format: "int32"
+        - name: "sortBy"
+          in: "query"
+          required: false
+          schema:
+            type: "string"
+        - name: "sortOrder"
+          in: "query"
+          required: false
+          schema:
+            type: "string"
+        - name: "keyword"
+          in: "query"
+          required: false
+          schema:
+            type: "string"
+        - name: "status"
+          in: "query"
+          required: false
+          schema:
+            type: "string"
+        - name: "startTimeFrom"
+          in: "query"
+          required: false
+          schema:
+            type: "string"
+        - name: "startTimeTo"
+          in: "query"
+          required: false
+          schema:
+            type: "string"
+      security:
+        - bearerAuth: []
+      responses:
+        200:
+          description: "成功"
+          content:
+            application/json:
+              schema:
+                type: "object"
+                properties:
+                  errorCode:
+                    type: "string"
+                    description: "00000 表示成功"
+                  errorMessage:
+                    type: "string"
+                  userTip:
+                    type: "string"
+                  traceId:
+                    type: "string"
+                  data:
+                    type: "object"
+        400:
+          description: "参数校验失败（A0401/A0402）或缺少幂等键"
+        401:
+          description: "未认证或登录态失效（A0201）"
+        409:
+          description: "状态冲突或幂等键载荷不一致（A0429）"
+  /api/meetings/{meetingId}:
+    get:
+      tags:
+        - "10-会议纪要"
+      summary: "10.3 会议详情"
+      operationId: "detail"
+      description: "需要权限：`meeting:read`"
+      x-permission: "meeting:read"
+      parameters:
+        - name: "meetingId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+      security:
+        - bearerAuth: []
+      responses:
+        200:
+          description: "成功"
+          content:
+            application/json:
+              schema:
+                type: "object"
+                properties:
+                  errorCode:
+                    type: "string"
+                    description: "00000 表示成功"
+                  errorMessage:
+                    type: "string"
+                  userTip:
+                    type: "string"
+                  traceId:
+                    type: "string"
+                  data:
+                    "$ref": "#/components/schemas/MeetingVO"
+        400:
+          description: "参数校验失败（A0401/A0402）或缺少幂等键"
+        401:
+          description: "未认证或登录态失效（A0201）"
+        409:
+          description: "状态冲突或幂等键载荷不一致（A0429）"
+  /api/meetings/{meetingId}/transcriptions:
+    post:
+      tags:
+        - "10-会议纪要"
+      summary: "10.4 发起语音转写（异步任务，202）"
+      operationId: "startTranscription"
+      description: "需要权限：`meeting:manage`；支持 `Idempotency-Key` 幂等重放；同 Key 不同载荷返回 `A0429`"
+      x-permission: "meeting:manage"
+      parameters:
+        - name: "meetingId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+        - name: "Idempotency-Key"
+          in: "header"
+          required: true
+          description: "幂等键，16~64 位字母数字或 _-"
+          schema:
+            type: "string"
+            minLength: 16
+            maxLength: 64
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              "$ref": "#/components/schemas/StartTranscriptionRequest"
+      responses:
+        202:
+          description: "已受理（异步任务或两步确认）"
+          content:
+            application/json:
+              schema:
+                type: "object"
+                properties:
+                  errorCode:
+                    type: "string"
+                    description: "00000 表示成功"
+                  errorMessage:
+                    type: "string"
+                  userTip:
+                    type: "string"
+                  traceId:
+                    type: "string"
+                  data:
+                    "$ref": "#/components/schemas/TranscriptionAcceptedVO"
+        400:
+          description: "参数校验失败（A0401/A0402）或缺少幂等键"
+        401:
+          description: "未认证或登录态失效（A0201）"
+        409:
+          description: "状态冲突或幂等键载荷不一致（A0429）"
+  /api/meetings/{meetingId}/transcript:
+    get:
+      tags:
+        - "10-会议纪要"
+      summary: "10.5 查询转写结果"
+      operationId: "transcript"
+      description: "需要权限：`meeting:read`"
+      x-permission: "meeting:read"
+      parameters:
+        - name: "meetingId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+      security:
+        - bearerAuth: []
+      responses:
+        200:
+          description: "成功"
+          content:
+            application/json:
+              schema:
+                type: "object"
+                properties:
+                  errorCode:
+                    type: "string"
+                    description: "00000 表示成功"
+                  errorMessage:
+                    type: "string"
+                  userTip:
+                    type: "string"
+                  traceId:
+                    type: "string"
+                  data:
+                    "$ref": "#/components/schemas/TranscriptVO"
+        400:
+          description: "参数校验失败（A0401/A0402）或缺少幂等键"
+        401:
+          description: "未认证或登录态失效（A0201）"
+        409:
+          description: "状态冲突或幂等键载荷不一致（A0429）"
+  /api/meetings/{meetingId}/transcript/speakers:
+    put:
+      tags:
+        - "10-会议纪要"
+      summary: "10.6 校正发言人"
+      operationId: "updateSpeakers"
+      description: "需要权限：`meeting:manage`；支持 `Idempotency-Key` 幂等重放；同 Key 不同载荷返回 `A0429`"
+      x-permission: "meeting:manage"
+      parameters:
+        - name: "meetingId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+        - name: "Idempotency-Key"
+          in: "header"
+          required: true
+          description: "幂等键，16~64 位字母数字或 _-"
+          schema:
+            type: "string"
+            minLength: 16
+            maxLength: 64
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              "$ref": "#/components/schemas/UpdateSpeakersRequest"
+      responses:
+        200:
+          description: "成功"
+          content:
+            application/json:
+              schema:
+                type: "object"
+                properties:
+                  errorCode:
+                    type: "string"
+                    description: "00000 表示成功"
+                  errorMessage:
+                    type: "string"
+                  userTip:
+                    type: "string"
+                  traceId:
+                    type: "string"
+                  data:
+                    "$ref": "#/components/schemas/SpeakerCorrectionVO"
+        400:
+          description: "参数校验失败（A0401/A0402）或缺少幂等键"
+        401:
+          description: "未认证或登录态失效（A0201）"
+        409:
+          description: "状态冲突或幂等键载荷不一致（A0429）"
+  /api/meetings/{meetingId}/minutes:
+    post:
+      tags:
+        - "10-会议纪要"
+      summary: "10.7 生成会议纪要（异步任务，202）"
+      operationId: "generateMinutes"
+      description: "需要权限：`meeting:manage`；支持 `Idempotency-Key` 幂等重放；同 Key 不同载荷返回 `A0429`"
+      x-permission: "meeting:manage"
+      parameters:
+        - name: "meetingId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+        - name: "Idempotency-Key"
+          in: "header"
+          required: true
+          description: "幂等键，16~64 位字母数字或 _-"
+          schema:
+            type: "string"
+            minLength: 16
+            maxLength: 64
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              "$ref": "#/components/schemas/GenerateMinutesRequest"
+      responses:
+        202:
+          description: "已受理（异步任务或两步确认）"
+          content:
+            application/json:
+              schema:
+                type: "object"
+                properties:
+                  errorCode:
+                    type: "string"
+                    description: "00000 表示成功"
+                  errorMessage:
+                    type: "string"
+                  userTip:
+                    type: "string"
+                  traceId:
+                    type: "string"
+                  data:
+                    "$ref": "#/components/schemas/TaskAcceptedVO"
+        400:
+          description: "参数校验失败（A0401/A0402）或缺少幂等键"
+        401:
+          description: "未认证或登录态失效（A0201）"
+        409:
+          description: "状态冲突或幂等键载荷不一致（A0429）"
+    get:
+      tags:
+        - "10-会议纪要"
+      summary: "10.8 查询当前纪要（未生成返回 status=NONE 结构）"
+      operationId: "minutes"
+      description: "需要权限：`meeting:read`"
+      x-permission: "meeting:read"
+      parameters:
+        - name: "meetingId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+      security:
+        - bearerAuth: []
+      responses:
+        200:
+          description: "成功"
+          content:
+            application/json:
+              schema:
+                type: "object"
+                properties:
+                  errorCode:
+                    type: "string"
+                    description: "00000 表示成功"
+                  errorMessage:
+                    type: "string"
+                  userTip:
+                    type: "string"
+                  traceId:
+                    type: "string"
+                  data:
+                    "$ref": "#/components/schemas/MinutesVO"
+        400:
+          description: "参数校验失败（A0401/A0402）或缺少幂等键"
+        401:
+          description: "未认证或登录态失效（A0201）"
+        409:
+          description: "状态冲突或幂等键载荷不一致（A0429）"
+    put:
+      tags:
+        - "10-会议纪要"
+      summary: "10.9 编辑纪要"
+      operationId: "updateMinutes"
+      description: "需要权限：`meeting:manage`；支持 `Idempotency-Key` 幂等重放；同 Key 不同载荷返回 `A0429`"
+      x-permission: "meeting:manage"
+      parameters:
+        - name: "meetingId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+        - name: "Idempotency-Key"
+          in: "header"
+          required: true
+          description: "幂等键，16~64 位字母数字或 _-"
+          schema:
+            type: "string"
+            minLength: 16
+            maxLength: 64
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              "$ref": "#/components/schemas/UpdateMinutesRequest"
+      responses:
+        200:
+          description: "成功"
+          content:
+            application/json:
+              schema:
+                type: "object"
+                properties:
+                  errorCode:
+                    type: "string"
+                    description: "00000 表示成功"
+                  errorMessage:
+                    type: "string"
+                  userTip:
+                    type: "string"
+                  traceId:
+                    type: "string"
+                  data:
+                    "$ref": "#/components/schemas/MinutesVO"
+        400:
+          description: "参数校验失败（A0401/A0402）或缺少幂等键"
+        401:
+          description: "未认证或登录态失效（A0201）"
+        409:
+          description: "状态冲突或幂等键载荷不一致（A0429）"
+  /api/meetings/{meetingId}/minutes/versions:
+    get:
+      tags:
+        - "10-会议纪要"
+      summary: "10.10 纪要版本记录"
+      operationId: "minuteVersions"
+      description: "需要权限：`meeting:read`"
+      x-permission: "meeting:read"
+      parameters:
+        - name: "meetingId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+        - name: "pageNum"
+          in: "query"
+          required: false
+          schema:
+            type: "integer"
+            format: "int32"
+        - name: "pageSize"
+          in: "query"
+          required: false
+          schema:
+            type: "integer"
+            format: "int32"
+        - name: "sortBy"
+          in: "query"
+          required: false
+          schema:
+            type: "string"
+        - name: "sortOrder"
+          in: "query"
+          required: false
+          schema:
+            type: "string"
+      security:
+        - bearerAuth: []
+      responses:
+        200:
+          description: "成功"
+          content:
+            application/json:
+              schema:
+                type: "object"
+                properties:
+                  errorCode:
+                    type: "string"
+                    description: "00000 表示成功"
+                  errorMessage:
+                    type: "string"
+                  userTip:
+                    type: "string"
+                  traceId:
+                    type: "string"
+                  data:
+                    type: "object"
+        400:
+          description: "参数校验失败（A0401/A0402）或缺少幂等键"
+        401:
+          description: "未认证或登录态失效（A0201）"
+        409:
+          description: "状态冲突或幂等键载荷不一致（A0429）"
+  /api/meetings/{meetingId}/distributions:
+    post:
+      tags:
+        - "10-会议纪要"
+      summary: "10.11 分发纪要（进入人工确认，202）"
+      operationId: "distribute"
+      description: "需要权限：`meeting:manage`；支持 `Idempotency-Key` 幂等重放；同 Key 不同载荷返回 `A0429`"
+      x-permission: "meeting:manage"
+      parameters:
+        - name: "meetingId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+        - name: "Idempotency-Key"
+          in: "header"
+          required: true
+          description: "幂等键，16~64 位字母数字或 _-"
+          schema:
+            type: "string"
+            minLength: 16
+            maxLength: 64
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              "$ref": "#/components/schemas/DistributeMinutesRequest"
+      responses:
+        202:
+          description: "已受理（异步任务或两步确认）"
+          content:
+            application/json:
+              schema:
+                type: "object"
+                properties:
+                  errorCode:
+                    type: "string"
+                    description: "00000 表示成功"
+                  errorMessage:
+                    type: "string"
+                  userTip:
+                    type: "string"
+                  traceId:
+                    type: "string"
+                  data:
+                    "$ref": "#/components/schemas/ConfirmationRefVO"
+        400:
+          description: "参数校验失败（A0401/A0402）或缺少幂等键"
+        401:
+          description: "未认证或登录态失效（A0201）"
+        409:
+          description: "状态冲突或幂等键载荷不一致（A0429）"
+  /api/schedule_drafts:
+    post:
+      tags:
+        - "11-日程管理"
+      summary: "11.1 创建日程草稿并解析"
+      operationId: "createDraft"
+      description: "需要权限：`schedule:manage`；支持 `Idempotency-Key` 幂等重放；同 Key 不同载荷返回 `A0429`"
+      x-permission: "schedule:manage"
+      parameters:
+        - name: "Idempotency-Key"
+          in: "header"
+          required: true
+          description: "幂等键，16~64 位字母数字或 _-"
+          schema:
+            type: "string"
+            minLength: 16
+            maxLength: 64
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              "$ref": "#/components/schemas/CreateScheduleDraftRequest"
+      responses:
+        200:
+          description: "成功"
+          content:
+            application/json:
+              schema:
+                type: "object"
+                properties:
+                  errorCode:
+                    type: "string"
+                    description: "00000 表示成功"
+                  errorMessage:
+                    type: "string"
+                  userTip:
+                    type: "string"
+                  traceId:
+                    type: "string"
+                  data:
+                    "$ref": "#/components/schemas/ScheduleDraftVO"
+        400:
+          description: "参数校验失败（A0401/A0402）或缺少幂等键"
+        401:
+          description: "未认证或登录态失效（A0201）"
+        409:
+          description: "状态冲突或幂等键载荷不一致（A0429）"
+  /api/schedule_drafts/{draftId}:
+    put:
+      tags:
+        - "11-日程管理"
+      summary: "11.2 修改草稿并重新检测"
+      operationId: "updateDraft"
+      description: "需要权限：`schedule:manage`；支持 `Idempotency-Key` 幂等重放；同 Key 不同载荷返回 `A0429`"
+      x-permission: "schedule:manage"
+      parameters:
+        - name: "draftId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+        - name: "Idempotency-Key"
+          in: "header"
+          required: true
+          description: "幂等键，16~64 位字母数字或 _-"
+          schema:
+            type: "string"
+            minLength: 16
+            maxLength: 64
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              "$ref": "#/components/schemas/UpdateScheduleDraftRequest"
+      responses:
+        200:
+          description: "成功"
+          content:
+            application/json:
+              schema:
+                type: "object"
+                properties:
+                  errorCode:
+                    type: "string"
+                    description: "00000 表示成功"
+                  errorMessage:
+                    type: "string"
+                  userTip:
+                    type: "string"
+                  traceId:
+                    type: "string"
+                  data:
+                    "$ref": "#/components/schemas/ScheduleDraftVO"
+        400:
+          description: "参数校验失败（A0401/A0402）或缺少幂等键"
+        401:
+          description: "未认证或登录态失效（A0201）"
+        409:
+          description: "状态冲突或幂等键载荷不一致（A0429）"
+  /api/schedules:
+    post:
+      tags:
+        - "11-日程管理"
+      summary: "11.3 提交创建日程（两步确认，202）"
+      operationId: "submitCreate"
+      description: "需要权限：`schedule:manage`；支持 `Idempotency-Key` 幂等重放；同 Key 不同载荷返回 `A0429`"
+      x-permission: "schedule:manage"
+      parameters:
+        - name: "Idempotency-Key"
+          in: "header"
+          required: true
+          description: "幂等键，16~64 位字母数字或 _-"
+          schema:
+            type: "string"
+            minLength: 16
+            maxLength: 64
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              "$ref": "#/components/schemas/CreateScheduleRequest"
+      responses:
+        202:
+          description: "已受理（异步任务或两步确认）"
+          content:
+            application/json:
+              schema:
+                type: "object"
+                properties:
+                  errorCode:
+                    type: "string"
+                    description: "00000 表示成功"
+                  errorMessage:
+                    type: "string"
+                  userTip:
+                    type: "string"
+                  traceId:
+                    type: "string"
+                  data:
+                    "$ref": "#/components/schemas/ConfirmationRefVO"
+        400:
+          description: "参数校验失败（A0401/A0402）或缺少幂等键"
+        401:
+          description: "未认证或登录态失效（A0201）"
+        409:
+          description: "状态冲突或幂等键载荷不一致（A0429）"
+    get:
+      tags:
+        - "11-日程管理"
+      summary: "11.4 查询日程列表"
+      operationId: "11_list"
+      description: "需要权限：`schedule:read`"
+      x-permission: "schedule:read"
+      parameters:
+        - name: "pageNum"
+          in: "query"
+          required: false
+          schema:
+            type: "integer"
+            format: "int32"
+        - name: "pageSize"
+          in: "query"
+          required: false
+          schema:
+            type: "integer"
+            format: "int32"
+        - name: "sortBy"
+          in: "query"
+          required: false
+          schema:
+            type: "string"
+        - name: "sortOrder"
+          in: "query"
+          required: false
+          schema:
+            type: "string"
+        - name: "startTime"
+          in: "query"
+          required: false
+          schema:
+            type: "string"
+        - name: "endTime"
+          in: "query"
+          required: false
+          schema:
+            type: "string"
+      security:
+        - bearerAuth: []
+      responses:
+        200:
+          description: "成功"
+          content:
+            application/json:
+              schema:
+                type: "object"
+                properties:
+                  errorCode:
+                    type: "string"
+                    description: "00000 表示成功"
+                  errorMessage:
+                    type: "string"
+                  userTip:
+                    type: "string"
+                  traceId:
+                    type: "string"
+                  data:
+                    type: "object"
+        400:
+          description: "参数校验失败（A0401/A0402）或缺少幂等键"
+        401:
+          description: "未认证或登录态失效（A0201）"
+        409:
+          description: "状态冲突或幂等键载荷不一致（A0429）"
+  /api/schedules/{scheduleId}:
+    get:
+      tags:
+        - "11-日程管理"
+      summary: "11.5 日程详情"
+      operationId: "11_detail"
+      description: "需要权限：`schedule:read`"
+      x-permission: "schedule:read"
+      parameters:
+        - name: "scheduleId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+      security:
+        - bearerAuth: []
+      responses:
+        200:
+          description: "成功"
+          content:
+            application/json:
+              schema:
+                type: "object"
+                properties:
+                  errorCode:
+                    type: "string"
+                    description: "00000 表示成功"
+                  errorMessage:
+                    type: "string"
+                  userTip:
+                    type: "string"
+                  traceId:
+                    type: "string"
+                  data:
+                    "$ref": "#/components/schemas/ScheduleVO"
+        400:
+          description: "参数校验失败（A0401/A0402）或缺少幂等键"
+        401:
+          description: "未认证或登录态失效（A0201）"
+        409:
+          description: "状态冲突或幂等键载荷不一致（A0429）"
+    put:
+      tags:
+        - "11-日程管理"
+      summary: "11.6 修改日程（两步确认，202）"
+      operationId: "update"
+      description: "需要权限：`schedule:manage`；支持 `Idempotency-Key` 幂等重放；同 Key 不同载荷返回 `A0429`"
+      x-permission: "schedule:manage"
+      parameters:
+        - name: "scheduleId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+        - name: "Idempotency-Key"
+          in: "header"
+          required: true
+          description: "幂等键，16~64 位字母数字或 _-"
+          schema:
+            type: "string"
+            minLength: 16
+            maxLength: 64
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              "$ref": "#/components/schemas/UpdateScheduleRequest"
+      responses:
+        202:
+          description: "已受理（异步任务或两步确认）"
+          content:
+            application/json:
+              schema:
+                type: "object"
+                properties:
+                  errorCode:
+                    type: "string"
+                    description: "00000 表示成功"
+                  errorMessage:
+                    type: "string"
+                  userTip:
+                    type: "string"
+                  traceId:
+                    type: "string"
+                  data:
+                    "$ref": "#/components/schemas/ConfirmationRefVO"
+        400:
+          description: "参数校验失败（A0401/A0402）或缺少幂等键"
+        401:
+          description: "未认证或登录态失效（A0201）"
+        409:
+          description: "状态冲突或幂等键载荷不一致（A0429）"
+    delete:
+      tags:
+        - "11-日程管理"
+      summary: "11.7 取消日程（两步确认，202；不是直接删除）"
+      operationId: "cancel"
+      description: "需要权限：`schedule:manage`；支持 `Idempotency-Key` 幂等重放；同 Key 不同载荷返回 `A0429`"
+      x-permission: "schedule:manage"
+      parameters:
+        - name: "scheduleId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+        - name: "Idempotency-Key"
+          in: "header"
+          required: true
+          description: "幂等键，16~64 位字母数字或 _-"
+          schema:
+            type: "string"
+            minLength: 16
+            maxLength: 64
+      security:
+        - bearerAuth: []
+      responses:
+        202:
+          description: "已受理（异步任务或两步确认）"
+          content:
+            application/json:
+              schema:
+                type: "object"
+                properties:
+                  errorCode:
+                    type: "string"
+                    description: "00000 表示成功"
+                  errorMessage:
+                    type: "string"
+                  userTip:
+                    type: "string"
+                  traceId:
+                    type: "string"
+                  data:
+                    "$ref": "#/components/schemas/ConfirmationRefVO"
+        400:
+          description: "参数校验失败（A0401/A0402）或缺少幂等键"
+        401:
+          description: "未认证或登录态失效（A0201）"
+        409:
+          description: "状态冲突或幂等键载荷不一致（A0429）"
+  /api/free_busy:
+    get:
+      tags:
+        - "11-日程管理"
+      summary: "11.8 忙闲查询"
+      operationId: "freeBusy"
+      description: "需要权限：`schedule:read`"
+      x-permission: "schedule:read"
+      parameters:
+        - name: "startTime"
+          in: "query"
+          required: false
+          schema:
+            type: "string"
+        - name: "endTime"
+          in: "query"
+          required: false
+          schema:
+            type: "string"
+      security:
+        - bearerAuth: []
+      responses:
+        200:
+          description: "成功"
+          content:
+            application/json:
+              schema:
+                type: "object"
+                properties:
+                  errorCode:
+                    type: "string"
+                    description: "00000 表示成功"
+                  errorMessage:
+                    type: "string"
+                  userTip:
+                    type: "string"
+                  traceId:
+                    type: "string"
+                  data:
+                    "$ref": "#/components/schemas/FreeBusyVO"
+        400:
+          description: "参数校验失败（A0401/A0402）或缺少幂等键"
+        401:
+          description: "未认证或登录态失效（A0201）"
+        409:
+          description: "状态冲突或幂等键载荷不一致（A0429）"
+  /api/meeting_rooms/availability:
+    get:
+      tags:
+        - "11-日程管理"
+      summary: "11.9 会议室可用性"
+      operationId: "roomAvailability"
+      description: "需要权限：`schedule:read`"
+      x-permission: "schedule:read"
+      parameters:
+        - name: "startTime"
+          in: "query"
+          required: false
+          schema:
+            type: "string"
+        - name: "endTime"
+          in: "query"
+          required: false
+          schema:
+            type: "string"
+        - name: "minCapacity"
+          in: "query"
+          required: false
+          schema:
+            type: "integer"
+            format: "int32"
+        - name: "building"
+          in: "query"
+          required: false
+          schema:
+            type: "string"
+      security:
+        - bearerAuth: []
+      responses:
+        200:
+          description: "成功"
+          content:
+            application/json:
+              schema:
+                type: "object"
+                properties:
+                  errorCode:
+                    type: "string"
+                    description: "00000 表示成功"
+                  errorMessage:
+                    type: "string"
+                  userTip:
+                    type: "string"
+                  traceId:
+                    type: "string"
+                  data:
+                    "$ref": "#/components/schemas/RoomAvailabilityVO"
+        400:
+          description: "参数校验失败（A0401/A0402）或缺少幂等键"
+        401:
+          description: "未认证或登录态失效（A0201）"
+        409:
+          description: "状态冲突或幂等键载荷不一致（A0429）"
+  /api/work_items:
+    get:
+      tags:
+        - "12-任务协同"
+      summary: "12.1 待办列表"
+      operationId: "12_list"
+      description: "需要权限：`work_item:read`"
+      x-permission: "work_item:read"
+      parameters:
+        - name: "pageNum"
+          in: "query"
+          required: false
+          schema:
+            type: "integer"
+            format: "int32"
+        - name: "pageSize"
+          in: "query"
+          required: false
+          schema:
+            type: "integer"
+            format: "int32"
+        - name: "sortBy"
+          in: "query"
+          required: false
+          schema:
+            type: "string"
+        - name: "sortOrder"
+          in: "query"
+          required: false
+          schema:
+            type: "string"
+        - name: "view"
+          in: "query"
+          required: false
+          schema:
+            type: "string"
+        - name: "deptId"
+          in: "query"
+          required: false
+          schema:
+            type: "string"
+        - name: "priority"
+          in: "query"
+          required: false
+          schema:
+            type: "string"
+        - name: "ownerId"
+          in: "query"
+          required: false
+          schema:
+            type: "string"
+        - name: "dueBefore"
+          in: "query"
+          required: false
+          schema:
+            type: "string"
+        - name: "keyword"
+          in: "query"
+          required: false
+          schema:
+            type: "string"
+      security:
+        - bearerAuth: []
+      responses:
+        200:
+          description: "成功"
+          content:
+            application/json:
+              schema:
+                type: "object"
+                properties:
+                  errorCode:
+                    type: "string"
+                    description: "00000 表示成功"
+                  errorMessage:
+                    type: "string"
+                  userTip:
+                    type: "string"
+                  traceId:
+                    type: "string"
+                  data:
+                    type: "object"
+        400:
+          description: "参数校验失败（A0401/A0402）或缺少幂等键"
+        401:
+          description: "未认证或登录态失效（A0201）"
+        409:
+          description: "状态冲突或幂等键载荷不一致（A0429）"
+    post:
+      tags:
+        - "12-任务协同"
+      summary: "12.2 创建待办"
+      operationId: "12_create"
+      description: "需要权限：`work_item:manage`；支持 `Idempotency-Key` 幂等重放；同 Key 不同载荷返回 `A0429`"
+      x-permission: "work_item:manage"
+      parameters:
+        - name: "Idempotency-Key"
+          in: "header"
+          required: true
+          description: "幂等键，16~64 位字母数字或 _-"
+          schema:
+            type: "string"
+            minLength: 16
+            maxLength: 64
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              "$ref": "#/components/schemas/CreateWorkItemRequest"
+      responses:
+        200:
+          description: "成功"
+          content:
+            application/json:
+              schema:
+                type: "object"
+                properties:
+                  errorCode:
+                    type: "string"
+                    description: "00000 表示成功"
+                  errorMessage:
+                    type: "string"
+                  userTip:
+                    type: "string"
+                  traceId:
+                    type: "string"
+                  data:
+                    "$ref": "#/components/schemas/WorkItemVO"
+        400:
+          description: "参数校验失败（A0401/A0402）或缺少幂等键"
+        401:
+          description: "未认证或登录态失效（A0201）"
+        409:
+          description: "状态冲突或幂等键载荷不一致（A0429）"
+  /api/work_items/board:
+    get:
+      tags:
+        - "12-任务协同"
+      summary: "12.3 待办看板"
+      operationId: "board"
+      description: "需要权限：`work_item:read`"
+      x-permission: "work_item:read"
+      parameters:
+        - name: "view"
+          in: "query"
+          required: false
+          schema:
+            type: "string"
+        - name: "deptId"
+          in: "query"
+          required: false
+          schema:
+            type: "string"
+      security:
+        - bearerAuth: []
+      responses:
+        200:
+          description: "成功"
+          content:
+            application/json:
+              schema:
+                type: "object"
+                properties:
+                  errorCode:
+                    type: "string"
+                    description: "00000 表示成功"
+                  errorMessage:
+                    type: "string"
+                  userTip:
+                    type: "string"
+                  traceId:
+                    type: "string"
+                  data:
+                    "$ref": "#/components/schemas/WorkItemBoardVO"
+        400:
+          description: "参数校验失败（A0401/A0402）或缺少幂等键"
+        401:
+          description: "未认证或登录态失效（A0201）"
+        409:
+          description: "状态冲突或幂等键载荷不一致（A0429）"
+  /api/work_item_extractions:
+    post:
+      tags:
+        - "12-任务协同"
+      summary: "12.4 从内容提取待办（异步任务，202）"
+      operationId: "extract"
+      description: "需要权限：`work_item:manage`；支持 `Idempotency-Key` 幂等重放；同 Key 不同载荷返回 `A0429`"
+      x-permission: "work_item:manage"
+      parameters:
+        - name: "Idempotency-Key"
+          in: "header"
+          required: true
+          description: "幂等键，16~64 位字母数字或 _-"
+          schema:
+            type: "string"
+            minLength: 16
+            maxLength: 64
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              "$ref": "#/components/schemas/ExtractWorkItemsRequest"
+      responses:
+        202:
+          description: "已受理（异步任务或两步确认）"
+          content:
+            application/json:
+              schema:
+                type: "object"
+                properties:
+                  errorCode:
+                    type: "string"
+                    description: "00000 表示成功"
+                  errorMessage:
+                    type: "string"
+                  userTip:
+                    type: "string"
+                  traceId:
+                    type: "string"
+                  data:
+                    "$ref": "#/components/schemas/TaskAcceptedVO"
+        400:
+          description: "参数校验失败（A0401/A0402）或缺少幂等键"
+        401:
+          description: "未认证或登录态失效（A0201）"
+        409:
+          description: "状态冲突或幂等键载荷不一致（A0429）"
+  /api/work_items/{workItemId}:
+    get:
+      tags:
+        - "12-任务协同"
+      summary: "12.5 待办详情"
+      operationId: "12_detail"
+      description: "需要权限：`work_item:read`"
+      x-permission: "work_item:read"
+      parameters:
+        - name: "workItemId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+      security:
+        - bearerAuth: []
+      responses:
+        200:
+          description: "成功"
+          content:
+            application/json:
+              schema:
+                type: "object"
+                properties:
+                  errorCode:
+                    type: "string"
+                    description: "00000 表示成功"
+                  errorMessage:
+                    type: "string"
+                  userTip:
+                    type: "string"
+                  traceId:
+                    type: "string"
+                  data:
+                    "$ref": "#/components/schemas/WorkItemVO"
+        400:
+          description: "参数校验失败（A0401/A0402）或缺少幂等键"
+        401:
+          description: "未认证或登录态失效（A0201）"
+        409:
+          description: "状态冲突或幂等键载荷不一致（A0429）"
+    put:
+      tags:
+        - "12-任务协同"
+      summary: "12.6 修改待办"
+      operationId: "12_update"
+      description: "需要权限：`work_item:manage`；支持 `Idempotency-Key` 幂等重放；同 Key 不同载荷返回 `A0429`"
+      x-permission: "work_item:manage"
+      parameters:
+        - name: "workItemId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+        - name: "Idempotency-Key"
+          in: "header"
+          required: true
+          description: "幂等键，16~64 位字母数字或 _-"
+          schema:
+            type: "string"
+            minLength: 16
+            maxLength: 64
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              "$ref": "#/components/schemas/UpdateWorkItemRequest"
+      responses:
+        200:
+          description: "成功"
+          content:
+            application/json:
+              schema:
+                type: "object"
+                properties:
+                  errorCode:
+                    type: "string"
+                    description: "00000 表示成功"
+                  errorMessage:
+                    type: "string"
+                  userTip:
+                    type: "string"
+                  traceId:
+                    type: "string"
+                  data:
+                    "$ref": "#/components/schemas/WorkItemVO"
+        400:
+          description: "参数校验失败（A0401/A0402）或缺少幂等键"
+        401:
+          description: "未认证或登录态失效（A0201）"
+        409:
+          description: "状态冲突或幂等键载荷不一致（A0429）"
+    delete:
+      tags:
+        - "12-任务协同"
+      summary: "12.8 删除待办（逻辑删除，不自动删飞书任务）"
+      operationId: "delete"
+      description: "需要权限：`work_item:manage`；支持 `Idempotency-Key` 幂等重放；同 Key 不同载荷返回 `A0429`"
+      x-permission: "work_item:manage"
+      parameters:
+        - name: "workItemId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+        - name: "Idempotency-Key"
+          in: "header"
+          required: true
+          description: "幂等键，16~64 位字母数字或 _-"
+          schema:
+            type: "string"
+            minLength: 16
+            maxLength: 64
+      security:
+        - bearerAuth: []
+      responses:
+        200:
+          description: "成功"
+          content:
+            application/json:
+              schema:
+                type: "object"
+                properties:
+                  errorCode:
+                    type: "string"
+                    description: "00000 表示成功"
+                  errorMessage:
+                    type: "string"
+                  userTip:
+                    type: "string"
+                  traceId:
+                    type: "string"
+                  data:
+                    "$ref": "#/components/schemas/WorkItemDeleteVO"
+        400:
+          description: "参数校验失败（A0401/A0402）或缺少幂等键"
+        401:
+          description: "未认证或登录态失效（A0201）"
+        409:
+          description: "状态冲突或幂等键载荷不一致（A0429）"
+  /api/work_items/{workItemId}/status:
+    put:
+      tags:
+        - "12-任务协同"
+      summary: "12.7 变更待办状态"
+      operationId: "updateStatus"
+      description: "需要权限：`work_item:manage`；支持 `Idempotency-Key` 幂等重放；同 Key 不同载荷返回 `A0429`"
+      x-permission: "work_item:manage"
+      parameters:
+        - name: "workItemId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+        - name: "Idempotency-Key"
+          in: "header"
+          required: true
+          description: "幂等键，16~64 位字母数字或 _-"
+          schema:
+            type: "string"
+            minLength: 16
+            maxLength: 64
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              "$ref": "#/components/schemas/UpdateWorkItemStatusRequest"
+      responses:
+        200:
+          description: "成功"
+          content:
+            application/json:
+              schema:
+                type: "object"
+                properties:
+                  errorCode:
+                    type: "string"
+                    description: "00000 表示成功"
+                  errorMessage:
+                    type: "string"
+                  userTip:
+                    type: "string"
+                  traceId:
+                    type: "string"
+                  data:
+                    "$ref": "#/components/schemas/WorkItemVO"
+        400:
+          description: "参数校验失败（A0401/A0402）或缺少幂等键"
+        401:
+          description: "未认证或登录态失效（A0201）"
+        409:
+          description: "状态冲突或幂等键载荷不一致（A0429）"
+  /api/work_items/{workItemId}/comments:
+    get:
+      tags:
+        - "12-任务协同"
+      summary: "12.9 评论列表"
+      operationId: "comments"
+      description: "需要权限：`work_item:read`"
+      x-permission: "work_item:read"
+      parameters:
+        - name: "workItemId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+        - name: "pageNum"
+          in: "query"
+          required: false
+          schema:
+            type: "integer"
+            format: "int32"
+        - name: "pageSize"
+          in: "query"
+          required: false
+          schema:
+            type: "integer"
+            format: "int32"
+        - name: "sortBy"
+          in: "query"
+          required: false
+          schema:
+            type: "string"
+        - name: "sortOrder"
+          in: "query"
+          required: false
+          schema:
+            type: "string"
+      security:
+        - bearerAuth: []
+      responses:
+        200:
+          description: "成功"
+          content:
+            application/json:
+              schema:
+                type: "object"
+                properties:
+                  errorCode:
+                    type: "string"
+                    description: "00000 表示成功"
+                  errorMessage:
+                    type: "string"
+                  userTip:
+                    type: "string"
+                  traceId:
+                    type: "string"
+                  data:
+                    type: "object"
+        400:
+          description: "参数校验失败（A0401/A0402）或缺少幂等键"
+        401:
+          description: "未认证或登录态失效（A0201）"
+        409:
+          description: "状态冲突或幂等键载荷不一致（A0429）"
+    post:
+      tags:
+        - "12-任务协同"
+      summary: "12.10 添加评论"
+      operationId: "addComment"
+      description: "需要权限：`work_item:manage`；支持 `Idempotency-Key` 幂等重放；同 Key 不同载荷返回 `A0429`"
+      x-permission: "work_item:manage"
+      parameters:
+        - name: "workItemId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+        - name: "Idempotency-Key"
+          in: "header"
+          required: true
+          description: "幂等键，16~64 位字母数字或 _-"
+          schema:
+            type: "string"
+            minLength: 16
+            maxLength: 64
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              "$ref": "#/components/schemas/AddCommentRequest"
+      responses:
+        200:
+          description: "成功"
+          content:
+            application/json:
+              schema:
+                type: "object"
+                properties:
+                  errorCode:
+                    type: "string"
+                    description: "00000 表示成功"
+                  errorMessage:
+                    type: "string"
+                  userTip:
+                    type: "string"
+                  traceId:
+                    type: "string"
+                  data:
+                    "$ref": "#/components/schemas/WorkItemCommentCreatedVO"
+        400:
+          description: "参数校验失败（A0401/A0402）或缺少幂等键"
+        401:
+          description: "未认证或登录态失效（A0201）"
+        409:
+          description: "状态冲突或幂等键载荷不一致（A0429）"
+  /api/work_item_syncs:
+    post:
+      tags:
+        - "12-任务协同"
+      summary: "12.11 提交待办同步（两步确认，202）"
+      operationId: "sync"
+      description: "需要权限：`work_item:manage`；支持 `Idempotency-Key` 幂等重放；同 Key 不同载荷返回 `A0429`"
+      x-permission: "work_item:manage"
+      parameters:
+        - name: "Idempotency-Key"
+          in: "header"
+          required: true
+          description: "幂等键，16~64 位字母数字或 _-"
+          schema:
+            type: "string"
+            minLength: 16
+            maxLength: 64
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              "$ref": "#/components/schemas/WorkItemSyncRequest"
+      responses:
+        202:
+          description: "已受理（异步任务或两步确认）"
+          content:
+            application/json:
+              schema:
+                type: "object"
+                properties:
+                  errorCode:
+                    type: "string"
+                    description: "00000 表示成功"
+                  errorMessage:
+                    type: "string"
+                  userTip:
+                    type: "string"
+                  traceId:
+                    type: "string"
+                  data:
+                    "$ref": "#/components/schemas/ConfirmationRefVO"
+        400:
+          description: "参数校验失败（A0401/A0402）或缺少幂等键"
+        401:
+          description: "未认证或登录态失效（A0201）"
+        409:
+          description: "状态冲突或幂等键载荷不一致（A0429）"
+  /api/confirmations:
+    get:
+      tags:
+        - "13-确认单"
+      summary: "13.9 待确认列表"
+      operationId: "13_list"
+      parameters:
+        - name: "status"
+          in: "query"
+          required: false
+          schema:
+            type: "array"
+            items:
+              type: "string"
+        - name: "confirmationType"
+          in: "query"
+          required: false
+          schema:
+            type: "string"
+        - name: "assigneeScope"
+          in: "query"
+          required: false
+          schema:
+            type: "string"
+        - name: "pageNum"
+          in: "query"
+          required: false
+          schema:
+            type: "integer"
+            format: "int32"
+        - name: "pageSize"
+          in: "query"
+          required: false
+          schema:
+            type: "integer"
+            format: "int32"
+        - name: "sortBy"
+          in: "query"
+          required: false
+          schema:
+            type: "string"
+        - name: "sortOrder"
+          in: "query"
+          required: false
+          schema:
+            type: "string"
+      security:
+        - bearerAuth: []
+      responses:
+        200:
+          description: "成功"
+          content:
+            application/json:
+              schema:
+                type: "object"
+                properties:
+                  errorCode:
+                    type: "string"
+                    description: "00000 表示成功"
+                  errorMessage:
+                    type: "string"
+                  userTip:
+                    type: "string"
+                  traceId:
+                    type: "string"
+                  data:
+                    type: "object"
+        400:
+          description: "参数校验失败（A0401/A0402）或缺少幂等键"
+        401:
+          description: "未认证或登录态失效（A0201）"
+        409:
+          description: "状态冲突或幂等键载荷不一致（A0429）"
+  /api/confirmations/{confirmationId}:
+    get:
+      tags:
+        - "13-确认单"
+      summary: "13.10 确认单详情"
+      operationId: "13_detail"
+      parameters:
+        - name: "confirmationId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+      security:
+        - bearerAuth: []
+      responses:
+        200:
+          description: "成功"
+          content:
+            application/json:
+              schema:
+                type: "object"
+                properties:
+                  errorCode:
+                    type: "string"
+                    description: "00000 表示成功"
+                  errorMessage:
+                    type: "string"
+                  userTip:
+                    type: "string"
+                  traceId:
+                    type: "string"
+                  data:
+                    "$ref": "#/components/schemas/ConfirmationView"
+        400:
+          description: "参数校验失败（A0401/A0402）或缺少幂等键"
+        401:
+          description: "未认证或登录态失效（A0201）"
+        409:
+          description: "状态冲突或幂等键载荷不一致（A0429）"
+  /api/confirmations/{confirmationId}/decisions:
+    post:
+      tags:
+        - "13-确认单"
+      summary: "13.11 提交确认决策"
+      operationId: "decide"
+      description: "支持 `Idempotency-Key` 幂等重放；同 Key 不同载荷返回 `A0429`"
+      parameters:
+        - name: "confirmationId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+        - name: "Idempotency-Key"
+          in: "header"
+          required: true
+          description: "幂等键，16~64 位字母数字或 _-"
+          schema:
+            type: "string"
+            minLength: 16
+            maxLength: 64
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              "$ref": "#/components/schemas/DecisionRequest"
+      responses:
+        200:
+          description: "成功"
+          content:
+            application/json:
+              schema:
+                type: "object"
+                properties:
+                  errorCode:
+                    type: "string"
+                    description: "00000 表示成功"
+                  errorMessage:
+                    type: "string"
+                  userTip:
+                    type: "string"
+                  traceId:
+                    type: "string"
+                  data:
+                    "$ref": "#/components/schemas/ConfirmationView"
+        400:
+          description: "参数校验失败（A0401/A0402）或缺少幂等键"
+        401:
+          description: "未认证或登录态失效（A0201）"
+        409:
+          description: "状态冲突或幂等键载荷不一致（A0429）"
+  /api/webhooks/feishu/events:
+    post:
+      tags:
+        - "16-飞书Webhook"
+      summary: "16.1 飞书事件与回调统一入口"
+      operationId: "receive"
+      parameters:
+        - name: "timestamp"
+          in: "query"
+          required: false
+          schema:
+            type: "string"
+        - name: "nonce"
+          in: "query"
+          required: false
+          schema:
+            type: "string"
+        - name: "signature"
+          in: "query"
+          required: false
+          schema:
+            type: "string"
+        - name: "Idempotency-Key"
+          in: "header"
+          required: true
+          description: "幂等键，16~64 位字母数字或 _-"
+          schema:
+            type: "string"
+            minLength: 16
+            maxLength: 64
+      description: "飞书 16.1 事件与回调统一入口：先 AES 解密，url_verification 强校验 verification_token 后回 challenge（无签名头）；业务事件/卡片回调校验 300s 时间窗与 sha256 签名，入 Redis Stream 消费组异步消费，返回 {} 或同步 toast。"
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: "object"
+              additionalProperties: true
+      responses:
+        200:
+          description: "url_verification 返回 challenge；事件接收成功返回空对象；加密/签名校验失败见 401"
+          content:
+            application/json:
+              schema:
+                type: "object"
+                additionalProperties: true
+        401:
+          description: "签名/verification_token 校验失败或超出 300s 时间窗"
+components:
+  securitySchemes:
+    bearerAuth:
+      type: "http"
+      scheme: "bearer"
+      bearerFormat: "JWT"
+  schemas:
+    ConfirmationView:
+      type: "object"
+      properties:
+        confirmationId:
+          type: "string"
+        confirmationType:
+          type: "string"
+        taskId:
+          type: "string"
+        stepId:
+          type: "string"
+        title:
+          type: "string"
+        summary:
+          type: "string"
+        payload:
+          type: "object"
+        riskLevel:
+          type: "string"
+        status:
+          type: "string"
+        version:
+          type: "integer"
+          format: "int32"
+        expiresAt:
+          type: "string"
+        decision:
+          type: "object"
+        executionResult:
+          type: "object"
+        createdAt:
+          type: "string"
+        updatedAt:
+          type: "string"
+    DecisionRequest:
+      type: "object"
+      properties:
+        decision:
+          type: "string"
+        comment:
+          type: "string"
+        modifiedPayload:
+          type: "object"
+        version:
+          type: "integer"
+          format: "int32"
+    CreateMeetingRequest:
+      type: "object"
+      properties:
+        title:
+          type: "string"
+          description: "会议主题，1~100 字"
+        startTime:
+          type: "string"
+          description: "计划开始时间（GMT，yyyy-MM-dd HH:mm:ss）"
+        endTime:
+          type: "string"
+          description: "计划结束时间（可空；非空时必须晚于 startTime，由业务校验）"
+        location:
+          type: "string"
+          description: "地点/会议链接，≤200 字"
+        agenda:
+          type: "string"
+          description: "议程，≤1000 字"
+        templateId:
+          type: "string"
+          description: "内部参会人 userId 列表（同租户用户），最多 100 人"
+        relatedScheduleId:
+          type: "string"
+          description: "关联的平台日程 ID（可空）"
+      required:
+        - "title"
+        - "startTime"
+        - "templateId"
+    MeetingVO:
+      type: "object"
+      properties:
+        meetingId:
+          type: "string"
+        title:
+          type: "string"
+        startTime:
+          type: "string"
+        endTime:
+          type: "string"
+          description: "可为空字符串"
+        location:
+          type: "string"
+        agenda:
+          type: "string"
+        participants:
+          type: "array"
+          items:
+            "$ref": "#/components/schemas/ParticipantVO"
+          description: "详情返回完整列表；列表接口为 []"
+        participantCount:
+          type: "integer"
+          format: "int32"
+          description: "参会人总数（列表与详情均返回）"
+        hostId:
+          type: "string"
+        hostName:
+          type: "string"
+        templateId:
+          type: "string"
+        relatedScheduleId:
+          type: "string"
+        calendarEventId:
+          type: "string"
+        status:
+          type: "string"
+          description: "CREATED/TRANSCRIBING/TRANSCRIBED/MINUTES_GENERATING/MINUTES_READY/FAILED"
+        transcription:
+          allOf:
+            - "$ref": "#/components/schemas/TranscriptionBriefVO"
+          description: "未发起转写时为 {}"
+        minutes:
+          allOf:
+            - "$ref": "#/components/schemas/MinutesBriefVO"
+          description: "未生成纪要时为 {}"
+        failedReason:
+          allOf:
+            - "$ref": "#/components/schemas/FailedReasonVO"
+          description: "无失败时为 {}"
+        createdAt:
+          type: "string"
+        updatedAt:
+          type: "string"
+    ParticipantVO:
+      type: "object"
+      properties:
+        participantId:
+          type: "string"
+        userId:
+          type: "string"
+          description: "内部参会人的平台 userId；外部参会人为 \"\""
+        name:
+          type: "string"
+        email:
+          type: "string"
+        attendeeType:
+          type: "string"
+          description: "INTERNAL / EXTERNAL"
+    TranscriptionBriefVO:
+      type: "object"
+      properties:
+        transcriptionId:
+          type: "string"
+        source:
+          type: "string"
+          description: "UPLOAD / FEISHU_MINUTES"
+        status:
+          type: "string"
+          description: "PENDING / PROCESSING / COMPLETED / FAILED"
+        progress:
+          type: "integer"
+          format: "int32"
+          description: "进度 0~100"
+    MinutesBriefVO:
+      type: "object"
+      properties:
+        minutesId:
+          type: "string"
+        status:
+          type: "string"
+          description: "GENERATING / DRAFT / CONFIRMED"
+        version:
+          type: "integer"
+          format: "int32"
+    FailedReasonVO:
+      type: "object"
+      properties:
+        errorCode:
+          type: "string"
+        errorMessage:
+          type: "string"
+        userTip:
+          type: "string"
+    StartTranscriptionRequest:
+      type: "object"
+      properties:
+        source:
+          type: "string"
+          description: "UPLOAD（上传录音）/ FEISHU_MINUTES（飞书妙记转写产物）"
+        fileId:
+          type: "string"
+          description: "UPLOAD 必填：平台文件 ID（AVAILABLE 且为 MEETING_AUDIO，≤200MB）"
+        minutesToken:
+          type: "string"
+          description: "FEISHU_MINUTES 必填：飞书妙记标识或链接 token"
+        language:
+          type: "string"
+          description: "识别语言：auto（默认）/ zh / en"
+      required:
+        - "source"
+    TranscriptionAcceptedVO:
+      type: "object"
+      properties:
+        transcriptionId:
+          type: "string"
+        taskId:
+          type: "string"
+        status:
+          type: "string"
+          description: "任务初始状态，固定 CREATED"
+    TranscriptVO:
+      type: "object"
+      properties:
+        transcriptionId:
+          type: "string"
+        source:
+          type: "string"
+          description: "UPLOAD / FEISHU_MINUTES"
+        status:
+          type: "string"
+          description: "PENDING / PROCESSING / COMPLETED / FAILED"
+        language:
+          type: "string"
+        durationMs:
+          type: "integer"
+          format: "int64"
+        progress:
+          type: "integer"
+          format: "int32"
+          description: "转写进度 0~100（未完成时前端据此展示进度）"
+        speakers:
+          type: "array"
+          items:
+            "$ref": "#/components/schemas/TranscriptSpeakerVO"
+        segments:
+          type: "array"
+          items:
+            "$ref": "#/components/schemas/TranscriptSegmentVO"
+        failedReason:
+          "$ref": "#/components/schemas/FailedReasonVO"
+        updatedAt:
+          type: "string"
+    TranscriptSpeakerVO:
+      type: "object"
+      properties:
+        speakerId:
+          type: "string"
+        speakerName:
+          type: "string"
+        role:
+          type: "string"
+          description: "如“主持人/参会人”，可空字符串"
+    TranscriptSegmentVO:
+      type: "object"
+      properties:
+        segmentId:
+          type: "string"
+        seq:
+          type: "integer"
+          format: "int32"
+        startMs:
+          type: "integer"
+          format: "int64"
+        endMs:
+          type: "integer"
+          format: "int64"
+        speakerId:
+          type: "string"
+        speakerName:
+          type: "string"
+        text:
+          type: "string"
+        confidence:
+          type: "string"
+          description: "置信度字符串，如 \"0.9500\"；无则 \"\""
+    UpdateSpeakersRequest:
+      type: "object"
+      properties:
+        speakers:
+          type: "array"
+          items:
+            type: "object"
+          description: "按说话人整体改名"
+        segments:
+          type: "array"
+          items:
+            type: "object"
+          description: "对个别片段纠正说话人归属"
+    SpeakerCorrectionVO:
+      type: "object"
+      properties:
+        speakers:
+          type: "array"
+          items:
+            "$ref": "#/components/schemas/TranscriptSpeakerVO"
+        updatedSegments:
+          type: "integer"
+          format: "int32"
+          description: "本次被纠正的片段数量"
+    GenerateMinutesRequest:
+      type: "object"
+      properties:
+        templateId:
+          type: "string"
+          description: "可选：覆盖会议上的纪要模板"
+        instruction:
+          type: "string"
+          description: "可选补充要求，≤500 字"
+    TaskAcceptedVO:
+      type: "object"
+      properties:
+        taskId:
+          type: "string"
+        status:
+          type: "string"
+          description: "任务初始状态，固定 CREATED"
+    MinutesVO:
+      type: "object"
+      properties:
+        minutesId:
+          type: "string"
+        meetingId:
+          type: "string"
+        status:
+          type: "string"
+          description: "NONE（未生成）/ GENERATING / DRAFT / CONFIRMED"
+        version:
+          type: "integer"
+          format: "int32"
+        templateId:
+          type: "string"
+        summary:
+          type: "string"
+        keyPoints:
+          type: "array"
+          items:
+            type: "string"
+        resolutions:
+          type: "array"
+          items:
+            "$ref": "#/components/schemas/MinuteResolutionVO"
+        actionItems:
+          type: "array"
+          items:
+            "$ref": "#/components/schemas/MinuteActionItemVO"
+        confirmedBy:
+          type: "string"
+        confirmedByName:
+          type: "string"
+        confirmedAt:
+          type: "string"
+          description: "未确认时 \"\""
+        lastGeneratedAt:
+          type: "string"
+          description: "最近一次生成时间，未生成时 \"\""
+        createdAt:
+          type: "string"
+        updatedAt:
+          type: "string"
+    MinuteResolutionVO:
+      type: "object"
+      properties:
+        resolutionId:
+          type: "string"
+        content:
+          type: "string"
+        sourceSegmentId:
+          type: "string"
+          description: "来源转写片段 ID，可空字符串"
+        pendingConfirm:
+          type: "boolean"
+          description: "是否为待确认决议（无明确结论时为 true）"
+    MinuteActionItemVO:
+      type: "object"
+      properties:
+        actionItemId:
+          type: "string"
+        title:
+          type: "string"
+        description:
+          type: "string"
+        ownerId:
+          type: "string"
+        ownerName:
+          type: "string"
+        ownerPending:
+          type: "boolean"
+        dueTime:
+          type: "string"
+          description: "截止时间（GMT yyyy-MM-dd HH:mm:ss），可空字符串"
+        duePending:
+          type: "boolean"
+        priority:
+          type: "string"
+          description: "LOW / MEDIUM / HIGH / URGENT"
+        sourceSegmentId:
+          type: "string"
+        confirmed:
+          type: "boolean"
+    UpdateMinutesRequest:
+      type: "object"
+      properties:
+        version:
+          type: "integer"
+          format: "int32"
+          description: "读取时的纪要版本，乐观锁必填"
+        summarySet:
+          type: "boolean"
+        summary:
+          type: "string"
+        keyPointsSet:
+          type: "boolean"
+        keyPoints:
+          type: "array"
+          items:
+            type: "string"
+        resolutionsSet:
+          type: "boolean"
+        resolutions:
+          type: "array"
+          items:
+            "$ref": "#/components/schemas/MinuteResolutionVO"
+        actionItemsSet:
+          type: "boolean"
+        actionItems:
+          type: "array"
+          items:
+            "$ref": "#/components/schemas/MinuteActionItemVO"
+      required:
+        - "version"
+    DistributeMinutesRequest:
+      type: "object"
+      properties:
+        minutesVersion:
+          type: "integer"
+          format: "int32"
+          description: "确认分发的是哪个纪要版本；与当前版本不一致返回 A0430"
+        createWorkItems:
+          type: "boolean"
+          description: "站内/飞书私聊接收人（同租户用户）"
+        syncFeishuTasks:
+          type: "boolean"
+          description: "默认 false：为 true 时确认后同步创建飞书任务"
+        message:
+          type: "string"
+          description: "附言，≤500 字"
+      required:
+        - "minutesVersion"
+        - "createWorkItems"
+    ConfirmationRefVO:
+      type: "object"
+      properties:
+        confirmationId:
+          type: "string"
+        status:
+          type: "string"
+          description: "固定为 PENDING（待确认项已创建）"
+        expiresAt:
+          type: "string"
+          description: "过期时间（GMT yyyy-MM-dd HH:mm:ss）"
+    CreateScheduleDraftRequest:
+      type: "object"
+      properties:
+        text:
+          type: "string"
+          description: "自然语言，≤500 字，如“下周三下午两点和产品部评审，会议室 A，提前 15 分钟提醒”"
+        title:
+          type: "string"
+          description: "标题，≤100 字"
+        startTime:
+          type: "string"
+          description: "明确开始时间（GMT，yyyy-MM-dd HH:mm:ss）"
+        endTime:
+          type: "string"
+          description: "明确结束时间（GMT）；自然语言缺省时按 60 分钟补全"
+        location:
+          type: "string"
+          description: "参会人 userId，最多 50 人"
+        roomId:
+          type: "string"
+          description: "会议室 ID"
+        reminderMinutes:
+          type: "array"
+          items:
+            type: "integer"
+            format: "int32"
+          description: "提前提醒分钟列表，如 [5, 15]"
+        timeZone:
+          type: "string"
+          description: "解析时区（IANA），默认 Asia/Shanghai"
+      required:
+        - "location"
+    ScheduleDraftVO:
+      type: "object"
+      properties:
+        draftId:
+          type: "string"
+        source:
+          type: "string"
+          description: "NATURAL_LANGUAGE / STRUCTURED"
+        rawText:
+          type: "string"
+        timeZone:
+          type: "string"
+        title:
+          type: "string"
+        startTime:
+          type: "string"
+        endTime:
+          type: "string"
+        location:
+          type: "string"
+        attendees:
+          type: "array"
+          items:
+            "$ref": "#/components/schemas/ScheduleDraftAttendeeVO"
+        roomId:
+          type: "string"
+        roomName:
+          type: "string"
+        reminderMinutes:
+          type: "array"
+          items:
+            type: "integer"
+            format: "int32"
+        conflicts:
+          type: "array"
+          items:
+            "$ref": "#/components/schemas/ScheduleConflictVO"
+        alternatives:
+          type: "array"
+          items:
+            "$ref": "#/components/schemas/ScheduleAlternativeVO"
+        missingFields:
+          type: "array"
+          items:
+            type: "string"
+        status:
+          type: "string"
+          description: "DRAFT / READY / CONFLICT"
+        version:
+          type: "integer"
+          format: "int32"
+        createdAt:
+          type: "string"
+        updatedAt:
+          type: "string"
+    ScheduleDraftAttendeeVO:
+      type: "object"
+      properties:
+        userId:
+          type: "string"
+        name:
+          type: "string"
+        email:
+          type: "string"
+        busyFlag:
+          type: "boolean"
+          description: "检测时点是否忙碌"
+        matchedFlag:
+          type: "boolean"
+          description: "是否成功匹配到平台/飞书用户"
+    ScheduleConflictVO:
+      type: "object"
+      properties:
+        conflictType:
+          type: "string"
+        attendeeName:
+          type: "string"
+          description: "参会人冲突时的姓名，其他冲突为 \"\""
+        startTime:
+          type: "string"
+        endTime:
+          type: "string"
+        description:
+          type: "string"
+    ScheduleAlternativeVO:
+      type: "object"
+      properties:
+        startTime:
+          type: "string"
+        endTime:
+          type: "string"
+        availableCount:
+          type: "integer"
+          format: "int32"
+        totalCount:
+          type: "integer"
+          format: "int32"
+    UpdateScheduleDraftRequest:
+      type: "object"
+      properties:
+        version:
+          type: "integer"
+          format: "int32"
+        titleSet:
+          type: "boolean"
+        title:
+          type: "string"
+        startTimeSet:
+          type: "boolean"
+        startTime:
+          type: "string"
+          description: "GMT 时间，格式 yyyy-MM-dd HH:mm:ss"
+        endTimeSet:
+          type: "boolean"
+        endTime:
+          type: "string"
+          description: "GMT 时间，格式 yyyy-MM-dd HH:mm:ss"
+        attendeeUserIdsSet:
+          type: "boolean"
+        locationSet:
+          type: "boolean"
+        location:
+          type: "string"
+        roomIdSet:
+          type: "boolean"
+        roomId:
+          type: "string"
+        reminderMinutesSet:
+          type: "boolean"
+        reminderMinutes:
+          type: "array"
+          items:
+            type: "integer"
+            format: "int32"
+      required:
+        - "version"
+    CreateScheduleRequest:
+      type: "object"
+      properties:
+        draftId:
+          type: "string"
+          description: "草稿 ID"
+      required:
+        - "draftId"
+    ScheduleVO:
+      type: "object"
+      properties:
+        scheduleId:
+          type: "string"
+        title:
+          type: "string"
+        startTime:
+          type: "string"
+        endTime:
+          type: "string"
+        location:
+          type: "string"
+        organizerId:
+          type: "string"
+        organizerName:
+          type: "string"
+        attendees:
+          type: "array"
+          items:
+            "$ref": "#/components/schemas/ScheduleAttendeeVO"
+        roomId:
+          type: "string"
+        roomName:
+          type: "string"
+        source:
+          type: "string"
+        externalEventId:
+          type: "string"
+          description: "飞书日历事件 ID，未同步时 \"\""
+        syncStatus:
+          type: "string"
+        status:
+          type: "string"
+        reminderMinutes:
+          type: "array"
+          items:
+            type: "integer"
+            format: "int32"
+        version:
+          type: "integer"
+          format: "int32"
+        createdAt:
+          type: "string"
+        updatedAt:
+          type: "string"
+    ScheduleAttendeeVO:
+      type: "object"
+      properties:
+        userId:
+          type: "string"
+        name:
+          type: "string"
+        status:
+          type: "string"
+          description: "参会状态（如 INVITED/ACCEPTED/DECLINED，由日程源返回）"
+    UpdateScheduleRequest:
+      type: "object"
+      properties:
+        version:
+          type: "integer"
+          format: "int32"
+        titleSet:
+          type: "boolean"
+        title:
+          type: "string"
+        startTimeSet:
+          type: "boolean"
+        startTime:
+          type: "string"
+          description: "GMT 时间，格式 yyyy-MM-dd HH:mm:ss"
+        endTimeSet:
+          type: "boolean"
+        endTime:
+          type: "string"
+          description: "GMT 时间，格式 yyyy-MM-dd HH:mm:ss"
+        attendeeUserIdsSet:
+          type: "boolean"
+        locationSet:
+          type: "boolean"
+        location:
+          type: "string"
+        reminderMinutesSet:
+          type: "boolean"
+        reminderMinutes:
+          type: "array"
+          items:
+            type: "integer"
+            format: "int32"
+      required:
+        - "version"
+    FreeBusyVO:
+      type: "object"
+      properties:
+        timeZone:
+          type: "string"
+        users:
+          type: "array"
+          items:
+            "$ref": "#/components/schemas/FreeBusyUserVO"
+    FreeBusyUserVO:
+      type: "object"
+      properties:
+        userId:
+          type: "string"
+        userName:
+          type: "string"
+        queryStatus:
+          type: "string"
+        busy:
+          type: "array"
+          items:
+            "$ref": "#/components/schemas/BusySlotVO"
+    BusySlotVO:
+      type: "object"
+      properties:
+        startTime:
+          type: "string"
+        endTime:
+          type: "string"
+    RoomAvailabilityVO:
+      type: "object"
+      properties:
+        sourceStatus:
+          type: "string"
+          description: "OK / UNAVAILABLE"
+        rooms:
+          type: "array"
+          items:
+            "$ref": "#/components/schemas/MeetingRoomVO"
+    MeetingRoomVO:
+      type: "object"
+      properties:
+        roomId:
+          type: "string"
+        name:
+          type: "string"
+        capacity:
+          type: "integer"
+          format: "int32"
+        location:
+          type: "string"
+        availableFlag:
+          type: "boolean"
+        busy:
+          type: "array"
+          items:
+            "$ref": "#/components/schemas/BusySlotVO"
+    CreateWorkItemRequest:
+      type: "object"
+      properties:
+        title:
+          type: "string"
+          description: "标题，1~120 字"
+        description:
+          type: "string"
+          description: "描述，≤2000 字"
+        ownerId:
+          type: "string"
+          description: "责任人 userId；不传默认当前用户，指派他人须同租户且符合权限规则（业务校验）"
+        dueTime:
+          type: "string"
+          description: "截止时间（GMT）；可空，显式 null 表示无截止时间"
+        priority:
+          type: "string"
+          description: "优先级，默认 MEDIUM；LOW/MEDIUM/HIGH/URGENT"
+      required:
+        - "title"
+    WorkItemVO:
+      type: "object"
+      properties:
+        workItemId:
+          type: "string"
+        title:
+          type: "string"
+        description:
+          type: "string"
+        status:
+          type: "string"
+          description: "TODO / DOING / DONE / CANCELLED"
+        priority:
+          type: "string"
+          description: "LOW / MEDIUM / HIGH / URGENT"
+        ownerId:
+          type: "string"
+        ownerName:
+          type: "string"
+        creatorId:
+          type: "string"
+        creatorName:
+          type: "string"
+        dueTime:
+          type: "string"
+          description: "截止时间（GMT），可空字符串"
+        sourceType:
+          type: "string"
+          description: "MANUAL / MEETING_MINUTES / CONVERSATION / DOCUMENT / MESSAGE"
+        sourceId:
+          type: "string"
+        externalTaskId:
+          type: "string"
+          description: "飞书任务 ID，未同步为空字符串"
+        syncStatus:
+          type: "string"
+        version:
+          type: "integer"
+          format: "int32"
+        completedAt:
+          type: "string"
+          description: "完成时间，未完成空字符串"
+        createdAt:
+          type: "string"
+        updatedAt:
+          type: "string"
+        commentCount:
+          type: "integer"
+          format: "int32"
+          description: "评论数（12.5 详情返回；列表场景为 0 或省略语义）"
+    WorkItemBoardVO:
+      type: "object"
+      properties:
+        summary:
+          "$ref": "#/components/schemas/WorkItemBoardSummaryVO"
+        columns:
+          type: "array"
+          items:
+            "$ref": "#/components/schemas/WorkItemBoardColumnVO"
+    WorkItemBoardSummaryVO:
+      type: "object"
+      properties:
+        total:
+          type: "integer"
+          format: "int32"
+        dueTodayCount:
+          type: "integer"
+          format: "int32"
+        overdueCount:
+          type: "integer"
+          format: "int32"
+        doneThisWeekCount:
+          type: "integer"
+          format: "int32"
+    WorkItemBoardColumnVO:
+      type: "object"
+      properties:
+        status:
+          type: "string"
+        count:
+          type: "integer"
+          format: "int32"
+        items:
+          type: "array"
+          items:
+            "$ref": "#/components/schemas/WorkItemBriefVO"
+    WorkItemBriefVO:
+      type: "object"
+      properties:
+        workItemId:
+          type: "string"
+        title:
+          type: "string"
+        status:
+          type: "string"
+        priority:
+          type: "string"
+        ownerId:
+          type: "string"
+        ownerName:
+          type: "string"
+        dueTime:
+          type: "string"
+        syncStatus:
+          type: "string"
+    ExtractWorkItemsRequest:
+      type: "object"
+      properties:
+        sourceType:
+          type: "string"
+          description: "TEXT / MEETING_MINUTES / DOCUMENT / CONVERSATION_MESSAGE"
+        text:
+          type: "string"
+          description: "TEXT 必填，≤5000 字"
+        sourceId:
+          type: "string"
+          description: "其他类型必填：meetingId / documentId / messageId（须有读权限）"
+      required:
+        - "sourceType"
+    UpdateWorkItemRequest:
+      type: "object"
+      properties:
+        version:
+          type: "integer"
+          format: "int32"
+        titleSet:
+          type: "boolean"
+        title:
+          type: "string"
+        descriptionSet:
+          type: "boolean"
+        description:
+          type: "string"
+        ownerIdSet:
+          type: "boolean"
+        ownerId:
+          type: "string"
+        dueTimeSet:
+          type: "boolean"
+        dueTime:
+          type: "string"
+          description: "GMT 时间，格式 yyyy-MM-dd HH:mm:ss"
+        prioritySet:
+          type: "boolean"
+        priority:
+          type: "string"
+      required:
+        - "version"
+    UpdateWorkItemStatusRequest:
+      type: "object"
+      properties:
+        status:
+          type: "string"
+        version:
+          type: "integer"
+          format: "int32"
+        comment:
+          type: "string"
+          description: "可选说明，≤500 字；非空时按 12.10 语义写入评论（由业务实现决定）"
+      required:
+        - "status"
+        - "version"
+    WorkItemDeleteVO:
+      type: "object"
+      properties:
+        workItemId:
+          type: "string"
+        deleted:
+          type: "boolean"
+        externalTaskRemained:
+          type: "boolean"
+    AddCommentRequest:
+      type: "object"
+      properties:
+        content:
+          type: "string"
+          description: "评论内容，1~1000 字"
+      required:
+        - "content"
+    WorkItemCommentCreatedVO:
+      type: "object"
+      properties:
+        commentId:
+          type: "string"
+        workItemId:
+          type: "string"
+        content:
+          type: "string"
+        authorId:
+          type: "string"
+        authorName:
+          type: "string"
+        createdAt:
+          type: "string"
+    WorkItemSyncRequest:
+      type: "object"
+      properties:
+        target:
+          type: "string"
+          description: "同步目标：V1.0 仅 FEISHU_TASK"
+      required:
+        - "target"

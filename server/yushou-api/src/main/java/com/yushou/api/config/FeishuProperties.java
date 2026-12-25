@@ -57,6 +57,11 @@ public class FeishuProperties {
     private String authorizedGroupIds = "";
 
     /**
+     * 16.1 机器人 open_id（ou_xxx）：群聊消息判定是否 @ 机器人用；为空时授权群内消息带 mentions 即视为 @ 机器人。
+     */
+    private String botOpenId = "";
+
+    /**
      * 6.1 飞书开放平台 API 根地址（默认 https://open.feishu.cn；本地 HTTP 桩测试时通过配置覆盖）。
      */
     private String apiBaseUrl = "https://open.feishu.cn";

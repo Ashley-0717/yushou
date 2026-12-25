@@ -47,6 +47,9 @@ class RealFeishuDocsPortTest {
     @Test
     void uploadFilePostsMultipartWithChecksumAndCachesIdempotentResult() throws Exception {
         byte[] bytes = "纪要文件内容".getBytes(StandardCharsets.UTF_8);
+        java.util.zip.Adler32 adler = new java.util.zip.Adler32();
+        adler.update(bytes, 0, bytes.length);
+        String expectedChecksum = String.valueOf(adler.getValue());
         try (FeishuStubServer stub = FeishuStubServer.start(req -> {
             if (req.path().equals("/open-apis/drive/v1/files/upload_all")) {
                 return FeishuStubServer.Response.ok("{\"code\":0,\"data\":{\"file_token\":\"file_tok_1\"}}");
@@ -76,6 +79,7 @@ class RealFeishuDocsPortTest {
                     .contains("name=\"size\"")
                     .contains(String.valueOf(bytes.length))
                     .contains("name=\"checksum\"")
+                    .contains(expectedChecksum)
                     .contains("name=\"file\"; filename=\"纪要.txt\"")
                     .contains("纪要文件内容");
         }

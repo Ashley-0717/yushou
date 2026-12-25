@@ -28,6 +28,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.util.StringUtils;
 
 import java.time.OffsetDateTime;
@@ -198,7 +200,7 @@ public class B3PortAdapters {
                 Map<String, Object> input = command.input() == null ? Map.of() : command.input();
                 long taskId = taskExecutionService.createTask(tenantId, userId, scene, title,
                         null, null, input, null);
-                // 6.3：创建后立即触发执行器（12.4 等场景不再停在 CREATED）；提交失败不回滚任务，可由 13.7 重试
+                // 6.3：创建后触发执行器（12.4 等场景不再停在 CREATED）；外层事务未提交时延迟到 afterCommit，提交失败可由 13.7 重试
                 submitTask(taskRunService, taskId, tenantId, userId, scene);
                 return new TaskCreated(String.valueOf(taskId), "CREATED");
             }
@@ -268,21 +270,40 @@ public class B3PortAdapters {
 
     // ===================== helpers =====================
 
-    /** 触发异步执行器；actor 优先取当前请求上下文，后台调用时退化为最小主体。 */
+    /**
+     * 触发异步执行器；actor 优先取当前请求上下文，后台调用时退化为最小主体。
+     * 外层存在未提交事务（如 10.4/10.7 的 {@code @Transactional} 方法）时挂到 {@code afterCommit}，
+     * 避免异步线程在事务提交前查询任务行得到空而直接退出、任务永远停在 CREATED。
+     */
     private static void submitTask(TaskRunService taskRunService, long taskId, long tenantId,
                                    long userId, String scene) {
         if (taskRunService == null) {
             return;
         }
-        try {
-            UserPrincipal actor = AuthContext.get();
-            if (actor == null) {
-                actor = new UserPrincipal(String.valueOf(userId), String.valueOf(tenantId), "",
-                        "", "", Set.of(), Set.of(), 0);
+        UserPrincipal actor = AuthContext.get();
+        if (actor == null) {
+            actor = new UserPrincipal(String.valueOf(userId), String.valueOf(tenantId), "",
+                    "", "", Set.of(), Set.of(), 0);
+        }
+        final UserPrincipal finalActor = actor;
+        final String traceId = TraceContext.currentOrNew();
+        Runnable submitAction = () -> {
+            try {
+                taskRunService.submit(taskId, tenantId, userId, finalActor, scene, traceId);
+            } catch (Exception e) {
+                log.warn("submit task failed after create, taskId={}, scene={}", taskId, scene, e);
             }
-            taskRunService.submit(taskId, tenantId, userId, actor, scene, TraceContext.currentOrNew());
-        } catch (Exception e) {
-            log.warn("submit task failed after create, taskId={}, scene={}", taskId, scene, e);
+        };
+        if (TransactionSynchronizationManager.isSynchronizationActive()
+                && TransactionSynchronizationManager.isActualTransactionActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    submitAction.run();
+                }
+            });
+        } else {
+            submitAction.run();
         }
     }
 

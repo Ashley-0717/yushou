@@ -6,11 +6,9 @@ import com.yushou.api.modules.feishu.port.FeishuMinutesPort;
 import com.yushou.api.task.service.TaskSceneHandler;
 import com.yushou.common.api.ErrorCode;
 import com.yushou.common.exception.BizException;
-import com.yushou.mapper.FileObjectMapper;
 import com.yushou.mapper.MeetingMapper;
 import com.yushou.mapper.MeetingTranscriptionMapper;
 import com.yushou.mapper.TranscriptSegmentMapper;
-import com.yushou.model.entity.FileObject;
 import com.yushou.model.entity.Meeting;
 import com.yushou.model.entity.MeetingTranscription;
 import com.yushou.model.entity.TranscriptSegment;
@@ -33,10 +31,13 @@ import java.util.Set;
  *
  * <p>匹配 {@code scene=MEETING_MINUTES} 且 {@code input.operation=TRANSCRIPTION}：</p>
  * <ul>
- *   <li>{@code source=FEISHU_MINUTES} 且存在 {@code minutesToken}：调用 {@link FeishuMinutesPort}
- *       （由 {@code yushou.feishu.mock-enabled} 决定 Mock 或 6.1 真实妙记适配器）获取转写段落，
- *       按段落开始/结束毫秒落 {@code transcript_segment}；获取失败或转写为空按失败处理，不伪造成功；</li>
- *   <li>其他来源（{@code UPLOAD} 等，未接真实 ASR）：按会议标题/议程/热词生成确定性的本地演示转写片段。</li>
+ *   <li>{@code source=FEISHU_MINUTES}：调用 {@link FeishuMinutesPort}
+ *       （由 {@code yushou.feishu.mock-enabled} 决定 Mock 或 6.1 真实妙记适配器）按 {@code minutesToken}
+ *       获取转写段落，按段落开始/结束毫秒落 {@code transcript_segment}；缺 token、获取失败或转写为空
+ *       均按失败处理，不伪造成功；</li>
+ *   <li>{@code source=UPLOAD}（录音上传，真实 ASR 端口 P-04 未落地）：按既定决策直接以 {@code C0301}
+ *       （{@link ErrorCode#ASR_FAILED}）失败，写 {@code meeting_transcription.failed_reason} 并置
+ *       {@code meeting.status=FAILED}，不生成任何演示转写。</li>
  * </ul>
  * <p>完成后写入 {@code transcript_segment}，回写 {@code meeting_transcription}（COMPLETED）与
  * {@code meeting.status=TRANSCRIBED}，供 10.5 查询、10.6 校正与 10.7 生成纪要使用。</p>
@@ -51,25 +52,21 @@ public class MeetingTranscriptionHandler implements TaskSceneHandler {
     private static final long SEGMENT_STEP_MS = 15_000L;
     private static final long SEGMENT_DURATION_MS = 12_000L;
     private static final BigDecimal DEFAULT_CONFIDENCE = new BigDecimal("0.92");
-    private static final int MAX_HOT_WORDS_IN_TEXT = 5;
 
     private final MeetingMapper meetingMapper;
     private final MeetingTranscriptionMapper transcriptionMapper;
     private final TranscriptSegmentMapper segmentMapper;
-    private final FileObjectMapper fileObjectMapper;
     private final ObjectMapper objectMapper;
     private final FeishuMinutesPort feishuMinutesPort;
 
     public MeetingTranscriptionHandler(MeetingMapper meetingMapper,
                                        MeetingTranscriptionMapper transcriptionMapper,
                                        TranscriptSegmentMapper segmentMapper,
-                                       FileObjectMapper fileObjectMapper,
                                        ObjectMapper objectMapper,
                                        FeishuMinutesPort feishuMinutesPort) {
         this.meetingMapper = meetingMapper;
         this.transcriptionMapper = transcriptionMapper;
         this.segmentMapper = segmentMapper;
-        this.fileObjectMapper = fileObjectMapper;
         this.objectMapper = objectMapper;
         this.feishuMinutesPort = feishuMinutesPort;
     }
@@ -103,35 +100,36 @@ public class MeetingTranscriptionHandler implements TaskSceneHandler {
         // 幂等：重试时若已 COMPLETED 直接返回当前结果
         if ("COMPLETED".equals(transcription.getStatus())) {
             List<TranscriptSegment> existing = segmentMapper.selectByTranscription(tenantId, transcriptionId);
-            boolean fromMinutes = "FEISHU_MINUTES".equalsIgnoreCase(nullToEmpty(transcription.getSource()));
             return buildResult(meetingId, transcriptionId, existing.size(),
                     transcription.getDurationMs() == null ? 0L : transcription.getDurationMs(),
-                    nullToEmpty(transcription.getLanguage()), fromMinutes);
+                    nullToEmpty(transcription.getLanguage()));
         }
 
         String language = normalizeLanguage(stringValue(input.get("language")));
-        List<String> hotWords = stringList(input.get("hotWords"));
         String source = StringUtils.hasText(transcription.getSource())
                 ? transcription.getSource().toUpperCase(Locale.ROOT)
                 : stringValue(input.get("source")).toUpperCase(Locale.ROOT);
         try {
             transcriptionMapper.markProcessing(transcriptionId, tenantId, 30);
-            // 双模式：FEISHU_MINUTES 走 FeishuMinutesPort（mock 或 6.1 真实适配器由开关装配）；其他来源保持本地演示转写
-            boolean fromMinutes = "FEISHU_MINUTES".equals(source)
-                    && StringUtils.hasText(transcription.getMinutesToken());
-            FeishuMinutesPort.Transcript minutesTranscript = null;
-            List<SegmentDraft> drafts;
-            if (fromMinutes) {
-                minutesTranscript = feishuMinutesPort.getTranscript(transcription.getMinutesToken().trim());
-                drafts = draftsFromMinutes(minutesTranscript);
-                if (StringUtils.hasText(minutesTranscript.language())) {
-                    language = normalizeLanguage(minutesTranscript.language());
-                }
-                if (drafts.isEmpty()) {
-                    throw new BizException(ErrorCode.FEISHU_API_ERROR, "feishu minutes transcript is empty");
-                }
-            } else {
-                drafts = buildDrafts(meeting, source, transcription, hotWords);
+            // 双模式：仅 FEISHU_MINUTES 走 FeishuMinutesPort（mock 或 6.1 真实适配器由开关装配）；
+            // UPLOAD 等录音来源未接真实 ASR（P-04 未落地），按既定决策直接 C0301 失败，不生成演示转写
+            if (!"FEISHU_MINUTES".equals(source)) {
+                throw new BizException(ErrorCode.ASR_FAILED,
+                        "transcription source " + (source.isEmpty() ? "UNKNOWN" : source)
+                                + " requires ASR service which is not available");
+            }
+            if (!StringUtils.hasText(transcription.getMinutesToken())) {
+                throw new BizException(ErrorCode.PARAM_INVALID,
+                        "minutesToken is required for FEISHU_MINUTES source");
+            }
+            FeishuMinutesPort.Transcript minutesTranscript =
+                    feishuMinutesPort.getTranscript(transcription.getMinutesToken().trim());
+            List<SegmentDraft> drafts = draftsFromMinutes(minutesTranscript);
+            if (StringUtils.hasText(minutesTranscript.language())) {
+                language = normalizeLanguage(minutesTranscript.language());
+            }
+            if (drafts.isEmpty()) {
+                throw new BizException(ErrorCode.FEISHU_API_ERROR, "feishu minutes transcript is empty");
             }
 
             // 幂等重试：清理可能残留的旧片段后再写入
@@ -170,7 +168,7 @@ public class MeetingTranscriptionHandler implements TaskSceneHandler {
                 seq++;
             }
 
-            if (minutesTranscript != null && minutesTranscript.durationMs() > 0) {
+            if (minutesTranscript.durationMs() > 0) {
                 durationMs = Math.max(durationMs, minutesTranscript.durationMs());
             }
             transcriptionMapper.markCompleted(transcriptionId, tenantId, language, durationMs,
@@ -178,7 +176,7 @@ public class MeetingTranscriptionHandler implements TaskSceneHandler {
             meetingMapper.updateStatus(meetingId, tenantId, "TRANSCRIBED", "{}");
             log.info("meeting transcription task completed, meetingId={}, transcriptionId={}, segments={}",
                     meetingId, transcriptionId, drafts.size());
-            return buildResult(meetingId, transcriptionId, drafts.size(), durationMs, language, fromMinutes);
+            return buildResult(meetingId, transcriptionId, drafts.size(), durationMs, language);
         } catch (RuntimeException e) {
             markFailed(meetingId, tenantId, transcriptionId, e);
             throw e;
@@ -189,16 +187,14 @@ public class MeetingTranscriptionHandler implements TaskSceneHandler {
     }
 
     private Result buildResult(long meetingId, long transcriptionId, int segmentCount, long durationMs,
-                               String language, boolean fromMinutes) {
+                               String language) {
         Map<String, Object> refs = new LinkedHashMap<>();
         refs.put("meetingId", String.valueOf(meetingId));
         refs.put("transcriptionId", String.valueOf(transcriptionId));
         refs.put("segmentCount", segmentCount);
         refs.put("durationMs", durationMs);
         refs.put("language", nullToEmpty(language));
-        String summary = fromMinutes
-                ? "语音转写完成，共 " + segmentCount + " 段（来源：飞书妙记转写）。"
-                : "语音转写完成，共 " + segmentCount + " 段（本地演示转写，未接入真实 ASR）。";
+        String summary = "语音转写完成，共 " + segmentCount + " 段（来源：飞书妙记转写）。";
         return new Result(summary, refs);
     }
 
@@ -226,47 +222,16 @@ public class MeetingTranscriptionHandler implements TaskSceneHandler {
         return drafts;
     }
 
-    private List<SegmentDraft> buildDrafts(Meeting meeting, String source, MeetingTranscription transcription,
-                                           List<String> hotWords) {
-        String title = StringUtils.hasText(meeting.getTitle()) ? meeting.getTitle().trim() : "本次会议";
-        String agenda = StringUtils.hasText(meeting.getAgenda())
-                ? truncate(meeting.getAgenda().trim(), 120) : "整体按计划推进，暂无明显阻塞。";
-        String hot = "";
-        if (!hotWords.isEmpty()) {
-            List<String> picked = hotWords.subList(0, Math.min(MAX_HOT_WORDS_IN_TEXT, hotWords.size()));
-            hot = "，重点关注" + String.join("、", picked);
-        }
-        String sourceNote = "";
-        if ("FEISHU_MINUTES".equals(source) && StringUtils.hasText(transcription.getMinutesToken())) {
-            String token = transcription.getMinutesToken().trim();
-            sourceNote = "（飞书妙记 " + (token.length() <= 8 ? token : token.substring(0, 8)) + "）";
-        } else if ("UPLOAD".equals(source)) {
-            FileObject file = transcription.getFileId() == null ? null
-                    : fileObjectMapper.selectActive(transcription.getFileId(), meeting.getTenantId());
-            if (file != null && StringUtils.hasText(file.getName())) {
-                sourceNote = "（录音文件 " + truncate(file.getName(), 40) + "）";
-            }
-        }
-
-        List<SegmentDraft> drafts = new ArrayList<>();
-        drafts.add(new SegmentDraft("speaker_1", "说话人 1",
-                "大家好，今天我们围绕《" + title + "》进行讨论" + sourceNote + "。"));
-        drafts.add(new SegmentDraft("speaker_2", "说话人 2",
-                "我先同步一下当前进展：" + agenda));
-        drafts.add(new SegmentDraft("speaker_1", "说话人 1",
-                "好的，请相关同学在会后跟进待办" + hot + "，明天下午前反馈结果。"));
-        drafts.add(new SegmentDraft("speaker_2", "说话人 2",
-                "收到，我会整理会议结论并在今天内提交会议纪要初稿。"));
-        return drafts;
-    }
-
     private void markFailed(long meetingId, long tenantId, long transcriptionId, Exception e) {
         try {
             String code = e instanceof BizException be ? be.getErrorCode() : ErrorCode.INTERNAL_ERROR.getCode();
             String message = truncate(e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage(), 300);
+            String userTip = e instanceof BizException be ? be.getUserTip()
+                    : ErrorCode.INTERNAL_ERROR.getUserTip();
             Map<String, Object> reason = new LinkedHashMap<>();
             reason.put("errorCode", code);
             reason.put("errorMessage", message);
+            reason.put("userTip", userTip);
             String json = objectMapper.writeValueAsString(reason);
             transcriptionMapper.markFailed(transcriptionId, tenantId, json);
             meetingMapper.updateStatus(meetingId, tenantId, "FAILED", json);
@@ -278,18 +243,6 @@ public class MeetingTranscriptionHandler implements TaskSceneHandler {
     private static String normalizeLanguage(String raw) {
         String value = raw == null ? "" : raw.trim().toLowerCase(Locale.ROOT);
         return "en".equals(value) ? "en" : "zh";
-    }
-
-    private List<String> stringList(Object value) {
-        List<String> result = new ArrayList<>();
-        if (value instanceof List<?> list) {
-            for (Object item : list) {
-                if (item != null && StringUtils.hasText(String.valueOf(item))) {
-                    result.add(String.valueOf(item).trim());
-                }
-            }
-        }
-        return result;
     }
 
     private static Long parseLong(Object value) {
