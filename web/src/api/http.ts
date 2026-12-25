@@ -42,15 +42,83 @@ function idemHeaders(idempotent: boolean): Record<string, string> {
   return idempotent ? { 'Idempotency-Key': crypto.randomUUID() } : {}
 }
 
+const TOKEN_KEY = 'yushou_token'
+const REFRESH_KEY = 'yushou_refresh_token'
+const USER_KEY = 'yushou_user'
+const EXPIRED_TIP = '登录已过期，请重新通过飞书登录'
+
 http.interceptors.request.use((cfg) => {
-  const token = localStorage.getItem('yushou_token')
-  if (token) cfg.headers.Authorization = `Bearer ${token}`
+  if (!(cfg as any).__skipAuth) {
+    const token = localStorage.getItem(TOKEN_KEY)
+    if (token) cfg.headers.Authorization = `Bearer ${token}`
+  }
   ;(cfg as any).__start = Date.now()
   return cfg
 })
 
+/** 登录态失效（A0201 未登录/过期 / A0202 凭证无效）时清本地态并引导登录 */
+function redirectToLogin(code: string, skip = false): boolean {
+  if (skip || (code !== 'A0201' && code !== 'A0202') || window.location.pathname === '/login') return false
+  localStorage.removeItem(TOKEN_KEY)
+  localStorage.removeItem(REFRESH_KEY)
+  localStorage.removeItem(USER_KEY)
+  const redirect = window.location.pathname + window.location.search
+  const query = new URLSearchParams({ reason: 'expired' })
+  if (redirect !== '/') query.set('redirect', redirect)
+  window.location.assign('/login?' + query.toString())
+  return true
+}
+
+/** 单例刷新：避免并发请求同时消费一次性 refreshToken 导致互相踢下线 */
+let refreshing: Promise<string> | null = null
+function refreshSession(refreshToken: string): Promise<string> {
+  if (!refreshing) {
+    refreshing = http.post('/auth/refresh', { refreshToken }, {
+      __skipAuth: true,
+      __isRefresh: true,
+      __skipRedirect: true,
+    } as any).then((body: any) => {
+      if (!body?.accessToken || !body?.refreshToken) {
+        throw new Error('refresh response missing tokens')
+      }
+      localStorage.setItem(TOKEN_KEY, body.accessToken)
+      localStorage.setItem(REFRESH_KEY, body.refreshToken)
+      return body.accessToken as string
+    }).finally(() => {
+      refreshing = null
+    })
+  }
+  return refreshing
+}
+
+interface ReplayResult {
+  handled: boolean
+  redirected: boolean
+  data?: any
+}
+
+/** accessToken 过期时静默续期并重放原请求；仅当 refreshToken 失效才要求重新登录 */
+async function replayAfterRefresh(cfg: any): Promise<ReplayResult> {
+  if (cfg?.__retryAfterRefresh || cfg?.__isRefresh) {
+    return { handled: false, redirected: false }
+  }
+  const refreshToken = localStorage.getItem(REFRESH_KEY)
+  if (!refreshToken) return { handled: false, redirected: false }
+
+  let nextToken: string
+  try {
+    nextToken = await refreshSession(refreshToken)
+  } catch {
+    return { handled: true, redirected: redirectToLogin('A0201') }
+  }
+  cfg.__retryAfterRefresh = true
+  cfg.headers = cfg.headers || {}
+  cfg.headers.Authorization = `Bearer ${nextToken}`
+  return { handled: true, redirected: false, data: await http.request(cfg) }
+}
+
 http.interceptors.response.use(
-  (res) => {
+  async (res) => {
     const body = res.data
     const cfg = res.config as any
     const ms = cfg.__start ? Date.now() - cfg.__start : 0
@@ -58,20 +126,38 @@ http.interceptors.response.use(
     const path = cfg.url || ''
     if (body && typeof body.errorCode === 'string' && body.errorCode !== '00000') {
       record(method, path, body.errorCode, body.errorMessage || '请求失败', ms)
-      ElMessage.error(body.userTip || body.errorMessage || '请求失败')
+      if (body.errorCode === 'A0201') {
+        const replay = await replayAfterRefresh(cfg)
+        if (replay.handled) {
+          if (replay.redirected) return Promise.reject(new Error(EXPIRED_TIP))
+          return replay.data
+        }
+      }
+      if (!redirectToLogin(body.errorCode, cfg.__skipRedirect)) {
+        ElMessage.error(body.userTip || body.errorMessage || '请求失败')
+      }
       return Promise.reject(new Error(body.errorMessage))
     }
     record(method, path, '00000', 'success', ms)
     // 统一响应体解包：业务侧直接拿 data
     return body && typeof body === 'object' && 'data' in body ? body.data : body
   },
-  (err) => {
+  async (err) => {
     const cfg = err.config as any
     const ms = cfg?.__start ? Date.now() - cfg.__start : 0
     const body = err.response?.data
     const code = body?.errorCode || `HTTP ${err.response?.status || 'ERR'}`
     record((cfg?.method || 'get').toUpperCase(), cfg?.url || '', String(code), body?.errorMessage || err.message || '网络异常', ms)
-    ElMessage.error(body?.userTip || body?.errorMessage || err.message || '网络异常')
+    if (String(code) === 'A0201' && err.response?.status === 401) {
+      const replay = await replayAfterRefresh(cfg)
+      if (replay.handled) {
+        if (replay.redirected) return Promise.reject(err)
+        return replay.data
+      }
+    }
+    if (!redirectToLogin(String(code), cfg?.__skipRedirect)) {
+      ElMessage.error(body?.userTip || body?.errorMessage || err.message || '网络异常')
+    }
     return Promise.reject(err)
   },
 )
