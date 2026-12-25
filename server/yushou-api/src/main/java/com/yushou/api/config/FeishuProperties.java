@@ -4,6 +4,12 @@ import lombok.Data;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.stereotype.Component;
 
+/**
+ * 飞书开放平台配置（前缀 {@code yushou.feishu}）。
+ *
+ * <p>App ID/Secret 用于 OIDC 登录与调用开放平台 API；{@code verificationToken}/{@code encryptKey}
+ * 仅用于 16.1 事件订阅/卡片回调的验签与 AES 解密，全部通过环境变量注入，不写入代码或仓库。</p>
+ */
 @Data
 @Component
 @ConfigurationProperties(prefix = "yushou.feishu")
@@ -14,6 +20,12 @@ public class FeishuProperties {
 
     /** 飞书应用 App Secret */
     private String appSecret;
+
+    /** 事件订阅回调验签 token（飞书开放平台「事件与回调」配置，环境变量注入，不硬编码） */
+    private String verificationToken;
+
+    /** 事件订阅加密密钥 Encrypt Key（配置后事件体为 AES 加密，环境变量注入，不硬编码） */
+    private String encryptKey;
 
     /** OIDC 回调地址，须与飞书后台配置一致 */
     private String redirectUri;

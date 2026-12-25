@@ -2,6 +2,7 @@ package com.yushou.api.admin.service;
 
 import com.yushou.api.admin.dto.AdminDtos;
 import com.yushou.api.admin.dto.AdminRequests;
+import com.yushou.api.admin.service.impl.AdminPromptServiceImpl;
 import com.yushou.mapper.EvalRunMapper;
 import com.yushou.mapper.EvalSetMapper;
 import com.yushou.mapper.PromptMapper;
@@ -47,7 +48,7 @@ class AdminPromptServiceTest {
         versionMapper = mock(PromptVersionMapper.class);
         evalRunMapper = mock(EvalRunMapper.class);
         evalSetMapper = mock(EvalSetMapper.class);
-        service = new AdminPromptService(promptMapper, versionMapper, evalRunMapper,
+        service = new AdminPromptServiceImpl(promptMapper, versionMapper, evalRunMapper,
                 evalSetMapper, mock(AdminAuditRecorder.class));
         AuthContext.set(new UserPrincipal(USER, TENANT, "d-1", "管理员", "admin@example.com",
                 Set.of("ADMIN"), Set.of(), 0));

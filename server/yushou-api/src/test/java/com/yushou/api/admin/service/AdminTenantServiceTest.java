@@ -2,6 +2,7 @@ package com.yushou.api.admin.service;
 
 import com.yushou.api.admin.dto.AdminDtos;
 import com.yushou.api.admin.dto.AdminRequests;
+import com.yushou.api.admin.service.impl.AdminTenantServiceImpl;
 import com.yushou.mapper.AppUserMapper;
 import com.yushou.mapper.TenantMapper;
 import com.yushou.api.admin.support.AdminAuditRecorder;
@@ -40,7 +41,7 @@ class AdminTenantServiceTest {
         tenantMapper = mock(TenantMapper.class);
         appUserMapper = mock(AppUserMapper.class);
         AdminAuditRecorder audit = mock(AdminAuditRecorder.class);
-        service = new AdminTenantService(tenantMapper, appUserMapper, audit);
+        service = new AdminTenantServiceImpl(tenantMapper, appUserMapper, audit);
         when(appUserMapper.selectList(any())).thenReturn(List.of());
         AuthContext.set(new UserPrincipal(USER, TENANT, "d-1", "管理员", "admin@example.com",
                 Set.of("PLATFORM_ADMIN"), Set.of(), 0));
