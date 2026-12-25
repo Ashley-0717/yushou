@@ -1,7 +1,11 @@
 package com.yushou.api.modules.meeting.service.impl;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.yushou.api.modules.feishu.port.FeishuMinutesPort;
+import com.yushou.api.modules.feishu.port.FeishuMinutesPort.Paragraph;
+import com.yushou.api.modules.feishu.port.FeishuMinutesPort.Transcript;
 import com.yushou.api.task.service.TaskSceneHandler;
+import com.yushou.common.api.ErrorCode;
 import com.yushou.common.exception.BizException;
 import com.yushou.mapper.FileObjectMapper;
 import com.yushou.mapper.MeetingMapper;
@@ -44,6 +48,7 @@ class MeetingTranscriptionHandlerTest {
     private TranscriptSegmentMapper segmentMapper;
     private FileObjectMapper fileObjectMapper;
     private ObjectMapper objectMapper;
+    private FeishuMinutesPort feishuMinutesPort;
     private MeetingTranscriptionHandler handler;
 
     @BeforeEach
@@ -53,8 +58,9 @@ class MeetingTranscriptionHandlerTest {
         segmentMapper = mock(TranscriptSegmentMapper.class);
         fileObjectMapper = mock(FileObjectMapper.class);
         objectMapper = new ObjectMapper();
+        feishuMinutesPort = mock(FeishuMinutesPort.class);
         handler = new MeetingTranscriptionHandler(meetingMapper, transcriptionMapper, segmentMapper,
-                fileObjectMapper, objectMapper);
+                fileObjectMapper, objectMapper, feishuMinutesPort);
     }
 
     private TaskSceneHandler.Context context(String source) {
@@ -178,5 +184,84 @@ class MeetingTranscriptionHandlerTest {
         assertThatThrownBy(() -> handler.handle(context("UPLOAD")))
                 .isInstanceOfSatisfying(BizException.class,
                         e -> assertThat(e.getErrorCode()).isEqualTo("A0420"));
+    }
+
+    private MeetingTranscription transcriptionFromMinutes(String status, String token) {
+        MeetingTranscription tr = transcription(status);
+        tr.setSource("FEISHU_MINUTES");
+        tr.setMinutesToken(token);
+        return tr;
+    }
+
+    @Test
+    void feishuMinutesSourceReadsTranscriptThroughPortAndMapsParagraphs() throws Exception {
+        when(meetingMapper.selectActive(MEETING_ID, TENANT_ID)).thenReturn(meeting());
+        when(transcriptionMapper.selectById(TRANSCRIPTION_ID))
+                .thenReturn(transcriptionFromMinutes("PENDING", "mt_123"));
+        when(feishuMinutesPort.getTranscript("mt_123")).thenReturn(new Transcript("tr_1", "zh", 90000L, List.of(
+                new Paragraph("张三", 0L, 30000L, "先同步发布计划"),
+                new Paragraph("李四", 30000L, 60000L, "确认验收标准"),
+                new Paragraph("张三", 60000L, 90000L, "  "))));
+
+        TaskSceneHandler.Result result = handler.handle(context("FEISHU_MINUTES"));
+
+        verify(feishuMinutesPort).getTranscript("mt_123");
+        verify(fileObjectMapper, never()).selectActive(anyLong(), anyLong());
+        ArgumentCaptor<TranscriptSegment> captor = ArgumentCaptor.forClass(TranscriptSegment.class);
+        verify(segmentMapper, times(2)).insertSegment(captor.capture());
+        List<TranscriptSegment> segments = captor.getAllValues();
+        assertThat(segments).extracting(TranscriptSegment::getSeq).containsExactly(1, 2);
+        assertThat(segments.get(0)).extracting(TranscriptSegment::getSpeakerId, TranscriptSegment::getSpeakerName,
+                        TranscriptSegment::getStartMs, TranscriptSegment::getEndMs, TranscriptSegment::getText)
+                .containsExactly("speaker_1", "张三", 0L, 30000L, "先同步发布计划");
+        assertThat(segments.get(1)).extracting(TranscriptSegment::getSpeakerId, TranscriptSegment::getSpeakerName,
+                        TranscriptSegment::getStartMs, TranscriptSegment::getEndMs, TranscriptSegment::getText)
+                .containsExactly("speaker_2", "李四", 30000L, 60000L, "确认验收标准");
+
+        ArgumentCaptor<String> speakersCaptor = ArgumentCaptor.forClass(String.class);
+        verify(transcriptionMapper).markCompleted(eq(TRANSCRIPTION_ID), eq(TENANT_ID), eq("zh"),
+                eq(90000L), speakersCaptor.capture());
+        assertThat(speakersCaptor.getValue()).contains("张三").contains("李四");
+        verify(meetingMapper).updateStatus(MEETING_ID, TENANT_ID, "TRANSCRIBED", "{}");
+        assertThat(result.summary()).contains("飞书妙记").doesNotContain("本地演示");
+        assertThat(result.outputRefs())
+                .containsEntry("segmentCount", 2)
+                .containsEntry("durationMs", 90000L)
+                .containsEntry("language", "zh");
+    }
+
+    @Test
+    void feishuMinutesFailureMarksFailedAndDoesNotFallBackToDemoText() {
+        when(meetingMapper.selectActive(MEETING_ID, TENANT_ID)).thenReturn(meeting());
+        when(transcriptionMapper.selectById(TRANSCRIPTION_ID))
+                .thenReturn(transcriptionFromMinutes("PENDING", "mt_bad"));
+        when(feishuMinutesPort.getTranscript("mt_bad"))
+                .thenThrow(new BizException(ErrorCode.FEISHU_API_ERROR, "feishu api error: GET transcript"));
+
+        assertThatThrownBy(() -> handler.handle(context("FEISHU_MINUTES")))
+                .isInstanceOfSatisfying(BizException.class,
+                        e -> assertThat(e.getErrorCode()).isEqualTo(ErrorCode.FEISHU_API_ERROR.getCode()));
+
+        verify(segmentMapper, never()).insertSegment(any());
+        verify(transcriptionMapper, never()).markCompleted(anyLong(), anyLong(), anyString(), anyLong(), anyString());
+        verify(transcriptionMapper).markFailed(eq(TRANSCRIPTION_ID), eq(TENANT_ID), anyString());
+        verify(meetingMapper).updateStatus(eq(MEETING_ID), eq(TENANT_ID), eq("FAILED"), anyString());
+    }
+
+    @Test
+    void feishuMinutesEmptyTranscriptFailsInsteadOfFakingSuccess() {
+        when(meetingMapper.selectActive(MEETING_ID, TENANT_ID)).thenReturn(meeting());
+        when(transcriptionMapper.selectById(TRANSCRIPTION_ID))
+                .thenReturn(transcriptionFromMinutes("PENDING", "mt_empty"));
+        when(feishuMinutesPort.getTranscript("mt_empty"))
+                .thenReturn(new Transcript("tr_empty", "zh", 0L, List.of()));
+
+        assertThatThrownBy(() -> handler.handle(context("FEISHU_MINUTES")))
+                .isInstanceOfSatisfying(BizException.class,
+                        e -> assertThat(e.getErrorCode()).isEqualTo(ErrorCode.FEISHU_API_ERROR.getCode()));
+
+        verify(segmentMapper, never()).insertSegment(any());
+        verify(transcriptionMapper).markFailed(eq(TRANSCRIPTION_ID), eq(TENANT_ID), anyString());
+        verify(meetingMapper).updateStatus(eq(MEETING_ID), eq(TENANT_ID), eq("FAILED"), anyString());
     }
 }
