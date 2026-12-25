@@ -1,0 +1,295 @@
+package com.yushou.api.modules.common.config;
+
+import com.baomidou.mybatisplus.core.toolkit.Wrappers;
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.yushou.api.audit.service.AuditService;
+import com.yushou.api.framework.auth.AuthContext;
+import com.yushou.api.modules.common.port.AuditPort;
+import com.yushou.api.modules.common.port.ConfirmationPort;
+import com.yushou.api.modules.common.port.FileServicePort;
+import com.yushou.api.modules.common.port.TaskPort;
+import com.yushou.api.modules.common.port.UserDirectoryPort;
+import com.yushou.api.task.service.TaskExecutionService;
+import com.yushou.api.util.SnowflakeIdGenerator;
+import com.yushou.common.api.ErrorCode;
+import com.yushou.common.exception.BizException;
+import com.yushou.mapper.AppUserMapper;
+import com.yushou.mapper.ConfirmationCommandMapper;
+import com.yushou.mapper.FileObjectMapper;
+import com.yushou.mapper.UserIdentityMapper;
+import com.yushou.model.entity.AppUser;
+import com.yushou.model.entity.FileObject;
+import com.yushou.model.entity.Task;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.util.StringUtils;
+
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+
+/**
+ * B3 端口（{@code modules/common/port}）的真实适配：B3 模块只依赖端口接口，
+ * 这里把已有主线的用户/文件/审计/任务服务与确认单写入接到端口上。
+ *
+ * <p>Step 1 时这些端口的开发占位由 {@link B3PortStubAutoConfiguration} 提供，
+ * 占位 Bean 均带 {@code @ConditionalOnMissingBean}，因此本配置注册真实 Bean 后占位自动失效。
+ * 飞书相关端口（16.2）仍使用占位，等工具网关就绪后再接入。</p>
+ */
+@Configuration
+public class B3PortAdapters {
+
+    // ===================== B1 用户目录 =====================
+
+    @Bean
+    public UserDirectoryPort userDirectoryPort(AppUserMapper appUserMapper, UserIdentityMapper identityMapper) {
+        return new UserDirectoryPort() {
+            @Override
+            public Optional<UserInfo> findById(String tenantId, String userId) {
+                AppUser user = loadUser(tenantId, userId);
+                return user == null ? Optional.empty() : Optional.of(toUserInfo(user));
+            }
+
+            @Override
+            public List<UserInfo> findByIds(String tenantId, Collection<String> userIds) {
+                if (userIds == null || userIds.isEmpty()) {
+                    return List.of();
+                }
+                Long tenant = parseLongOrNull(tenantId);
+                if (tenant == null) {
+                    return List.of();
+                }
+                Set<Long> ids = new LinkedHashSet<>();
+                for (String raw : userIds) {
+                    Long id = parseLongOrNull(raw);
+                    if (id != null) {
+                        ids.add(id);
+                    }
+                }
+                if (ids.isEmpty()) {
+                    return List.of();
+                }
+                List<AppUser> users = appUserMapper.selectBatchIds(ids);
+                List<UserInfo> result = new ArrayList<>();
+                for (AppUser user : users == null ? List.<AppUser>of() : users) {
+                    if (user != null && tenant.equals(user.getTenantId())) {
+                        result.add(toUserInfo(user));
+                    }
+                }
+                return result;
+            }
+
+            @Override
+            public Optional<UserDirectoryPort.UserIdentity> findByFeishuIdentity(String openId, String feishuUserId) {
+                com.yushou.model.entity.UserIdentity identity = null;
+                if (StringUtils.hasText(openId)) {
+                    identity = identityMapper.selectOne(Wrappers.<com.yushou.model.entity.UserIdentity>lambdaQuery()
+                            .eq(com.yushou.model.entity.UserIdentity::getOpenId, openId.trim()).last("LIMIT 1"));
+                }
+                if (identity == null && StringUtils.hasText(feishuUserId)) {
+                    identity = identityMapper.selectOne(Wrappers.<com.yushou.model.entity.UserIdentity>lambdaQuery()
+                            .eq(com.yushou.model.entity.UserIdentity::getUnionId, feishuUserId.trim()).last("LIMIT 1"));
+                }
+                if (identity == null || identity.getUserId() == null) {
+                    return Optional.empty();
+                }
+                AppUser user = appUserMapper.selectById(identity.getUserId());
+                if (user == null || user.getTenantId() == null
+                        || (identity.getTenantId() != null && !identity.getTenantId().equals(user.getTenantId()))) {
+                    return Optional.empty();
+                }
+                return Optional.of(new UserDirectoryPort.UserIdentity(String.valueOf(user.getId()),
+                        String.valueOf(user.getTenantId()),
+                        nullToEmpty(user.getName()), nullToEmpty(user.getEmail())));
+            }
+
+            private AppUser loadUser(String tenantId, String userId) {
+                Long tenant = parseLongOrNull(tenantId);
+                Long id = parseLongOrNull(userId);
+                if (tenant == null || id == null) {
+                    return null;
+                }
+                AppUser user = appUserMapper.selectById(id);
+                if (user == null || !tenant.equals(user.getTenantId())) {
+                    return null;
+                }
+                return user;
+            }
+
+            private UserInfo toUserInfo(AppUser user) {
+                return new UserInfo(String.valueOf(user.getId()), String.valueOf(user.getTenantId()),
+                        nullToEmpty(user.getName()), nullToEmpty(user.getEmail()),
+                        user.getDeptId() == null ? "" : String.valueOf(user.getDeptId()),
+                        nullToEmpty(user.getStatus()));
+            }
+        };
+    }
+
+    // ===================== B1 文件服务 =====================
+
+    @Bean
+    public FileServicePort fileServicePort(FileObjectMapper fileObjectMapper) {
+        return (tenantId, fileId) -> {
+            Long tenant = parseLongOrNull(tenantId);
+            Long id = parseLongOrNull(fileId);
+            if (tenant == null || id == null) {
+                return Optional.empty();
+            }
+            FileObject file = fileObjectMapper.selectActive(id, tenant);
+            if (file == null) {
+                return Optional.empty();
+            }
+            return Optional.of(new FileServicePort.FileMeta(String.valueOf(file.getId()), nullToEmpty(file.getName()),
+                    nullToEmpty(file.getMimeType()), file.getSizeBytes() == null ? 0L : file.getSizeBytes(),
+                    nullToEmpty(file.getStatus()), nullToEmpty(file.getBizType())));
+        };
+    }
+
+    // ===================== B1/B2 审计 =====================
+
+    @Bean
+    public AuditPort auditPort(AuditService auditService) {
+        return event -> {
+            if (event == null) {
+                return;
+            }
+            Long tenantId = parseLongOrNull(event.tenantId());
+            Long actorId = parseLongOrNull(event.actorId());
+            String digest = StringUtils.hasText(event.detail()) ? event.detail() : event.result();
+            auditService.record(AuthContext.get(), tenantId == null ? 0L : tenantId,
+                    actorId == null ? 0L : actorId, event.action(), event.resourceType(),
+                    event.resourceId(), digest);
+        };
+    }
+
+    // ===================== M2 任务编排 =====================
+
+    @Bean
+    public TaskPort taskPort(TaskExecutionService taskExecutionService, ObjectMapper objectMapper) {
+        return new TaskPort() {
+            @Override
+            public TaskCreated createTask(CreateTaskCommand command) {
+                if (command == null) {
+                    throw new BizException(ErrorCode.PARAM_MISSING, "task command is required");
+                }
+                Long tenantId = parseLongOrNull(command.tenantId());
+                Long userId = parseLongOrNull(command.userId());
+                if (tenantId == null || userId == null) {
+                    throw new BizException(ErrorCode.PARAM_INVALID, "task command requires numeric tenantId/userId");
+                }
+                String scene = StringUtils.hasText(command.scene()) ? command.scene() : "GENERAL";
+                String title = truncate(command.title() == null ? "" : command.title(), 128);
+                Map<String, Object> input = command.input() == null ? Map.of() : command.input();
+                long taskId = taskExecutionService.createTask(tenantId, userId, scene, title,
+                        null, null, input, null);
+                return new TaskCreated(String.valueOf(taskId), "CREATED");
+            }
+
+            @Override
+            public TaskInfo getTask(String taskId) {
+                Long id = parseLongOrNull(taskId);
+                if (id == null) {
+                    throw new BizException(ErrorCode.PARAM_INVALID, "invalid taskId: " + taskId);
+                }
+                Long tenantId = parseLongOrNull(AuthContext.tenantId());
+                Task task = tenantId == null ? null : taskExecutionService.findTask(id, tenantId);
+                if (task == null) {
+                    throw new BizException(ErrorCode.NOT_FOUND, "task not found: " + taskId);
+                }
+                Map<String, Object> refs = parseJsonMap(objectMapper, task.getOutputRefs());
+                Map<String, Object> error = parseJsonMap(objectMapper, task.getError());
+                String errorCode = error.get("errorCode") == null ? "" : String.valueOf(error.get("errorCode"));
+                String errorMessage = error.get("errorMessage") == null ? "" : String.valueOf(error.get("errorMessage"));
+                return new TaskInfo(String.valueOf(task.getId()), nullToEmpty(task.getScene()),
+                        nullToEmpty(task.getStatus()), nullToEmpty(task.getResultSummary()),
+                        refs, errorCode, errorMessage);
+            }
+        };
+    }
+
+    // ===================== M2 确认服务 =====================
+
+    @Bean
+    public ConfirmationPort confirmationPort(ConfirmationCommandMapper commandMapper, ObjectMapper objectMapper) {
+        return command -> {
+            if (command == null) {
+                throw new BizException(ErrorCode.PARAM_MISSING, "confirmation command is required");
+            }
+            Long tenantId = parseLongOrNull(command.tenantId());
+            Long requestedBy = parseLongOrNull(command.requestedBy());
+            if (tenantId == null || requestedBy == null) {
+                throw new BizException(ErrorCode.PARAM_INVALID,
+                        "confirmation command requires numeric tenantId/requestedBy");
+            }
+            Map<String, Object> payload = new LinkedHashMap<>();
+            if (command.payload() != null) {
+                payload.putAll(command.payload());
+            }
+            // 主线 ConfirmationService 从 payload.editableFields 读取可修改字段白名单（MODIFY 决策校验用）
+            if (command.editableFields() != null && !command.editableFields().isEmpty()) {
+                payload.put("editableFields", new ArrayList<>(command.editableFields()));
+            }
+            String payloadJson;
+            try {
+                payloadJson = objectMapper.writeValueAsString(payload);
+            } catch (Exception e) {
+                throw new BizException(ErrorCode.PARAM_INVALID, "confirmation payload is not serializable");
+            }
+            OffsetDateTime expiresAt = command.expiresAt() != null
+                    ? command.expiresAt() : OffsetDateTime.now(ZoneOffset.UTC).plusHours(24);
+            long id = SnowflakeIdGenerator.nextId();
+            String riskLevel = command.riskLevel() == null ? "MEDIUM" : command.riskLevel().name();
+            commandMapper.insertPending(id, tenantId, command.confirmationType().name(),
+                    parseLongOrNull(command.taskId()), parseLongOrNull(command.stepId()), requestedBy,
+                    truncate(command.title() == null ? "" : command.title(), 128),
+                    truncate(command.summary() == null ? "" : command.summary(), 300),
+                    payloadJson, riskLevel, expiresAt);
+            return new ConfirmationPort.CreatedConfirmation(String.valueOf(id), "PENDING", expiresAt);
+        };
+    }
+
+    // ===================== helpers =====================
+
+    private static Long parseLongOrNull(String raw) {
+        if (!StringUtils.hasText(raw)) {
+            return null;
+        }
+        try {
+            return Long.parseLong(raw.trim());
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
+    private static String nullToEmpty(String value) {
+        return value == null ? "" : value;
+    }
+
+    private static String truncate(String value, int max) {
+        if (value == null) {
+            return "";
+        }
+        return value.length() <= max ? value : value.substring(0, max);
+    }
+
+    private static Map<String, Object> parseJsonMap(ObjectMapper objectMapper, String json) {
+        if (!StringUtils.hasText(json)) {
+            return new LinkedHashMap<>();
+        }
+        try {
+            Map<String, Object> map = objectMapper.readValue(json, new TypeReference<Map<String, Object>>() {
+            });
+            return map == null ? new LinkedHashMap<>() : new LinkedHashMap<>(map);
+        } catch (Exception e) {
+            return new LinkedHashMap<>();
+        }
+    }
+}
