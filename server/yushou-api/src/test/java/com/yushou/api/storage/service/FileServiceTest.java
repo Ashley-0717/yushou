@@ -3,6 +3,8 @@ package com.yushou.api.storage.service;
 import com.yushou.api.framework.auth.AuthContext;
 import com.yushou.api.framework.auth.UserPrincipal;
 import com.yushou.api.storage.config.StorageProperties;
+import com.yushou.api.storage.security.FileSecurityScanner;
+import com.yushou.api.storage.support.FileAccessChecker;
 import com.yushou.api.storage.dto.DownloadUrlResponse;
 import com.yushou.api.storage.dto.FileMetaResponse;
 import com.yushou.model.entity.FileObject;

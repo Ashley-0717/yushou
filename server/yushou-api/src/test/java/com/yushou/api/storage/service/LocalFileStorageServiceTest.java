@@ -1,6 +1,7 @@
 package com.yushou.api.storage.service;
 
 import com.yushou.api.storage.config.StorageProperties;
+import com.yushou.api.storage.service.impl.LocalFileStorageService;
 import com.yushou.common.exception.BizException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;

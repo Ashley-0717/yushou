@@ -1,8 +1,9 @@
-package com.yushou.api.document.service;
+package com.yushou.api.document.parser;
 
-import com.yushou.api.document.service.ParseModels.ParseBlock;
-import com.yushou.api.document.service.ParseModels.ParseOutcome;
-import com.yushou.api.document.service.ParseModels.ParseWarning;
+import com.yushou.api.document.exception.DocumentParseException;
+import com.yushou.api.document.model.ParseModels.ParseBlock;
+import com.yushou.api.document.model.ParseModels.ParseOutcome;
+import com.yushou.api.document.model.ParseModels.ParseWarning;
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.text.PDFTextStripper;
 import org.apache.poi.hslf.usermodel.HSLFShape;

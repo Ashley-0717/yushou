@@ -1,4 +1,4 @@
-package com.yushou.api.document.service;
+package com.yushou.api.document.render;
 
 import com.yushou.common.api.ErrorCode;
 import com.yushou.common.exception.BizException;

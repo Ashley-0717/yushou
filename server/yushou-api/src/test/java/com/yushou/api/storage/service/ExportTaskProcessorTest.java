@@ -2,6 +2,7 @@ package com.yushou.api.storage.service;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.yushou.api.storage.config.StorageProperties;
+import com.yushou.api.storage.render.ExportContentRenderer;
 import com.yushou.model.entity.ExportTask;
 import com.yushou.model.entity.FileObject;
 import com.yushou.mapper.ExportTaskMapper;

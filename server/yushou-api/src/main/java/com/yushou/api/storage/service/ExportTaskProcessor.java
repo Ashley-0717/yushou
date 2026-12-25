@@ -8,6 +8,7 @@ import com.yushou.model.entity.FileObject;
 import com.yushou.mapper.ExportTaskMapper;
 import com.yushou.mapper.FileObjectMapper;
 import com.yushou.api.storage.model.ExportFormat;
+import com.yushou.api.storage.render.ExportContentRenderer;
 import com.yushou.common.api.ErrorCode;
 import com.yushou.common.api.TraceContext;
 import com.yushou.common.exception.BizException;

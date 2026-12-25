@@ -1,4 +1,4 @@
-package com.yushou.api.auth.service;
+package com.yushou.api.auth.provider;
 
 import com.yushou.api.framework.auth.PermissionProvider;
 import com.yushou.api.framework.auth.UserPrincipal;

@@ -1,6 +1,7 @@
-package com.yushou.api.storage.service;
+package com.yushou.api.storage.service.impl;
 
 import com.yushou.api.storage.config.StorageProperties;
+import com.yushou.api.storage.service.FileStorageService;
 import com.yushou.common.api.ErrorCode;
 import com.yushou.common.exception.BizException;
 import lombok.RequiredArgsConstructor;

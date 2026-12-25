@@ -1,19 +1,19 @@
-package com.yushou.api.storage.service;
+package com.yushou.api.storage.support;
 
 import com.yushou.common.api.ErrorCode;
 import com.yushou.common.exception.BizException;
 
 /** 从登录主体解析数值型租户/用户 ID（正式版 JWT 中均为雪花 ID 字符串）。 */
-final class StorageAuthSupport {
+public final class StorageAuthSupport {
 
     private StorageAuthSupport() {
     }
 
-    static long tenantId(String tenantId) {
+    public static long tenantId(String tenantId) {
         return parseId(tenantId, "tenantId");
     }
 
-    static long userId(String userId) {
+    public static long userId(String userId) {
         return parseId(userId, "userId");
     }
 
