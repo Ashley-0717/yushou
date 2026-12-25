@@ -6,6 +6,8 @@ import com.yushou.api.framework.auth.TokenSessionValidator;
 import com.yushou.api.framework.auth.UserPrincipal;
 import com.yushou.api.modules.meeting.dto.MeetingListQuery;
 import com.yushou.api.modules.meeting.service.MeetingService;
+import com.yushou.api.modules.workitem.service.WorkItemService;
+import com.yushou.api.modules.workitem.vo.WorkItemBoardVO;
 import com.yushou.common.api.PageResult;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -29,8 +31,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
- * 完整应用上下文路由冒烟：验证 B3 Controller 在真实 Security/JWT/权限拦截器/幂等切面下可达，
- * 未实现接口返回统一信封 B0201；无令牌 401、缺权限 403、写接口缺 Idempotency-Key 400。
+ * 完整应用上下文路由冒烟：验证 B3 Controller 在真实 Security/JWT/权限拦截器/幂等切面下可达
+ * （Step 5 后 31 条接口均已实现）；无令牌 401、缺权限 403、写接口缺 Idempotency-Key 400。
  */
 // 主线已将 Flyway 默认开启（FLYWAY_ENABLED:true），本冒烟测试不依赖数据库，显式关闭迁移避免连接本地 PG；
 // 飞书回调密钥给测试占位值，避免依赖本机/CI 环境变量，使 webhook 路由断言稳定
@@ -61,6 +63,10 @@ class ModuleRoutingSmokeTest {
     @MockBean
     private MeetingService meetingService;
 
+    // Step 5 后任务协同已为真实实现（会查询数据库），同样桩掉 Service 验证路由与拦截链可达
+    @MockBean
+    private WorkItemService workItemService;
+
     @BeforeEach
     void stubSessionValidator() {
         when(sessionValidator.validate(any(), any())).thenAnswer(invocation -> invocation.getArgument(0));
@@ -72,6 +78,7 @@ class ModuleRoutingSmokeTest {
             MeetingListQuery query = invocation.getArgument(0);
             return PageResult.of(List.of(), 0, query);
         });
+        when(workItemService.board(any())).thenReturn(new WorkItemBoardVO());
     }
 
     private String bearer(String... permissions) {
@@ -111,9 +118,10 @@ class ModuleRoutingSmokeTest {
     @Test
     void getWorkItemBoardWithPermissionReachesBoardHandler() throws Exception {
         mockMvc.perform(get("/api/work_items/board").header("Authorization", bearer("work_item:read")))
-                .andExpect(status().isServiceUnavailable())
-                .andExpect(jsonPath("$.errorCode").value("B0201"))
-                .andExpect(jsonPath("$.errorMessage").value("not implemented yet: 12.3 GET /api/work_items/board"));
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.errorCode").value("00000"))
+                .andExpect(jsonPath("$.data.summary.total").value(0))
+                .andExpect(jsonPath("$.data.columns").isArray());
     }
 
     @Test
