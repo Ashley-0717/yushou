@@ -17,6 +17,8 @@ import org.springframework.data.redis.core.ValueOperations;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
+import java.net.URLDecoder;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -108,5 +110,20 @@ class FeishuAuthControllerTest {
                         .param("code", "feishu-code-1").param("state", "valid-state"))
                 .andExpect(status().isFound())
                 .andExpect(header().string("Location", containsString("login_error")));
+    }
+
+    @Test
+    void loginFailureRedirectsWithChineseUserTip() throws Exception {
+        when(authService.login(any()))
+                .thenThrow(new BizException(ErrorCode.SESSION_EXPIRED,
+                        "user not provisioned in platform",
+                        "账号未开通或已停用，已提交开通申请，请联系管理员"));
+        String location = mockMvc.perform(get("/api/auth/feishu/callback")
+                        .param("code", "feishu-code-1").param("state", "valid-state"))
+                .andExpect(status().isFound())
+                .andReturn().getResponse().getHeader("Location");
+        assertThat(URLDecoder.decode(location, StandardCharsets.UTF_8))
+                .contains("账号未开通或已停用，已提交开通申请，请联系管理员")
+                .doesNotContain("user not provisioned in platform");
     }
 }

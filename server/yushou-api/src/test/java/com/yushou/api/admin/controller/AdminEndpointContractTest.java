@@ -22,6 +22,7 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import java.util.List;
 
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
@@ -31,7 +32,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-/** 第十五章 36 端点的路由与统一信封/二次验证契约回归（接口设计文档 V1.1）。 */
+/** 第十五章 38 端点的路由与统一信封/二次验证契约回归（接口设计文档 V1.2）。 */
 class AdminEndpointContractTest {
 
     private static final String REAUTH = "X-Reauth-Token";
@@ -141,6 +142,20 @@ class AdminEndpointContractTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.userId").value("2002"))
                 .andExpect(jsonPath("$.data.roleCodes[0]").value("EMPLOYEE"));
+        users.perform(get("/api/admin/provision_requests"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data").isArray());
+        users.perform(post("/api/admin/provision_requests/req-1/approve")
+                        .contentType(MediaType.APPLICATION_JSON).content(json()))
+                .andExpect(status().isForbidden()).andExpect(jsonPath("$.errorCode").value("A0340"));
+        AdminDtos.AdminUserVO approved = new AdminDtos.AdminUserVO();
+        approved.setUserId("2003");
+        approved.setName("李艳雪");
+        when(userService.approveProvisionRequest(eq("req-1"), any())).thenReturn(approved);
+        users.perform(post("/api/admin/provision_requests/req-1/approve").header(REAUTH, TOKEN)
+                        .contentType(MediaType.APPLICATION_JSON).content(json()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.userId").value("2003"));
         users.perform(post("/api/admin/organization_syncs").contentType(MediaType.APPLICATION_JSON).content(json()))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.errorCode").value("00000"));
         users.perform(get("/api/admin/departments"))
