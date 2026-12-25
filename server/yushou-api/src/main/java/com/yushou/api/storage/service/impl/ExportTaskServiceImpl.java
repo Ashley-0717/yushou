@@ -1,5 +1,7 @@
-package com.yushou.api.storage.service;
+package com.yushou.api.storage.service.impl;
 
+import com.yushou.api.storage.service.ExportTaskService;
+import com.yushou.api.storage.service.FileStorageService;
 import com.baomidou.mybatisplus.core.toolkit.IdWorker;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.yushou.api.storage.config.StorageProperties;
@@ -36,7 +38,7 @@ import java.util.Map;
 @Slf4j
 @Service
 @RequiredArgsConstructor
-public class ExportTaskProcessor {
+public class ExportTaskServiceImpl implements ExportTaskService {
 
     private static final DateTimeFormatter MONTH_FORMATTER = DateTimeFormatter.ofPattern("yyyyMM");
 
@@ -48,6 +50,7 @@ public class ExportTaskProcessor {
     private final ObjectMapper objectMapper;
 
     /** 异步入口：手工传递 traceId 到工作线程（接口设计文档 2.13）。 */
+    @Override
     @Async("exportExecutor")
     public void processAsync(Long exportId, String traceId) {
         if (traceId != null && !traceId.isBlank()) {
@@ -61,6 +64,7 @@ public class ExportTaskProcessor {
     }
 
     /** 可同步调用的执行逻辑，便于单元测试与补偿任务复用。 */
+    @Override
     public void process(Long exportId) {
         ExportTask task = exportTaskMapper.selectById(exportId);
         if (task == null || !"PENDING".equals(task.getStatus())) {

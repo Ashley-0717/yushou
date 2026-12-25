@@ -9,7 +9,7 @@ import org.springframework.web.multipart.MultipartFile;
 
 /**
  * 第八章文档处理：8.1 上传、8.2 我的文档、8.3 详情、8.4 删除（创建待确认单）、8.5 解析结果。
- * 上传落 MinIO + file_object + document 后，事务提交再异步触发解析（见 {@link DocumentParseService}）。
+ * 上传落 MinIO + file_object + document 后，事务提交再异步触发解析（见 DocumentParseService）。
  */
 public interface DocumentService {
 

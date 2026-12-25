@@ -1,7 +1,7 @@
 package com.yushou.api.storage.service;
 
 import com.yushou.api.storage.config.StorageProperties;
-import com.yushou.api.storage.service.impl.LocalFileStorageService;
+import com.yushou.api.storage.service.impl.LocalFileStorageServiceImpl;
 import com.yushou.common.exception.BizException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -23,7 +23,7 @@ class LocalFileStorageServiceTest {
     @TempDir
     Path tempDir;
 
-    private LocalFileStorageService service;
+    private LocalFileStorageServiceImpl service;
 
     @BeforeEach
     void setUp() {
@@ -31,7 +31,7 @@ class LocalFileStorageServiceTest {
         properties.setRoot(tempDir.toString());
         properties.setSignSecret("test-sign-secret");
         properties.setDownloadBaseUrl("https://yushou.example.com");
-        service = new LocalFileStorageService(properties);
+        service = new LocalFileStorageServiceImpl(properties);
     }
 
     @Test

@@ -3,6 +3,7 @@ package com.yushou.api.storage.service;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.yushou.api.storage.config.StorageProperties;
 import com.yushou.api.storage.render.ExportContentRenderer;
+import com.yushou.api.storage.service.impl.ExportTaskServiceImpl;
 import com.yushou.model.entity.ExportTask;
 import com.yushou.model.entity.FileObject;
 import com.yushou.mapper.ExportTaskMapper;
@@ -28,14 +29,14 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
-class ExportTaskProcessorTest {
+class ExportTaskServiceTest {
 
     private ExportTaskMapper taskMapper;
     private FileObjectMapper fileMapper;
     private FileStorageService storage;
     private ExportContentRenderer renderer;
     private StorageProperties properties;
-    private ExportTaskProcessor processor;
+    private ExportTaskService processor;
 
     @BeforeEach
     void setUp() {
@@ -45,7 +46,7 @@ class ExportTaskProcessorTest {
         renderer = mock(ExportContentRenderer.class);
         properties = new StorageProperties();
         properties.setBucket("yushou-prod");
-        processor = new ExportTaskProcessor(taskMapper, fileMapper, storage, renderer, properties, new ObjectMapper());
+        processor = new ExportTaskServiceImpl(taskMapper, fileMapper, storage, renderer, properties, new ObjectMapper());
     }
 
     private ExportTask pendingTask() {

@@ -8,6 +8,7 @@ import com.yushou.api.storage.config.StorageProperties;
 import com.yushou.api.storage.dto.ExportCreateRequest;
 import com.yushou.api.storage.dto.ExportCreateResponse;
 import com.yushou.api.storage.dto.ExportTaskResponse;
+import com.yushou.api.storage.service.impl.ExportServiceImpl;
 import com.yushou.model.entity.ExportTask;
 import com.yushou.model.entity.FileObject;
 import com.yushou.mapper.ExportTaskMapper;
@@ -46,7 +47,7 @@ class ExportServiceTest {
     private ExportTaskMapper taskMapper;
     private FileObjectMapper fileMapper;
     private FileStorageService storage;
-    private ExportTaskProcessor processor;
+    private ExportTaskService processor;
     private StorageProperties properties;
     private ObjectMapper objectMapper;
     @SuppressWarnings("unchecked")
@@ -59,12 +60,12 @@ class ExportServiceTest {
         taskMapper = mock(ExportTaskMapper.class);
         fileMapper = mock(FileObjectMapper.class);
         storage = mock(FileStorageService.class);
-        processor = mock(ExportTaskProcessor.class);
+        processor = mock(ExportTaskService.class);
         permissionProvider = mock(ObjectProvider.class);
         properties = new StorageProperties();
         properties.setDownloadUrlTtlSeconds(600);
         objectMapper = new ObjectMapper();
-        service = new ExportService(taskMapper, fileMapper, storage, processor, properties, objectMapper,
+        service = new ExportServiceImpl(taskMapper, fileMapper, storage, processor, properties, objectMapper,
                 permissionProvider);
         login(Set.of("meeting:read", "task:read", "document:read", "work_item:read", "audit:export"));
     }

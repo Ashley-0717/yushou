@@ -28,12 +28,12 @@ import java.util.concurrent.TimeUnit;
 @Slf4j
 @Service
 @ConditionalOnProperty(name = "yushou.storage.type", havingValue = "minio")
-public class MinioFileStorageService implements FileStorageService {
+public class MinioFileStorageServiceImpl implements FileStorageService {
 
     private final StorageProperties properties;
     private final MinioClient client;
 
-    public MinioFileStorageService(StorageProperties properties) {
+    public MinioFileStorageServiceImpl(StorageProperties properties) {
         this.properties = properties;
         this.client = buildClient(properties);
     }

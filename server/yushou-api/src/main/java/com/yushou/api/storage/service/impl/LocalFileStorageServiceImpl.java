@@ -34,7 +34,7 @@ import java.util.HexFormat;
 @RequiredArgsConstructor
 @org.springframework.boot.autoconfigure.condition.ConditionalOnProperty(
         name = "yushou.storage.type", havingValue = "local", matchIfMissing = true)
-public class LocalFileStorageService implements FileStorageService {
+public class LocalFileStorageServiceImpl implements FileStorageService {
 
     private final StorageProperties properties;
 
