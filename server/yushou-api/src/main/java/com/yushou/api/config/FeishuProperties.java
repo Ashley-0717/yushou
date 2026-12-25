@@ -55,4 +55,15 @@ public class FeishuProperties {
      * 16.1 群聊消息授权群 ID 白名单（逗号分隔的 chat_id，oc_xxx）；为空表示不处理任何群聊消息。
      */
     private String authorizedGroupIds = "";
+
+    /**
+     * 6.1 飞书开放平台 API 根地址（默认 https://open.feishu.cn；本地 HTTP 桩测试时通过配置覆盖）。
+     */
+    private String apiBaseUrl = "https://open.feishu.cn";
+
+    /**
+     * 6.1 真实日历适配器创建/更新/取消日程所用日历 ID（应用需为该日历协作者）；
+     * 为空时真实日历写操作直接失败 C0201，不猜测用户主日历。
+     */
+    private String calendarId = "";
 }

@@ -112,6 +112,10 @@ yushou:
     mock-enabled: ${FEISHU_MOCK_ENABLED:false}
     # 16.1 群聊消息授权群白名单（逗号分隔 oc_xxx）；为空时不处理任何群聊消息
     authorized-group-ids: ${FEISHU_AUTHORIZED_GROUP_IDS:}
+    # 6.1 飞书开放平台 API 根地址（默认开放平台；本地桩测试可覆盖）
+    api-base-url: ${FEISHU_API_BASE_URL:https://open.feishu.cn}
+    # 6.1 日历适配器使用的日历 ID（应用为协作者）；为空时真实日历写操作返回 C0201
+    calendar-id: ${FEISHU_CALENDAR_ID:}
   qwen:
     api-key: ${QWEN_API_KEY:}
     base-url: ${QWEN_BASE_URL:https://dashscope.aliyuncs.com/compatible-mode/v1}
