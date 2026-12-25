@@ -249,4 +249,40 @@ class JwtAuthFilterTest {
         mockMvc.perform(get("/api/test/secured").header("Authorization", "Bearer " + token))
                 .andExpect(status().isOk());
     }
+
+    /** TC-05-022：enforce=false 时携带非法令牌也不得放行到业务层（否则会误报 A0201），必须在入口返回 A0202。 */
+    @Test
+    void nonEnforcedModeStillRejectsMalformedTokenWithA0202() throws Exception {
+        authProperties.setEnforce(false);
+        buildMvc(null);
+        mockMvc.perform(get("/api/test/me").header("Authorization", "Bearer not.a.jwt"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(header().exists("X-Trace-Id"))
+                .andExpect(jsonPath("$.errorCode").value("A0202"))
+                .andExpect(jsonPath("$.traceId").isNotEmpty());
+        assertThat(AuthContext.get()).isNull();
+    }
+
+    /** enforce=false 时携带过期令牌同样在入口返回 A0201，与 enforce=true 行为一致。 */
+    @Test
+    void nonEnforcedModeStillRejectsExpiredTokenWithA0201() throws Exception {
+        authProperties.setEnforce(false);
+        buildMvc(null);
+        JwtService expiredIssuer = new JwtServiceImpl(SECRET, -1);
+        String expired = expiredIssuer.issue("1001", Map.of("tenantId", "100100"));
+        mockMvc.perform(get("/api/test/me").header("Authorization", "Bearer " + expired))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.errorCode").value("A0201"));
+        assertThat(AuthContext.get()).isNull();
+    }
+
+    /** enforce=false 时白名单路径仍忽略残留的坏令牌，保证登录/刷新不被旧令牌阻断。 */
+    @Test
+    void nonEnforcedModePublicPathIgnoresBadToken() throws Exception {
+        authProperties.setEnforce(false);
+        buildMvc(null);
+        mockMvc.perform(get("/api/auth/feishu/ping").header("Authorization", "Bearer bad-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data").value("pong"));
+    }
 }

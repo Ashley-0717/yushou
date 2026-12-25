@@ -32,7 +32,8 @@ import java.util.Set;
  * <ul>
  *   <li>解析 Authorization: Bearer &lt;accessToken&gt;，把 JWT Claims 转为 {@link UserPrincipal} 写入 {@link AuthContext}；</li>
  *   <li>校验 X-Tenant-Id：与 JWT 中 tenantId 不一致直接 A0303（403）；</li>
- *   <li>enforce=false 时仅解析不拦截（过渡兼容），enforce=true 时非白名单接口缺少有效令牌返回 A0201/A0202；</li>
+ *   <li>enforce=false 时仅解析不拦截（过渡兼容）：未携带令牌放行；携带但无效/过期的令牌在非白名单接口仍按 A0201/A0202 拒绝；
+ *       enforce=true 时非白名单接口缺少有效令牌返回 A0201/A0202；</li>
  *   <li>若容器中注册了 {@link TokenSessionValidator}（认证章节实现），进一步校验 jti 黑名单、sessionVersion、
  *       用户/租户状态，失效返回 A0230；</li>
  *   <li>不处理 /api/webhooks/**（外部回调由飞书验签负责）。</li>
@@ -97,7 +98,7 @@ public class JwtAuthFilter extends OncePerRequestFilter {
                         }
                         AuthContext.set(principal);
                     } catch (ExpiredJwtException e) {
-                        if (properties.isEnforce() && !publicPath) {
+                        if (!publicPath) {
                             FilterErrors.write(objectMapper, response, ErrorCode.UNAUTHENTICATED,
                                     "access token expired");
                             return;
@@ -108,7 +109,7 @@ public class JwtAuthFilter extends OncePerRequestFilter {
                             return;
                         }
                     } catch (JwtException | IllegalArgumentException e) {
-                        if (properties.isEnforce() && !publicPath) {
+                        if (!publicPath) {
                             FilterErrors.write(objectMapper, response, ErrorCode.INVALID_TOKEN,
                                     "invalid access token");
                             return;
