@@ -11,6 +11,8 @@ import com.yushou.mapper.DepartmentMapper;
 import com.yushou.mapper.OrganizationSyncJobMapper;
 import com.yushou.mapper.PermissionMapper;
 import com.yushou.mapper.RoleMapper;
+import com.yushou.mapper.TenantMapper;
+import com.yushou.mapper.UserIdentityMapper;
 import com.yushou.mapper.UserRoleMapper;
 import com.yushou.api.admin.support.AdminAuditRecorder;
 import com.yushou.api.admin.support.AdminAuthSupport;
@@ -29,12 +31,19 @@ import com.yushou.model.entity.Department;
 import com.yushou.model.entity.OrganizationSyncJob;
 import com.yushou.model.entity.Permission;
 import com.yushou.model.entity.Role;
+import com.yushou.model.entity.Tenant;
+import com.yushou.model.entity.UserIdentity;
 import com.yushou.model.entity.UserRole;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.util.StringUtils;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.util.HexFormat;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -55,7 +64,115 @@ public class AdminUserServiceImpl implements AdminUserService {
     private final UserRoleMapper userRoleMapper;
     private final PermissionMapper permissionMapper;
     private final OrganizationSyncJobMapper syncJobMapper;
+    private final UserIdentityMapper identityMapper;
+    private final TenantMapper tenantMapper;
     private final AdminAuditRecorder audit;
+
+    /** 15.2 受控开通成员并绑定飞书身份（接口设计文档 V1.1）。 */
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public AdminDtos.AdminUserVO provision(AdminRequests.UserProvisionRequest request) {
+        if (request == null) {
+            throw BizException.paramMissing("request body is required");
+        }
+        if (!StringUtils.hasText(request.getName())) {
+            throw BizException.paramMissing("name is required");
+        }
+        if (!StringUtils.hasText(request.getOpenId())) {
+            throw BizException.paramMissing("openId is required");
+        }
+        long tenantId = AdminAuthSupport.tenantId();
+        Tenant tenant = tenantMapper.selectById(tenantId);
+        if (tenant == null || !"ACTIVE".equals(tenant.getStatus())) {
+            throw BizException.notFound("tenant not found or inactive: " + tenantId);
+        }
+        String openId = request.getOpenId().trim();
+        String unionId = request.getUnionId() == null ? "" : request.getUnionId().trim();
+        if (identityMapper.selectOne(new LambdaQueryWrapper<UserIdentity>()
+                .eq(UserIdentity::getTenantId, tenantId)
+                .eq(UserIdentity::getProvider, "FEISHU")
+                .eq(UserIdentity::getOpenId, openId)
+                .last("LIMIT 1")) != null) {
+            throw BizException.idempotencyConflict("feishu openId already bound");
+        }
+        if (StringUtils.hasText(unionId) && identityMapper.selectOne(new LambdaQueryWrapper<UserIdentity>()
+                .eq(UserIdentity::getTenantId, tenantId)
+                .eq(UserIdentity::getProvider, "FEISHU")
+                .eq(UserIdentity::getUnionId, unionId)
+                .last("LIMIT 1")) != null) {
+            throw BizException.idempotencyConflict("feishu unionId already bound");
+        }
+        Long deptId = null;
+        if (StringUtils.hasText(request.getDeptId())) {
+            long parsedDeptId = AdminIds.require(request.getDeptId(), "deptId");
+            Department dept = departmentMapper.selectById(parsedDeptId);
+            if (dept == null || !java.util.Objects.equals(dept.getTenantId(), tenantId)) {
+                throw BizException.notFound("department not found: " + parsedDeptId);
+            }
+            deptId = parsedDeptId;
+        }
+        Map<Long, Role> roles = roleMap(tenantId);
+        List<Long> roleIds = new ArrayList<>();
+        if (request.getRoleIds() == null || request.getRoleIds().isEmpty()) {
+            Role employee = roles.values().stream()
+                    .filter(r -> "EMPLOYEE".equals(r.getCode())).findFirst()
+                    .orElseThrow(() -> BizException.notFound("default role EMPLOYEE not found"));
+            roleIds.add(employee.getId());
+        } else {
+            for (String rid : request.getRoleIds()) {
+                long parsed = AdminIds.require(rid, "roleId");
+                if (!roles.containsKey(parsed)) {
+                    throw BizException.notFound("unknown roleId: " + rid);
+                }
+                if (!roleIds.contains(parsed)) {
+                    roleIds.add(parsed);
+                }
+            }
+        }
+        OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
+        AppUser user = new AppUser();
+        user.setId(IdWorker.getId());
+        user.setTenantId(tenantId);
+        user.setDeptId(deptId);
+        user.setName(request.getName().trim());
+        user.setEmail(request.getEmail() == null ? "" : request.getEmail().trim());
+        user.setStatus("ACTIVE");
+        user.setSessionVersion(0);
+        user.setCreatedAt(now);
+        user.setUpdatedAt(now);
+        appUserMapper.insert(user);
+
+        UserIdentity identity = new UserIdentity();
+        identity.setId(IdWorker.getId());
+        identity.setTenantId(tenantId);
+        identity.setUserId(user.getId());
+        identity.setProvider("FEISHU");
+        identity.setOpenId(openId);
+        identity.setUnionId(unionId);
+        identity.setCreatedAt(now);
+        identity.setUpdatedAt(now);
+        identityMapper.insert(identity);
+
+        for (Long roleId : roleIds) {
+            UserRole ur = new UserRole();
+            ur.setTenantId(tenantId);
+            ur.setUserId(user.getId());
+            ur.setRoleId(roleId);
+            ur.setCreatedAt(now);
+            userRoleMapper.insert(ur);
+        }
+        audit.record("USER_PROVISION", "app_user", String.valueOf(user.getId()), sha256(openId));
+        return toUserVO(user, deptNames(tenantId), roles, Map.of(user.getId(), roleIds));
+    }
+
+    private static String sha256(String value) {
+        try {
+            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
+                    .digest(value.getBytes(StandardCharsets.UTF_8)));
+        } catch (Exception e) {
+            return "";
+        }
+    }
 
     /** 15.2 组织同步：登记异步任务，实际飞书通讯录拉取由 B3 集成层消费。 */
     @Override

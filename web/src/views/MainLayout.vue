@@ -24,6 +24,7 @@ const sceneMenus = [
 const pageTitle = computed(() => (route.meta.title as string) || '工作台')
 const userName = ref(localStorage.getItem('yushou_user') || '')
 const avatarChar = computed(() => (userName.value ? userName.value.slice(0, 1) : '?'))
+const canManageUsers = ref(false)
 const live = ref(false)
 
 const notifOpen = ref(false)
@@ -54,6 +55,9 @@ async function loadMe() {
       userName.value = name
       localStorage.setItem('yushou_user', name)
     }
+    const roles: string[] = me?.user?.roles || []
+    const permissions: string[] = me?.user?.permissions || []
+    canManageUsers.value = roles.includes('PLATFORM_ADMIN') || permissions.includes('admin:user:write')
     live.value = true
   } catch {
     live.value = false
@@ -161,6 +165,16 @@ onBeforeUnmount(() => document.removeEventListener('click', closePanels))
         >
           <span class="ico">{{ m.ico }}</span>{{ m.label }}
         </div>
+        <template v-if="canManageUsers">
+          <div class="nav-group">管理后台</div>
+          <div
+            class="nav-item"
+            :class="{ active: isActive('/admin/users') }"
+            @click="go('/admin/users')"
+          >
+            <span class="ico">👥</span>成员开通
+          </div>
+        </template>
       </nav>
       <div class="user-card">
         <div class="avatar">{{ avatarChar }}</div>
