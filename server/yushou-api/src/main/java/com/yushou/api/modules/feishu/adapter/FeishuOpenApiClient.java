@@ -80,6 +80,88 @@ public class FeishuOpenApiClient {
         return execute("DELETE", path, query, body);
     }
 
+    /**
+     * multipart/form-data 上传（云文档 upload_all 等）：{@code fields} 为普通表单字段，文件字段名
+     * {@code fileFieldName}、文件名 {@code fileName}、内容 {@code fileBytes}；鉴权、错误映射与 JSON 接口一致。
+     */
+    public JsonNode postMultipart(String path, Map<String, String> fields, String fileFieldName,
+                                  String fileName, byte[] fileBytes) {
+        String boundary = "----YushouFeishuBoundary" + java.util.UUID.randomUUID().toString().replace("-", "");
+        byte[] payload = buildMultipart(boundary, fields, fileFieldName, fileName, fileBytes);
+        for (int attempt = 0; ; attempt++) {
+            String token = tokenProvider.getTenantAccessToken();
+            HttpRequest request = HttpRequest.newBuilder(buildUri(path, null))
+                    .timeout(writeTimeout)
+                    .header("Authorization", "Bearer " + token)
+                    .header("Accept", "application/json; charset=utf-8")
+                    .header("Content-Type", "multipart/form-data; boundary=" + boundary)
+                    .POST(HttpRequest.BodyPublishers.ofByteArray(payload))
+                    .build();
+            HttpResponse<String> response;
+            try {
+                response = httpClient.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new BizException(ErrorCode.FEISHU_API_ERROR, "feishu api interrupted: POST");
+            } catch (Exception e) {
+                log.warn("feishu multipart request error, path={}, error={}", path, e.getClass().getSimpleName());
+                throw new BizException(ErrorCode.FEISHU_API_ERROR, "feishu api request failed: POST");
+            }
+            int httpStatus = response.statusCode();
+            JsonNode json = parseBody(response.body());
+            int code = json == null ? -1 : json.path("code").asInt(-1);
+            if (httpStatus == 429 || code == RATE_LIMIT_CODE) {
+                throw new BizException(ErrorCode.FEISHU_RATE_LIMITED, "feishu api rate limited: POST " + path);
+            }
+            if (attempt == 0 && (TOKEN_INVALID_CODES.contains(code) || httpStatus == 401)) {
+                tokenProvider.invalidate();
+                continue;
+            }
+            if (httpStatus >= 400 || json == null || code != 0) {
+                String msg = json == null ? "" : json.path("msg").asText("");
+                if (msg.length() > 120) {
+                    msg = msg.substring(0, 120);
+                }
+                log.warn("feishu multipart failed, path={}, httpStatus={}, feishuCode={}", path, httpStatus, code);
+                throw new BizException(ErrorCode.FEISHU_API_ERROR,
+                        "feishu api error: POST " + path
+                                + " (http=" + httpStatus + ", code=" + code + ", msg=" + msg + ")");
+            }
+            return json;
+        }
+    }
+
+    private byte[] buildMultipart(String boundary, Map<String, String> fields, String fileFieldName,
+                                  String fileName, byte[] fileBytes) {
+        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+        try {
+            if (fields != null) {
+                for (Map.Entry<String, String> entry : fields.entrySet()) {
+                    if (entry.getKey() == null || entry.getValue() == null) {
+                        continue;
+                    }
+                    out.write(("--" + boundary + "\r\n").getBytes(StandardCharsets.UTF_8));
+                    out.write(("Content-Disposition: form-data; name=\"" + entry.getKey() + "\"\r\n\r\n")
+                            .getBytes(StandardCharsets.UTF_8));
+                    out.write(entry.getValue().getBytes(StandardCharsets.UTF_8));
+                    out.write("\r\n".getBytes(StandardCharsets.UTF_8));
+                }
+            }
+            String safeName = fileName == null ? "file" : fileName.replace("\"", "_").replace("\r", "_").replace("\n", "_");
+            out.write(("--" + boundary + "\r\n").getBytes(StandardCharsets.UTF_8));
+            out.write(("Content-Disposition: form-data; name=\"" + fileFieldName + "\"; filename=\"" + safeName
+                    + "\"\r\n").getBytes(StandardCharsets.UTF_8));
+            out.write("Content-Type: application/octet-stream\r\n\r\n".getBytes(StandardCharsets.UTF_8));
+            if (fileBytes != null) {
+                out.write(fileBytes);
+            }
+            out.write(("\r\n--" + boundary + "--\r\n").getBytes(StandardCharsets.UTF_8));
+            return out.toByteArray();
+        } catch (java.io.IOException e) {
+            throw new BizException(ErrorCode.FEISHU_API_ERROR, "feishu multipart build failed");
+        }
+    }
+
     private JsonNode execute(String method, String path, Map<String, String> query, Object body) {
         String requestBody = serialize(body);
         URI uri = buildUri(path, query);
