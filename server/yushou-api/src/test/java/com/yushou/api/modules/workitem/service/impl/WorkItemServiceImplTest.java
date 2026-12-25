@@ -158,7 +158,7 @@ class WorkItemServiceImplTest {
         when(workItemMapper.countList(eq(TENANT_ID), eq("mine"), eq(USER_ID), isNull(),
                 eq(List.of("TODO", "DOING")), eq("HIGH"), eq(OTHER_ID), eq(dueBefore), eq("%100!%!_!!%")))
                 .thenReturn(2L);
-        when(workItemMapper.selectList(eq(TENANT_ID), eq("mine"), eq(USER_ID), isNull(),
+        when(workItemMapper.selectWorkItemList(eq(TENANT_ID), eq("mine"), eq(USER_ID), isNull(),
                 eq(List.of("TODO", "DOING")), eq("HIGH"), eq(OTHER_ID), eq(dueBefore), eq("%100!%!_!!%"),
                 eq("createdAt"), eq("DESC"), eq(20), eq(0L)))
                 .thenReturn(List.of(item(ITEM_ID, "TODO"), item(ITEM2_ID, "DOING")));
@@ -187,7 +187,7 @@ class WorkItemServiceImplTest {
         query.setSortOrder("ASC");
         when(workItemMapper.countList(anyLong(), anyString(), anyLong(), any(), any(), any(), any(), any(), any()))
                 .thenReturn(25L);
-        when(workItemMapper.selectList(anyLong(), anyString(), anyLong(), any(), any(), any(), any(), any(), any(),
+        when(workItemMapper.selectWorkItemList(anyLong(), anyString(), anyLong(), any(), any(), any(), any(), any(), any(),
                 eq("dueTime"), eq("ASC"), eq(10), eq(20L))).thenReturn(List.of(item(ITEM_ID, "TODO")));
 
         PageResult<WorkItemVO> result = service.list(query);
@@ -195,7 +195,7 @@ class WorkItemServiceImplTest {
         assertThat(result.getPageNum()).isEqualTo(3);
         assertThat(result.getTotal()).isEqualTo(25L);
         assertThat(result.getList()).hasSize(1);
-        verify(workItemMapper).selectList(eq(TENANT_ID), eq("mine"), eq(USER_ID), isNull(), any(), isNull(),
+        verify(workItemMapper).selectWorkItemList(eq(TENANT_ID), eq("mine"), eq(USER_ID), isNull(), any(), isNull(),
                 isNull(), isNull(), isNull(), eq("dueTime"), eq("ASC"), eq(10), eq(20L));
     }
 
@@ -209,7 +209,7 @@ class WorkItemServiceImplTest {
 
         assertThat(result.getTotal()).isZero();
         assertThat(result.getList()).isEmpty();
-        verify(workItemMapper, never()).selectList(anyLong(), anyString(), anyLong(), any(), any(), any(), any(),
+        verify(workItemMapper, never()).selectWorkItemList(anyLong(), anyString(), anyLong(), any(), any(), any(), any(),
                 any(), any(), anyString(), anyString(), anyInt(), anyLong());
     }
 

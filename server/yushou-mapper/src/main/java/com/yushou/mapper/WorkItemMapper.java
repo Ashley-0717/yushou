@@ -107,7 +107,7 @@ public interface WorkItemMapper extends BaseMapper<WorkItem> {
             LIMIT #{limit} OFFSET #{offset}
             </script>
             """)
-    List<WorkItem> selectList(@Param("tenantId") long tenantId,
+    List<WorkItem> selectWorkItemList(@Param("tenantId") long tenantId,
                               @Param("view") String view,
                               @Param("userId") long userId,
                               @Param("deptId") Long deptId,
