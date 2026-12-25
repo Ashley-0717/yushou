@@ -61,4 +61,36 @@ public interface AppUserMapper extends BaseMapper<AppUser> {
             WHERE id = #{userId} AND tenant_id = #{tenantId}
             """)
     int touchLastLogin(@Param("tenantId") long tenantId, @Param("userId") long userId);
+
+    /**
+     * 6.4 通讯录事件 / 每日对账：变更用户状态（LEFT / DISABLED）并递增会话版本（≤15 分钟强制下线）。
+     */
+    @Update("""
+            UPDATE app_user
+            SET status = #{status},
+                session_version = session_version + 1,
+                updated_at = now()
+            WHERE id = #{userId}
+              AND tenant_id = #{tenantId}
+              AND deleted_at IS NULL
+            """)
+    int updateStatusAndBumpSession(@Param("tenantId") long tenantId,
+                                   @Param("userId") long userId,
+                                   @Param("status") String status);
+
+    /**
+     * 6.4 通讯录事件：姓名变更时更新姓名并递增会话版本（下次请求刷新令牌信息）。
+     */
+    @Update("""
+            UPDATE app_user
+            SET name = #{name},
+                session_version = session_version + 1,
+                updated_at = now()
+            WHERE id = #{userId}
+              AND tenant_id = #{tenantId}
+              AND deleted_at IS NULL
+            """)
+    int updateNameAndBumpSession(@Param("tenantId") long tenantId,
+                                 @Param("userId") long userId,
+                                 @Param("name") String name);
 }

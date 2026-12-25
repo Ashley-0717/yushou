@@ -26,6 +26,21 @@ public record FeishuWebhookResult(HttpStatus status, Map<String, Object> body) {
         return new FeishuWebhookResult(HttpStatus.OK, Collections.unmodifiableMap(body));
     }
 
+    /**
+     * 16.1 卡片回调同步应答：HTTP 200 {@code {"toast":{"type":"success|info|warning|error","content":"..."}}}。
+     *
+     * @param type    toast 类型：success / info / warning / error
+     * @param content 提示文案（使用对应 userTip 或结果说明）
+     */
+    public static FeishuWebhookResult toast(String type, String content) {
+        Map<String, Object> toast = new LinkedHashMap<>();
+        toast.put("type", type);
+        toast.put("content", content == null ? "" : content);
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("toast", toast);
+        return new FeishuWebhookResult(HttpStatus.OK, Collections.unmodifiableMap(body));
+    }
+
     /** 拒绝应答：非统一信封，{@code {"code":<httpStatus>,"msg":"<reason>"}}。 */
     public static FeishuWebhookResult reject(HttpStatus status, String msg) {
         Map<String, Object> body = new LinkedHashMap<>();

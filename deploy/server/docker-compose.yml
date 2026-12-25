@@ -23,6 +23,9 @@ services:
       # 6.1 飞书业务端口双模式：false/缺省=真实开放平台适配器，true=内存 Mock；FEISHU_CALENDAR_ID 为真实日历写操作所用日历（应用须为协作者）
       FEISHU_MOCK_ENABLED: ${FEISHU_MOCK_ENABLED:-false}
       FEISHU_CALENDAR_ID: ${FEISHU_CALENDAR_ID:-}
+      # 16.1 群聊授权群白名单（逗号分隔 oc_xxx，留空不处理群聊）与机器人 open_id（群 @ 判定）
+      FEISHU_AUTHORIZED_GROUP_IDS: ${FEISHU_AUTHORIZED_GROUP_IDS:-}
+      FEISHU_BOT_OPEN_ID: ${FEISHU_BOT_OPEN_ID:-}
       WEB_BASE_URL: ${WEB_BASE_URL:-http://114.55.73.253}
       # 认证开关：生产必须 AUTH_MOCK_ENABLED=false 走真实飞书 OAuth；AUTH_ENFORCE 默认 false 过渡兼容
       AUTH_MOCK_ENABLED: ${AUTH_MOCK_ENABLED:-true}

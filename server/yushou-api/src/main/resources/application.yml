@@ -112,6 +112,20 @@ yushou:
     mock-enabled: ${FEISHU_MOCK_ENABLED:false}
     # 16.1 群聊消息授权群白名单（逗号分隔 oc_xxx）；为空时不处理任何群聊消息
     authorized-group-ids: ${FEISHU_AUTHORIZED_GROUP_IDS:}
+    # 16.1 机器人 open_id（群聊 @ 机器人判定；为空时授权群内带 mention 即视为 @ 机器人）
+    bot-open-id: ${FEISHU_BOT_OPEN_ID:}
+    # 16.1 消息频控：同一用户+会话每分钟最多处理条数（<=0 关闭）
+    message-rate-limit-per-minute: ${FEISHU_MESSAGE_RATE_LIMIT_PER_MINUTE:20}
+    # 16.1 Webhook 消费组（Redis Streams）配置；enabled=false 可关闭消费与重试调度（测试环境用）
+    webhook-consumer:
+      enabled: ${FEISHU_WEBHOOK_CONSUMER_ENABLED:true}
+      poll-interval-ms: ${FEISHU_WEBHOOK_CONSUMER_POLL_INTERVAL_MS:1000}
+      retry-interval-ms: ${FEISHU_WEBHOOK_CONSUMER_RETRY_INTERVAL_MS:60000}
+      batch-size: ${FEISHU_WEBHOOK_CONSUMER_BATCH_SIZE:20}
+      max-retries: ${FEISHU_WEBHOOK_CONSUMER_MAX_RETRIES:3}
+      consumer-name: ${FEISHU_WEBHOOK_CONSUMER_NAME:yushou-api}
+    # 16.1 通讯录每日全量对账 cron（默认每日 02:30，Asia/Shanghai）
+    contact-reconcile-cron: "${FEISHU_CONTACT_RECONCILE_CRON:0 30 2 * * *}"
     # 6.1 飞书开放平台 API 根地址（默认开放平台；本地桩测试可覆盖）
     api-base-url: ${FEISHU_API_BASE_URL:https://open.feishu.cn}
     # 6.1 日历适配器使用的日历 ID（应用为协作者）；为空时真实日历写操作返回 C0201
