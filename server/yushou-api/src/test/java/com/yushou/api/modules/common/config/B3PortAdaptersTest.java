@@ -27,6 +27,8 @@ import com.yushou.model.enums.ConfirmationRiskLevel;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
@@ -46,6 +48,8 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -63,6 +67,10 @@ class B3PortAdaptersTest {
     @AfterEach
     void tearDown() {
         AuthContext.clear();
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.clearSynchronization();
+        }
+        TransactionSynchronizationManager.setActualTransactionActive(false);
     }
 
     private UserPrincipal principal() {
@@ -243,6 +251,52 @@ class B3PortAdaptersTest {
         assertThat(created.taskId()).isEqualTo("777");
         verify(taskRunService).submit(eq(777L), eq(TENANT_ID), eq(USER_ID), eq(actor),
                 eq("TASK_COLLABORATION"), anyString());
+    }
+
+    @Test
+    void taskPort_createTaskDefersSubmitUntilTransactionCommit() {
+        TaskExecutionService taskExecutionService = mock(TaskExecutionService.class);
+        TaskRunService taskRunService = mock(TaskRunService.class);
+        ObjectMapper objectMapper = ContractTestSupport.objectMapper();
+        TaskPort port = new B3PortAdapters().taskPort(taskExecutionService, objectMapper, taskRunService);
+        UserPrincipal actor = principal();
+        AuthContext.set(actor);
+        when(taskExecutionService.createTask(eq(TENANT_ID), eq(USER_ID), eq("MEETING_MINUTES"),
+                eq("生成会议纪要"), isNull(), isNull(), anyMap(), isNull())).thenReturn(888L);
+
+        TransactionSynchronizationManager.setActualTransactionActive(true);
+        TransactionSynchronizationManager.initSynchronization();
+        TaskPort.TaskCreated created = port.createTask(new TaskPort.CreateTaskCommand(
+                "MEETING_MINUTES", "生成会议纪要", TENANT, USER, Map.of("operation", "GENERATE_MINUTES")));
+
+        assertThat(created.taskId()).isEqualTo("888");
+        // 事务提交前不触发异步线程，避免读不到未提交任务行而永久停在 CREATED
+        verify(taskRunService, never()).submit(anyLong(), anyLong(), anyLong(), any(), anyString(), anyString());
+
+        List<TransactionSynchronization> synchronizations = TransactionSynchronizationManager.getSynchronizations();
+        for (TransactionSynchronization sync : synchronizations) {
+            sync.afterCommit();
+        }
+        verify(taskRunService, times(1)).submit(eq(888L), eq(TENANT_ID), eq(USER_ID), eq(actor),
+                eq("MEETING_MINUTES"), anyString());
+    }
+
+    @Test
+    void taskPort_createTaskWithoutActiveTransactionSubmitsImmediately() {
+        TaskExecutionService taskExecutionService = mock(TaskExecutionService.class);
+        TaskRunService taskRunService = mock(TaskRunService.class);
+        TaskPort port = new B3PortAdapters().taskPort(taskExecutionService, ContractTestSupport.objectMapper(), taskRunService);
+        when(taskExecutionService.createTask(eq(TENANT_ID), eq(USER_ID), eq("MEETING_MINUTES"),
+                eq("转写"), isNull(), isNull(), anyMap(), isNull())).thenReturn(889L);
+        TransactionSynchronizationManager.initSynchronization();
+        try {
+            port.createTask(new TaskPort.CreateTaskCommand(
+                    "MEETING_MINUTES", "转写", TENANT, USER, Map.of("operation", "TRANSCRIPTION")));
+            verify(taskRunService, times(1)).submit(eq(889L), eq(TENANT_ID), eq(USER_ID),
+                    any(UserPrincipal.class), eq("MEETING_MINUTES"), anyString());
+        } finally {
+            TransactionSynchronizationManager.clearSynchronization();
+        }
     }
 
     @Test
