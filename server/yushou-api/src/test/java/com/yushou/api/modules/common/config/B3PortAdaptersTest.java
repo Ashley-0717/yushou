@@ -12,6 +12,7 @@ import com.yushou.api.modules.common.port.TaskPort;
 import com.yushou.api.modules.common.port.UserDirectoryPort;
 import com.yushou.api.modules.support.ContractTestSupport;
 import com.yushou.api.task.service.TaskExecutionService;
+import com.yushou.api.task.service.TaskRunService;
 import com.yushou.common.exception.BizException;
 import com.yushou.mapper.AppUserMapper;
 import com.yushou.mapper.ConfirmationCommandMapper;
@@ -204,8 +205,9 @@ class B3PortAdaptersTest {
     @Test
     void taskPort_createTaskDelegatesToTaskExecutionService() {
         TaskExecutionService taskExecutionService = mock(TaskExecutionService.class);
+        TaskRunService taskRunService = mock(TaskRunService.class);
         ObjectMapper objectMapper = ContractTestSupport.objectMapper();
-        TaskPort port = new B3PortAdapters().taskPort(taskExecutionService, objectMapper);
+        TaskPort port = new B3PortAdapters().taskPort(taskExecutionService, objectMapper, taskRunService);
         when(taskExecutionService.createTask(eq(TENANT_ID), eq(USER_ID), eq("MEETING_MINUTES"),
                 eq("会议纪要"), isNull(), isNull(), anyMap(), isNull())).thenReturn(555L);
         Map<String, Object> input = Map.of("meetingId", "1001");
@@ -217,13 +219,38 @@ class B3PortAdaptersTest {
         assertThat(created.status()).isEqualTo("CREATED");
         verify(taskExecutionService).createTask(TENANT_ID, USER_ID, "MEETING_MINUTES", "会议纪要",
                 null, null, input, null);
+        // 6.3：创建后触发执行器，任务不再停在 CREATED
+        verify(taskRunService).submit(eq(555L), eq(TENANT_ID), eq(USER_ID), any(UserPrincipal.class),
+                eq("MEETING_MINUTES"), anyString());
+    }
+
+    @Test
+    void taskPort_createTaskSubmitsWithCurrentActorAndSurvivesSubmitFailure() {
+        TaskExecutionService taskExecutionService = mock(TaskExecutionService.class);
+        TaskRunService taskRunService = mock(TaskRunService.class);
+        ObjectMapper objectMapper = ContractTestSupport.objectMapper();
+        TaskPort port = new B3PortAdapters().taskPort(taskExecutionService, objectMapper, taskRunService);
+        UserPrincipal actor = principal();
+        AuthContext.set(actor);
+        when(taskExecutionService.createTask(eq(TENANT_ID), eq(USER_ID), eq("TASK_COLLABORATION"),
+                eq("提取待办"), isNull(), isNull(), anyMap(), isNull())).thenReturn(777L);
+        org.mockito.Mockito.doThrow(new RuntimeException("executor down"))
+                .when(taskRunService).submit(anyLong(), anyLong(), anyLong(), any(), anyString(), anyString());
+
+        TaskPort.TaskCreated created = port.createTask(new TaskPort.CreateTaskCommand(
+                "TASK_COLLABORATION", "提取待办", TENANT, USER, Map.of("operation", "EXTRACT_WORK_ITEMS")));
+
+        assertThat(created.taskId()).isEqualTo("777");
+        verify(taskRunService).submit(eq(777L), eq(TENANT_ID), eq(USER_ID), eq(actor),
+                eq("TASK_COLLABORATION"), anyString());
     }
 
     @Test
     void taskPort_getTaskMapsStatusRefsAndErrors() {
         TaskExecutionService taskExecutionService = mock(TaskExecutionService.class);
+        TaskRunService taskRunService = mock(TaskRunService.class);
         ObjectMapper objectMapper = ContractTestSupport.objectMapper();
-        TaskPort port = new B3PortAdapters().taskPort(taskExecutionService, objectMapper);
+        TaskPort port = new B3PortAdapters().taskPort(taskExecutionService, objectMapper, taskRunService);
         AuthContext.set(principal());
 
         Task task = new Task();
