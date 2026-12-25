@@ -9,6 +9,8 @@ import com.yushou.api.modules.feishu.port.FeishuCalendarPort.UpdateEventCommand;
 import com.yushou.api.modules.feishu.port.FeishuCalendarPort.UpdatedEvent;
 import com.yushou.api.modules.feishu.port.FeishuContactPort.ContactUser;
 import com.yushou.api.modules.feishu.port.FeishuDocsPort.DocContent;
+import com.yushou.api.modules.feishu.port.FeishuDocsPort.UploadFileCommand;
+import com.yushou.api.modules.feishu.port.FeishuDocsPort.UploadedDoc;
 import com.yushou.api.modules.feishu.port.FeishuImPort.SendTextCommand;
 import com.yushou.api.modules.feishu.port.FeishuImPort.SentMessage;
 import com.yushou.api.modules.feishu.port.FeishuMinutesPort.Transcript;
@@ -38,7 +40,8 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
  * 可选环境变量：{@code FEISHU_IT_BASE_URL}（默认 https://open.feishu.cn）、{@code FEISHU_IT_CALENDAR_ID}
  * （应用为所有者的共享日历，未配置则跳过日历日程用例）、{@code FEISHU_IT_CONTACT_OPEN_ID}（用于忙闲查询与任务负责人）、
  * {@code FEISHU_IT_IM_TARGET}（消息发送目标 open_id，未配置则跳过发消息用例）、
- * {@code FEISHU_IT_MINUTES_TOKEN} / {@code FEISHU_IT_DOC_TOKEN}（真实妙记/文档 token，未配置则跳过）。</p>
+ * {@code FEISHU_IT_MINUTES_TOKEN} / {@code FEISHU_IT_DOC_TOKEN}（真实妙记/文档 token，未配置则跳过）、
+ * {@code FEISHU_IT_FOLDER_TOKEN}（真实云空间文件夹 token，未配置则跳过上传用例）。</p>
  *
  * <p>所有用例只创建带「联调测试」前缀的临时数据，并在断言后立即删除/取消；不会打印任何密钥。</p>
  */
@@ -191,5 +194,32 @@ class FeishuRealAdapterIntegrationTest {
         DocContent content = new RealFeishuDocsPort(client(), null).getContent(token);
 
         assertThat(content.title()).isNotNull();
+    }
+
+    @Test
+    void docsUploadFileWorksWithRealFolderAndIdempotentKey() {
+        String folderToken = env("FEISHU_IT_FOLDER_TOKEN", "");
+        assumeTrue(!folderToken.isEmpty(), "FEISHU_IT_FOLDER_TOKEN not set");
+        FeishuOpenApiClient client = client();
+        byte[] bytes = "【联调测试】御助手云文档上传适配器验证内容，验证后立即删除。".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        RealFeishuDocsPort port = new RealFeishuDocsPort(client, fileId -> bytes);
+        String key = "it-docs-upload-" + System.nanoTime();
+        String uploadedToken = null;
+        try {
+            UploadedDoc uploaded = port.uploadFile(new UploadFileCommand(
+                    "yushou-it-" + System.nanoTime() + ".txt", "it-file-1", folderToken, key));
+            assertThat(uploaded.docToken()).isNotBlank();
+            uploadedToken = uploaded.docToken();
+
+            // 同一 idempotencyKey 重放返回首次结果，不重复上传
+            UploadedDoc replayed = port.uploadFile(new UploadFileCommand(
+                    "yushou-it-renamed.txt", "it-file-1", folderToken, key));
+            assertThat(replayed.docToken()).isEqualTo(uploadedToken);
+        } finally {
+            if (uploadedToken != null) {
+                client.delete("/open-apis/drive/v1/files/" + uploadedToken,
+                        Map.of("type", "file"), null);
+            }
+        }
     }
 }

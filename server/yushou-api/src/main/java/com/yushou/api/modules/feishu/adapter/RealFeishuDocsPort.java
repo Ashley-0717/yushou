@@ -8,9 +8,7 @@ import org.springframework.util.StringUtils;
 
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
 import java.util.ArrayList;
-import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -24,7 +22,7 @@ import java.util.Map;
  *       再 {@code GET /open-apis/docx/v1/documents/{docToken}/raw_content} 取纯文本正文，按行拆为
  *       {@code paragraph} 块；</li>
  *   <li>上传归档：{@code POST /open-apis/drive/v1/files/upload_all}（multipart：file_name、parent_type=explorer、
- *       parent_node=folderToken、size、checksum、file）→ {@code data.file_token}；文件字节由
+ *       parent_node=folderToken、size、checksum（Adler32 十进制串）、file）→ {@code data.file_token}；文件字节由
  *       {@link FeishuFileContentProvider} SPI 提供，未注册实现时快速失败 C0201；
  *       {@code idempotencyKey} 由进程内有界缓存去重（返回首次结果）。</li>
  * </ul>
@@ -102,7 +100,7 @@ public class RealFeishuDocsPort implements FeishuDocsPort {
         fields.put("parent_type", "explorer");
         fields.put("parent_node", folderToken);
         fields.put("size", String.valueOf(bytes.length));
-        fields.put("checksum", sha256Hex(bytes));
+        fields.put("checksum", adler32Decimal(bytes));
         JsonNode data = client.postMultipart("/open-apis/drive/v1/files/upload_all", fields, "file",
                 command.fileName(), bytes).path("data");
         String docToken = data.path("file_token").asText("");
@@ -125,12 +123,11 @@ public class RealFeishuDocsPort implements FeishuDocsPort {
         return uploaded;
     }
 
-    private String sha256Hex(byte[] bytes) {
-        try {
-            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
-        } catch (Exception e) {
-            throw new BizException(ErrorCode.FEISHU_API_ERROR, "feishu docs checksum failed");
-        }
+    /** 飞书 upload_all 的 checksum 要求为 Adler32 十进制字符串（非 SHA-256 hex，否则报 1062008 checksum param Invalid）。 */
+    private String adler32Decimal(byte[] bytes) {
+        java.util.zip.Adler32 adler = new java.util.zip.Adler32();
+        adler.update(bytes, 0, bytes.length);
+        return String.valueOf(adler.getValue());
     }
 
     private static String encode(String value) {
