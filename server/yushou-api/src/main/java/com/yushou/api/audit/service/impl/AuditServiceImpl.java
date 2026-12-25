@@ -1,7 +1,7 @@
-package com.yushou.api.audit.impl;
+package com.yushou.api.audit.service.impl;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.yushou.api.audit.AuditService;
+import com.yushou.api.audit.service.AuditService;
 import com.yushou.api.framework.auth.UserPrincipal;
 import com.yushou.api.knowledge.service.KbAccessService;
 import com.yushou.api.util.SnowflakeIdGenerator;

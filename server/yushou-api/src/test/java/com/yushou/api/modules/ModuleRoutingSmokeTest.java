@@ -1,6 +1,6 @@
 package com.yushou.api.modules;
 
-import com.yushou.api.auth.JwtService;
+import com.yushou.api.auth.service.JwtService;
 import com.yushou.api.framework.auth.PermissionProvider;
 import com.yushou.api.framework.auth.TokenSessionValidator;
 import com.yushou.api.framework.auth.UserPrincipal;

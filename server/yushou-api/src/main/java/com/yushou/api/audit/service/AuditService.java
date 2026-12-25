@@ -1,4 +1,4 @@
-package com.yushou.api.audit;
+package com.yushou.api.audit.service;
 
 import com.yushou.api.framework.auth.UserPrincipal;
 

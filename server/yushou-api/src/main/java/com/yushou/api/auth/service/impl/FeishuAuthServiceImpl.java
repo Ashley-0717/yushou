@@ -1,8 +1,8 @@
-package com.yushou.api.auth.impl;
-import com.yushou.api.auth.FeishuAuthService;
+package com.yushou.api.auth.service.impl;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.yushou.api.auth.service.FeishuAuthService;
 import com.yushou.api.config.FeishuProperties;
 import com.yushou.common.exception.BizException;
 import lombok.RequiredArgsConstructor;

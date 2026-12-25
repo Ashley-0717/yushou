@@ -2,7 +2,7 @@ package com.yushou.api.task.service;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.yushou.api.audit.AuditService;
+import com.yushou.api.audit.service.AuditService;
 import com.yushou.model.entity.Conversation;
 import com.yushou.model.entity.ConversationMessage;
 import com.yushou.mapper.ConversationMapper;

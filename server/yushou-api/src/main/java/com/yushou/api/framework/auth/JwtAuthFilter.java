@@ -1,7 +1,7 @@
 package com.yushou.api.framework.auth;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.yushou.api.auth.JwtService;
+import com.yushou.api.auth.service.JwtService;
 import com.yushou.api.framework.web.FilterErrors;
 import com.yushou.common.api.ErrorCode;
 import com.yushou.common.exception.BizException;
