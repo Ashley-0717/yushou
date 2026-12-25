@@ -13,11 +13,13 @@ import org.springframework.data.redis.connection.stream.MapRecord;
 import org.springframework.data.redis.connection.stream.ReadOffset;
 import org.springframework.data.redis.connection.stream.StreamOffset;
 import org.springframework.data.redis.connection.stream.StreamReadOptions;
+import org.springframework.data.redis.core.RedisCallback;
 import org.springframework.data.redis.core.StreamOperations;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
+import java.nio.charset.StandardCharsets;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
@@ -200,17 +202,39 @@ public class FeishuWebhookStreamConsumer {
             return;
         }
         try {
-            redisTemplate.opsForStream().createGroup(FeishuWebhookQueue.STREAM_KEY,
-                    ReadOffset.from("0"), CONSUMER_GROUP);
+            // MKSTREAM=true：stream 尚不存在时也能建组，避免首条事件到达前每秒建组失败
+            redisTemplate.execute((RedisCallback<String>) connection -> connection.streamCommands()
+                    .xGroupCreate(FeishuWebhookQueue.STREAM_KEY.getBytes(StandardCharsets.UTF_8),
+                            CONSUMER_GROUP, ReadOffset.from("0"), true));
             groupReady = true;
         } catch (RuntimeException e) {
-            String message = e.getMessage() == null ? "" : e.getMessage();
-            if (message.contains("BUSYGROUP")) {
+            if (isBusyGroup(e)) {
                 groupReady = true;
             } else {
                 log.debug("feishu webhook consumer group not ready: {}", e.getClass().getSimpleName());
             }
         }
+    }
+
+    /**
+     * 判断异常链中是否为 BUSYGROUP（消费组已存在）。
+     * Spring Data Redis 会把 Lettuce 的 {@code RedisBusyException} 包装成
+     * {@code RedisSystemException("Error in execution", ...)}，最外层 message 不含 BUSYGROUP，
+     * 必须沿 cause 链查找，否则 groupReady 永远为假、每次 poll 都重复建组。
+     */
+    private static boolean isBusyGroup(Throwable error) {
+        Throwable current = error;
+        for (int depth = 0; current != null && depth < 10; depth++) {
+            String message = current.getMessage();
+            if (message != null && message.contains("BUSYGROUP")) {
+                return true;
+            }
+            if (current.getCause() == current) {
+                break;
+            }
+            current = current.getCause();
+        }
+        return false;
     }
 
     private void acknowledge(StreamOperations<String, Object, Object> ops,

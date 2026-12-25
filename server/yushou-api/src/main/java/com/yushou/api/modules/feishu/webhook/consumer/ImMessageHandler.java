@@ -28,6 +28,10 @@ import java.util.regex.Pattern;
  * 提取文本（去掉 {@code @_user_n} 占位）→ {@link UserDirectoryPort#findByFeishuIdentity} 映射平台用户
  * （未开通回引导文本）→ 按用户+会话频控 → {@link ConversationEntryPort#submit} 投递。
  * 文本类消息的引导回复均带幂等键（{@code guide-<messageId>}），重复消费不重复发送。</p>
+ *
+ * <p>D1 止血守卫（协作单 YS-COOP-20261225-01）：若注入的 {@link ConversationEntryPort} 仍是开发桩
+ * （B2 未交付真实实现），消息不投递、直接标 {@code IGNORED} 并记 WARN，避免桩返回
+ * {@code accepted=true} 把消息误标 {@code PROCESSED} 造成静默吞消息。</p>
  */
 @Component
 public class ImMessageHandler {
@@ -51,6 +55,8 @@ public class ImMessageHandler {
     private final WebhookMessageRateLimiter rateLimiter;
     private final FeishuProperties feishuProperties;
     private final ObjectMapper objectMapper;
+    /** D1：ConversationEntryPort 是否仍为开发桩（B2 真实实现就位后自动为 false）。 */
+    private final boolean conversationEntryStub;
 
     public ImMessageHandler(UserDirectoryPort userDirectoryPort,
                             ConversationEntryPort conversationEntryPort,
@@ -64,6 +70,25 @@ public class ImMessageHandler {
         this.rateLimiter = rateLimiter;
         this.feishuProperties = feishuProperties;
         this.objectMapper = objectMapper;
+        this.conversationEntryStub = isStubPort(conversationEntryPort);
+        if (this.conversationEntryStub) {
+            log.warn("ConversationEntryPort is dev stub ({}); IM messages will be marked IGNORED "
+                    + "until B2 delivers the real implementation (D1)", conversationEntryPort.getClass().getName());
+        }
+    }
+
+    /** 桩识别：B3PortStubAutoConfiguration 内的 Stub* Bean（含其 Mockito/CGLIB 派生类）。 */
+    private static boolean isStubPort(ConversationEntryPort port) {
+        if (port == null) {
+            return true;
+        }
+        for (Class<?> clazz = port.getClass(); clazz != null && clazz != Object.class; clazz = clazz.getSuperclass()) {
+            String name = clazz.getName();
+            if (name.contains("Stub") || name.contains("B3PortStubAutoConfiguration")) {
+                return true;
+            }
+        }
+        return false;
     }
 
     public WebhookHandleResult handle(WebhookEvent event, JsonNode root) {
@@ -112,6 +137,12 @@ public class ImMessageHandler {
         }
         UserIdentity identity = identityOpt.get();
         event.setTenantId(parseLong(identity.tenantId()));
+
+        if (conversationEntryStub) {
+            log.warn("feishu IM message ignored: conversation entry is stub (D1 pending B2), "
+                    + "messageId={}, openId={}", messageId, maskOpenId(openId));
+            return WebhookHandleResult.ignored("conversation entry port is stub (D1 pending B2), message not persisted");
+        }
 
         if (!rateLimiter.tryAcquire(identity.tenantId(), identity.userId(), chatId)) {
             sendTextQuietly(openId, RATE_LIMITED_TEXT, "guide-ratelimit-" + messageId);

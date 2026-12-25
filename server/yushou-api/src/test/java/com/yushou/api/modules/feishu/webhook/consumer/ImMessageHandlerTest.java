@@ -238,4 +238,66 @@ class ImMessageHandlerTest {
         assertThat(result.status().name()).isEqualTo("PROCESSED");
         verify(conversationEntryPort, never()).submit(any());
     }
+
+    /** 模拟 B3PortStubAutoConfiguration.StubConversationEntryPort：类名含 Stub，触发 D1 守卫。 */
+    static class StubConversationEntryPort implements ConversationEntryPort {
+        @Override
+        public SubmitResult submit(ConversationMessage message) {
+            return new SubmitResult("stub-conversation-1", true);
+        }
+    }
+
+    /** 模拟 B2 交付的真实实现：类名不含 Stub，不触发守卫。 */
+    static class RealConversationEntryPort implements ConversationEntryPort {
+        @Override
+        public SubmitResult submit(ConversationMessage message) {
+            return new SubmitResult("c_real", true);
+        }
+    }
+
+    @Test
+    void stubConversationEntryMarksIgnoredWithoutSubmitOrRateLimit() {
+        ConversationEntryPort stubPort = mock(StubConversationEntryPort.class);
+        handler = new ImMessageHandler(userDirectoryPort, stubPort, feishuImPort,
+                rateLimiter, properties, objectMapper);
+        when(userDirectoryPort.findByFeishuIdentity("ou_user", "u_user"))
+                .thenReturn(Optional.of(new UserIdentity("200", "100", "张三", "")));
+
+        WebhookHandleResult result = handler.handle(event("fc_stub"), p2pText("{\"text\":\"帮我整理待办\"}", "text"));
+
+        assertThat(result.status().name()).isEqualTo("IGNORED");
+        assertThat(result.detail()).contains("stub");
+        verifyNoInteractions(stubPort);
+        verify(rateLimiter, never()).tryAcquire(anyString(), anyString(), anyString());
+        verify(feishuImPort, never()).sendText(any());
+    }
+
+    @Test
+    void stubPortDoesNotBlockUnprovisionedGuidance() {
+        ConversationEntryPort stubPort = mock(StubConversationEntryPort.class);
+        handler = new ImMessageHandler(userDirectoryPort, stubPort, feishuImPort,
+                rateLimiter, properties, objectMapper);
+        when(userDirectoryPort.findByFeishuIdentity("ou_user", "u_user")).thenReturn(Optional.empty());
+
+        WebhookHandleResult result = handler.handle(event("fc_stub2"), p2pText("{\"text\":\"你好\"}", "text"));
+
+        assertThat(result.status().name()).isEqualTo("PROCESSED");
+        verify(feishuImPort).sendText(any());
+        verifyNoInteractions(stubPort);
+    }
+
+    @Test
+    void realConversationEntryBeanIsNotTreatedAsStub() {
+        ConversationEntryPort realPort = mock(RealConversationEntryPort.class);
+        handler = new ImMessageHandler(userDirectoryPort, realPort, feishuImPort,
+                rateLimiter, properties, objectMapper);
+        when(userDirectoryPort.findByFeishuIdentity("ou_user", "u_user"))
+                .thenReturn(Optional.of(new UserIdentity("200", "100", "张三", "")));
+        when(realPort.submit(any())).thenReturn(new SubmitResult("c_real", true));
+
+        WebhookHandleResult result = handler.handle(event("fc_real"), p2pText("{\"text\":\"帮我整理待办\"}", "text"));
+
+        assertThat(result.status().name()).isEqualTo("PROCESSED");
+        verify(realPort).submit(any());
+    }
 }

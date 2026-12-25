@@ -5,15 +5,21 @@ import com.yushou.mapper.WebhookEventMapper;
 import com.yushou.model.entity.WebhookEvent;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.springframework.data.redis.RedisSystemException;
+import org.springframework.data.redis.connection.RedisConnection;
+import org.springframework.data.redis.connection.RedisStreamCommands;
 import org.springframework.data.redis.connection.stream.Consumer;
 import org.springframework.data.redis.connection.stream.MapRecord;
 import org.springframework.data.redis.connection.stream.ReadOffset;
 import org.springframework.data.redis.connection.stream.RecordId;
 import org.springframework.data.redis.connection.stream.StreamOffset;
 import org.springframework.data.redis.connection.stream.StreamReadOptions;
+import org.springframework.data.redis.core.RedisCallback;
 import org.springframework.data.redis.core.StreamOperations;
 import org.springframework.data.redis.core.StringRedisTemplate;
 
+import java.nio.charset.StandardCharsets;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -21,7 +27,6 @@ import java.util.Map;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
-import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
@@ -49,7 +54,6 @@ class FeishuWebhookStreamConsumerTest {
         redisTemplate = mock(StringRedisTemplate.class);
         streamOps = mock(StreamOperations.class);
         when(redisTemplate.opsForStream()).thenReturn(streamOps);
-        when(streamOps.createGroup(anyString(), any(ReadOffset.class), anyString())).thenReturn("OK");
         webhookEventMapper = mock(WebhookEventMapper.class);
         processor = mock(FeishuWebhookEventProcessor.class);
         queue = mock(FeishuWebhookQueue.class);
@@ -213,5 +217,51 @@ class FeishuWebhookStreamConsumerTest {
         verify(webhookEventMapper).markFinished(eq(9007L), isNull(), eq("PROCESSED"), eq(""), any());
         verify(streamOps, times(1)).acknowledge(eq(FeishuWebhookQueue.STREAM_KEY),
                 eq(FeishuWebhookStreamConsumer.CONSUMER_GROUP), any(RecordId[].class));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void wrappedBusyGroupExceptionIsRecognizedAndGroupNotRecreated() {
+        // Spring 把 Lettuce RedisBusyException 包装成 RedisSystemException("Error in execution", ...)，
+        // 最外层 message 不含 BUSYGROUP，必须沿 cause 链识别，否则每次 poll 都重复建组
+        RedisSystemException wrapped = new RedisSystemException("Error in execution",
+                new IllegalStateException("BUSYGROUP Consumer Group name already exists"));
+        when(redisTemplate.execute(any(RedisCallback.class))).thenThrow(wrapped);
+        stubReads(null);
+
+        consumer.poll();
+        consumer.poll();
+
+        verify(redisTemplate, times(1)).execute(any(RedisCallback.class));
+        verify(streamOps, times(4)).read(any(Consumer.class), any(StreamReadOptions.class), any(StreamOffset[].class));
+    }
+
+    @Test
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    void ensureGroupCreatesGroupWithMkStreamOnRawConnection() {
+        stubReads(null);
+
+        consumer.poll();
+
+        ArgumentCaptor<RedisCallback> captor = ArgumentCaptor.forClass(RedisCallback.class);
+        verify(redisTemplate).execute(captor.capture());
+        RedisConnection connection = mock(RedisConnection.class);
+        RedisStreamCommands commands = mock(RedisStreamCommands.class);
+        when(connection.streamCommands()).thenReturn(commands);
+        captor.getValue().doInRedis(connection);
+        verify(commands).xGroupCreate(eq(FeishuWebhookQueue.STREAM_KEY.getBytes(StandardCharsets.UTF_8)),
+                eq(FeishuWebhookStreamConsumer.CONSUMER_GROUP), any(ReadOffset.class), eq(true));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void nonBusyGroupFailureKeepsRetryingGroupCreation() {
+        when(redisTemplate.execute(any(RedisCallback.class))).thenThrow(new RuntimeException("redis down"));
+        stubReads(null);
+
+        consumer.poll();
+        consumer.poll();
+
+        verify(redisTemplate, times(2)).execute(any(RedisCallback.class));
     }
 }
