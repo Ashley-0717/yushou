@@ -24,8 +24,9 @@ import java.util.Set;
  *       {@code {summary, description?, due?{timestamp(毫秒), is_all_day}, members?[{id,type:user,role:assignee}], client_token?}}
  *       → {@code data.task.guid}；{@code idempotencyKey} 映射为 {@code client_token}（飞书侧幂等）；</li>
  *   <li>更新：{@code PATCH /open-apis/task/v2/tasks/{taskId}?user_id_type=open_id}，body
- *       {@code {update_fields:[...], task:{...}}}，仅提交调用方传入的非空字段；状态为 DONE/COMPLETED/已完成 时
- *       写 {@code completed_at=当前毫秒}，回到未完成时写 {@code "0"}。</li>
+ *       {@code {update_fields:[...], task:{...}}}，仅提交调用方传入的非空字段（飞书不支持在 update_fields 中更新
+ *       members，传入 ownerId 时另行调用 {@code POST .../tasks/{taskId}/add_members} 添加负责人，接口幂等）；
+ *       状态为 DONE/COMPLETED/已完成 时写 {@code completed_at=当前毫秒}，回到未完成时写 {@code "0"}。</li>
  * </ul>
  */
 public class RealFeishuTaskPort implements FeishuTaskPort {
@@ -94,10 +95,6 @@ public class RealFeishuTaskPort implements FeishuTaskPort {
             updateFields.add("due");
             task.put("due", due(command.dueTime()));
         }
-        if (StringUtils.hasText(command.ownerId())) {
-            updateFields.add("members");
-            task.put("members", List.of(member(command.ownerId())));
-        }
         if (StringUtils.hasText(command.status())) {
             String status = command.status().trim().toUpperCase(Locale.ROOT);
             if (DONE_STATUSES.contains(status) || DONE_STATUSES.contains(command.status().trim())) {
@@ -108,16 +105,28 @@ public class RealFeishuTaskPort implements FeishuTaskPort {
                 task.put("completed_at", "0");
             }
         }
-        if (updateFields.isEmpty()) {
-            return new UpdatedTask(command.taskId(), false);
+        String resultId = command.taskId();
+        boolean updated = false;
+        if (!updateFields.isEmpty()) {
+            Map<String, Object> body = new LinkedHashMap<>();
+            body.put("update_fields", updateFields);
+            body.put("task", task);
+            JsonNode data = client.patch("/open-apis/task/v2/tasks/" + command.taskId(),
+                    Map.of("user_id_type", "open_id"), body).path("data");
+            String guid = data.path("task").path("guid").asText("");
+            if (StringUtils.hasText(guid)) {
+                resultId = guid;
+            }
+            updated = true;
         }
-        Map<String, Object> body = new LinkedHashMap<>();
-        body.put("update_fields", updateFields);
-        body.put("task", task);
-        JsonNode data = client.patch("/open-apis/task/v2/tasks/" + command.taskId(),
-                Map.of("user_id_type", "open_id"), body).path("data");
-        String guid = data.path("task").path("guid").asText("");
-        return new UpdatedTask(StringUtils.hasText(guid) ? guid : command.taskId(), true);
+        // 飞书 task v2 PATCH 的 update_fields 不支持 members（1470400），负责人变更单独调用 add_members（幂等）
+        if (StringUtils.hasText(command.ownerId())) {
+            client.post("/open-apis/task/v2/tasks/" + command.taskId() + "/add_members",
+                    Map.of("user_id_type", "open_id"),
+                    Map.of("members", List.of(member(command.ownerId()))));
+            updated = true;
+        }
+        return new UpdatedTask(resultId, updated);
     }
 
     private Map<String, Object> due(OffsetDateTime dueTime) {

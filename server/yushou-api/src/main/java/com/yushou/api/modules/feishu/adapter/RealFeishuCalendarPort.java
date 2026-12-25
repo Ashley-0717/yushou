@@ -24,7 +24,7 @@ import java.util.Map;
  * <p>接口映射（飞书开放平台 calendar v4，均使用 tenant_access_token）：</p>
  * <ul>
  *   <li>忙闲：{@code POST /open-apis/calendar/v4/freebusy/list?user_id_type=open_id}
- *       body {@code {time_min, time_max, user_ids}} → {@code data.freebusy_list[]}；</li>
+ *       body {@code {time_min, time_max, user_id}}（单用户，按入参用户逐个调用）→ {@code data.freebusy_list[]}；</li>
  *   <li>创建：{@code POST /open-apis/calendar/v4/calendars/{calendarId}/events?user_id_type=open_id}，
  *       {@code start_time/end_time} 用 {@code {timestamp: 秒, timezone: Asia/Shanghai}}，
  *       {@code attendees[]} 为 {@code {type: user, user_id}}，返回 {@code data.event_id} 与
@@ -40,6 +40,7 @@ import java.util.Map;
 public class RealFeishuCalendarPort implements FeishuCalendarPort {
 
     private static final String TIMEZONE = "Asia/Shanghai";
+    private static final DateTimeFormatter RFC3339 = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ssXXX");
     private static final int MAX_FREEBUSY_USERS = 20;
     private static final int IDEMPOTENCY_CACHE_SIZE = 512;
 
@@ -69,32 +70,27 @@ public class RealFeishuCalendarPort implements FeishuCalendarPort {
         if (startTime == null || endTime == null || !startTime.isBefore(endTime)) {
             throw BizException.paramInvalid("startTime must be before endTime");
         }
-        Map<String, Object> body = new LinkedHashMap<>();
-        body.put("time_min", startTime.format(DateTimeFormatter.ISO_OFFSET_DATE_TIME));
-        body.put("time_max", endTime.format(DateTimeFormatter.ISO_OFFSET_DATE_TIME));
-        body.put("user_ids", userIds);
+        Map<String, List<BusyRange>> result = new LinkedHashMap<>();
         Map<String, String> query = new LinkedHashMap<>();
         query.put("user_id_type", "open_id");
-        JsonNode data = client.post("/open-apis/calendar/v4/freebusy/list", query, body).path("data");
-        Map<String, List<BusyRange>> result = new LinkedHashMap<>();
-        JsonNode list = data.path("freebusy_list");
-        if (list.isArray()) {
-            for (JsonNode entry : list) {
-                String userId = entry.path("user_id").asText("");
-                if (!StringUtils.hasText(userId)) {
-                    continue;
-                }
-                List<BusyRange> ranges = result.computeIfAbsent(userId, k -> new ArrayList<>());
-                JsonNode nested = entry.has("freebusy_list") ? entry.path("freebusy_list")
-                        : entry.path("busy_list");
-                if (nested.isArray()) {
-                    for (JsonNode item : nested) {
-                        addRange(ranges, item.path("start_time"), item.path("end_time"));
-                    }
-                } else {
-                    addRange(ranges, entry.path("start_time"), entry.path("end_time"));
+        for (String userId : userIds) {
+            if (!StringUtils.hasText(userId)) {
+                continue;
+            }
+            // 飞书 freebusy/list 单次只接收一个 user_id（user_ids 数组仅适用于 freebusy/batch）
+            Map<String, Object> body = new LinkedHashMap<>();
+            body.put("time_min", startTime.format(RFC3339));
+            body.put("time_max", endTime.format(RFC3339));
+            body.put("user_id", userId);
+            JsonNode data = client.post("/open-apis/calendar/v4/freebusy/list", query, body).path("data");
+            List<BusyRange> ranges = new ArrayList<>();
+            JsonNode list = data.path("freebusy_list");
+            if (list.isArray()) {
+                for (JsonNode item : list) {
+                    addRange(ranges, item.path("start_time"), item.path("end_time"));
                 }
             }
+            result.put(userId, ranges);
         }
         return result;
     }
@@ -164,13 +160,15 @@ public class RealFeishuCalendarPort implements FeishuCalendarPort {
         }
         JsonNode data = client.post("/open-apis/calendar/v4/calendars/" + encode(calendarId) + "/events",
                 Map.of("user_id_type", "open_id"), body).path("data");
-        String eventId = data.path("event_id").asText("");
+        // 飞书创建日程响应为 {"event": {"event_id": ..., "vchat": {...}}}；兼容扁平结构
+        JsonNode event = data.path("event").isObject() ? data.path("event") : data;
+        String eventId = event.path("event_id").asText("");
         if (!StringUtils.hasText(eventId)) {
             throw new BizException(ErrorCode.FEISHU_API_ERROR, "feishu calendar response missing event_id");
         }
-        String meetingUrl = data.path("vchat").path("meeting_url").asText("");
+        String meetingUrl = event.path("vchat").path("meeting_url").asText("");
         if (!StringUtils.hasText(meetingUrl)) {
-            meetingUrl = data.path("meeting_url").asText("");
+            meetingUrl = event.path("meeting_url").asText("");
         }
         CreatedEvent created = new CreatedEvent(eventId, meetingUrl);
         if (StringUtils.hasText(key)) {
@@ -236,7 +234,8 @@ public class RealFeishuCalendarPort implements FeishuCalendarPort {
         }
         JsonNode data = client.patch("/open-apis/calendar/v4/calendars/" + encode(calendarId)
                 + "/events/" + encode(command.eventId()), Map.of("user_id_type", "open_id"), body).path("data");
-        String eventId = data.path("event_id").asText("");
+        JsonNode event = data.path("event").isObject() ? data.path("event") : data;
+        String eventId = event.path("event_id").asText("");
         return new UpdatedEvent(StringUtils.hasText(eventId) ? eventId : command.eventId(), true);
     }
 

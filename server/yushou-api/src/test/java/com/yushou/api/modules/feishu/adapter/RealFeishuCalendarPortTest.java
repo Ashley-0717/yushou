@@ -29,12 +29,15 @@ class RealFeishuCalendarPortTest {
 
     @Test
     void listFreeBusyParsesRangeAndSendsIsoWindow() throws Exception {
-        try (FeishuStubServer stub = FeishuStubServer.start(req ->
-                FeishuStubServer.Response.ok("{\"code\":0,\"data\":{\"freebusy_list\":["
-                        + "{\"user_id\":\"ou_1\",\"start_time\":\"2026-12-26T01:00:00+08:00\","
-                        + "\"end_time\":\"2026-12-26T02:00:00+08:00\"},"
-                        + "{\"user_id\":\"ou_2\",\"freebusy_list\":[{\"start_time\":\"1798198800\","
-                        + "\"end_time\":\"1798202400\"}]}]}}"))) {
+        try (FeishuStubServer stub = FeishuStubServer.start(req -> {
+            if (req.body().contains("\"ou_1\"")) {
+                return FeishuStubServer.Response.ok("{\"code\":0,\"data\":{\"freebusy_list\":["
+                        + "{\"start_time\":\"2026-12-26T01:00:00+08:00\","
+                        + "\"end_time\":\"2026-12-26T02:00:00+08:00\"}]}}");
+            }
+            return FeishuStubServer.Response.ok("{\"code\":0,\"data\":{\"freebusy_list\":["
+                    + "{\"start_time\":\"1798198800\",\"end_time\":\"1798202400\"}]}}");
+        })) {
             RealFeishuCalendarPort port = new RealFeishuCalendarPort(stub.newClient(), CAL);
             OffsetDateTime start = OffsetDateTime.parse("2026-12-26T00:00:00+08:00");
             OffsetDateTime end = OffsetDateTime.parse("2026-12-26T08:00:00+08:00");
@@ -46,20 +49,40 @@ class RealFeishuCalendarPortTest {
             assertThat(busy.get("ou_1").get(0).startTime().toInstant())
                     .isEqualTo(OffsetDateTime.parse("2026-12-26T01:00:00+08:00").toInstant());
             assertThat(busy.get("ou_2")).hasSize(1);
-            FeishuStubServer.Request request = stub.lastRequest();
-            assertThat(request.path()).isEqualTo("/open-apis/calendar/v4/freebusy/list");
-            assertThat(request.query()).isEqualTo("user_id_type=open_id");
-            JsonNode body = objectMapper.readTree(request.body());
-            assertThat(body.path("user_ids")).hasSize(2);
-            assertThat(body.path("time_min").asText()).startsWith("2026-12-26T00:00");
+
+            assertThat(stub.requests()).hasSize(2);
+            for (int i = 0; i < 2; i++) {
+                FeishuStubServer.Request request = stub.requests().get(i);
+                assertThat(request.path()).isEqualTo("/open-apis/calendar/v4/freebusy/list");
+                assertThat(request.query()).isEqualTo("user_id_type=open_id");
+                JsonNode body = objectMapper.readTree(request.body());
+                assertThat(body.path("user_id").asText()).isEqualTo(i == 0 ? "ou_1" : "ou_2");
+                assertThat(body.has("user_ids")).isFalse();
+                assertThat(body.path("time_min").asText()).isEqualTo("2026-12-26T00:00:00+08:00");
+                assertThat(body.path("time_max").asText()).isEqualTo("2026-12-26T08:00:00+08:00");
+            }
+        }
+    }
+
+    @Test
+    void listFreeBusyReturnsEmptyRangesWhenUserHasNoBusySlot() throws Exception {
+        try (FeishuStubServer stub = FeishuStubServer.start(req ->
+                FeishuStubServer.Response.ok("{\"code\":0,\"data\":{}}"))) {
+            RealFeishuCalendarPort port = new RealFeishuCalendarPort(stub.newClient(), CAL);
+            Map<String, List<BusyRange>> busy = port.listFreeBusy(List.of("ou_1"),
+                    OffsetDateTime.parse("2026-12-26T00:00:00+08:00"),
+                    OffsetDateTime.parse("2026-12-27T00:00:00+08:00"));
+
+            assertThat(busy).containsOnlyKeys("ou_1");
+            assertThat(busy.get("ou_1")).isEmpty();
         }
     }
 
     @Test
     void createEventSendsAttendeesRemindersAndCachesIdempotencyKey() throws Exception {
         try (FeishuStubServer stub = FeishuStubServer.start(req ->
-                FeishuStubServer.Response.ok("{\"code\":0,\"data\":{\"event_id\":\"evt_100\","
-                        + "\"vchat\":{\"meeting_url\":\"https://vc.feishu.cn/j/100\"}}}"))) {
+                FeishuStubServer.Response.ok("{\"code\":0,\"data\":{\"event\":{\"event_id\":\"evt_100\","
+                        + "\"vchat\":{\"meeting_url\":\"https://vc.feishu.cn/j/100\"}}}}"))) {
             RealFeishuCalendarPort port = new RealFeishuCalendarPort(stub.newClient(), CAL);
             CreateEventCommand command = new CreateEventCommand("需求评审", 
                     OffsetDateTime.parse("2026-12-26T10:00:00+08:00"),
@@ -92,7 +115,7 @@ class RealFeishuCalendarPortTest {
     @Test
     void updateEventSendsOnlyProvidedFieldsAndSkipsWhenNothingToChange() throws Exception {
         try (FeishuStubServer stub = FeishuStubServer.start(req ->
-                FeishuStubServer.Response.ok("{\"code\":0,\"data\":{\"event_id\":\"evt_100\"}}"))) {
+                FeishuStubServer.Response.ok("{\"code\":0,\"data\":{\"event\":{\"event_id\":\"evt_100\"}}}"))) {
             RealFeishuCalendarPort port = new RealFeishuCalendarPort(stub.newClient(), CAL);
 
             UpdatedEvent unchanged = port.updateEvent(new UpdateEventCommand("evt_100", null, null, null,
@@ -118,7 +141,7 @@ class RealFeishuCalendarPortTest {
     void deleteEventTreatsAlreadyCancelledAsIdempotentSuccess() throws Exception {
         try (FeishuStubServer stub = FeishuStubServer.start(req -> {
             if (req.path().endsWith("/evt_cancelled")) {
-                return FeishuStubServer.Response.ok("{\"code\":193001,\"msg\":\"event has been canceled\"}");
+                return FeishuStubServer.Response.ok("{\"code\":193003,\"msg\":\"event is deleted\"}");
             }
             return FeishuStubServer.Response.ok("{\"code\":0,\"data\":{}}");
         })) {
