@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { toast } from '../composables/useToast'
-import { api, apiLog } from '../api/http'
+import { api } from '../api/http'
 
 const route = useRoute()
 const router = useRouter()
@@ -25,16 +25,9 @@ const pageTitle = computed(() => (route.meta.title as string) || '工作台')
 const userName = ref(localStorage.getItem('yushou_user') || '')
 const avatarChar = computed(() => (userName.value ? userName.value.slice(0, 1) : '?'))
 const canManageUsers = ref(false)
-const live = ref(false)
 
 const notifOpen = ref(false)
-const logOpen = ref(false)
-const notifications = ref<any[]>([
-  { tag: '待确认', tagClass: 'tag-orange', title: '「客户回访会议」纪要待确认发送', meta: '会议纪要Agent · 10分钟前' },
-  { tag: '进度', tagClass: 'tag-blue', title: '「Q4 产品方案」文档解析完成', meta: '文档处理Agent · 1小时前' },
-  { tag: '异常', tagClass: 'tag-red', title: '「供应商对账」任务执行失败', meta: '任务规划Agent · 昨天' },
-  { tag: '完成', tagClass: 'tag-green', title: '「周报撰写」已生成初稿', meta: '文档处理Agent · 昨天' },
-])
+const notifications = ref<any[]>([])
 
 function isActive(path: string) {
   return route.path === path
@@ -42,7 +35,6 @@ function isActive(path: string) {
 
 function go(path: string) {
   notifOpen.value = false
-  logOpen.value = false
   router.push(path)
 }
 
@@ -58,29 +50,25 @@ async function loadMe() {
     const roles: string[] = me?.user?.roles || []
     const permissions: string[] = me?.user?.permissions || []
     canManageUsers.value = roles.includes('PLATFORM_ADMIN') || permissions.includes('admin:user:write')
-    live.value = true
   } catch {
-    live.value = false
     if (!localStorage.getItem('yushou_token')) {
       router.replace('/login')
     }
   }
 }
 
-/** 6.3 通知列表 */
+/** 通知列表 */
 async function loadNotifications() {
   try {
     const d = await api.get('/messages', { pageSize: 20 })
-    if (d?.list?.length) {
-      notifications.value = d.list.map((n: any) => ({
-        tag: n.messageType || '通知',
-        tagClass: n.readStatus === 'UNREAD' ? 'tag-orange' : 'tag-gray',
-        title: n.title || n.content || '通知',
-        meta: `${n.bizType || '系统'} · ${n.createdAt || ''}`,
-      }))
-    }
+    notifications.value = (d?.list || []).map((n: any) => ({
+      tag: n.messageType || '通知',
+      tagClass: n.readStatus === 'UNREAD' ? 'tag-orange' : 'tag-gray',
+      title: n.title || n.content || '通知',
+      meta: `${n.bizType || '系统'} · ${n.createdAt || ''}`,
+    }))
   } catch {
-    // 保留原型数据，错误已由拦截器提示
+    notifications.value = []
   }
 }
 
@@ -113,18 +101,11 @@ async function logout() {
 
 function toggleNotif() {
   notifOpen.value = !notifOpen.value
-  logOpen.value = false
   if (notifOpen.value) void loadNotifications()
-}
-
-function toggleLog() {
-  logOpen.value = !logOpen.value
-  notifOpen.value = false
 }
 
 function closePanels() {
   notifOpen.value = false
-  logOpen.value = false
 }
 
 onMounted(() => {
@@ -180,8 +161,8 @@ onBeforeUnmount(() => document.removeEventListener('click', closePanels))
         <div class="avatar">{{ avatarChar }}</div>
         <div>
           <div class="user-name">{{ userName || '未登录' }}</div>
-          <div class="user-role" style="cursor: pointer" title="调用 POST /api/auth/logout" @click.stop="logout">
-            {{ live ? '点击退出登录' : '未连接后端 · 点击退出登录' }}
+          <div class="user-role" style="cursor: pointer" title="退出登录" @click.stop="logout">
+            点击退出登录
           </div>
         </div>
       </div>
@@ -192,18 +173,9 @@ onBeforeUnmount(() => document.removeEventListener('click', closePanels))
       <header class="topbar">
         <h1>{{ pageTitle }}</h1>
         <div class="spacer"></div>
-        <!-- 联调状态徽标：任意页面点击发起的请求都会显示在这里 -->
-        <button class="icon-btn" title="接口联调日志" @click.stop="toggleLog">
-          🔌<span v-if="apiLog.last" class="badge-dot" :style="{ background: apiLog.last.code === '00000' ? '#16a34a' : '#dc2626' }"></span>
-        </button>
-        <div v-if="apiLog.last" style="font-size: 11px; color: var(--text-3); margin-right: 4px; white-space: nowrap">
-          {{ apiLog.last.code }} · {{ apiLog.last.ms }}ms
-        </div>
-        <div class="search-box" @click="toast('搜索功能（原型演示）')">🔍 搜索任务、文档、知识…</div>
         <button class="icon-btn" title="消息通知" @click.stop="toggleNotif">
           🔔<span class="badge-dot"></span>
         </button>
-        <button class="icon-btn" title="设置" @click="toast('设置（原型演示）')">⚙️</button>
         <div class="avatar avatar-sm">{{ avatarChar }}</div>
 
         <div v-if="notifOpen" class="notif-panel" @click.stop>
@@ -212,31 +184,13 @@ onBeforeUnmount(() => document.removeEventListener('click', closePanels))
             <span class="more" style="cursor: pointer" @click.stop="markAllRead">全部标为已读 →</span>
           </div>
           <div class="notif-list">
+            <div v-if="!notifications.length" class="empty-hint" style="padding: 20px 16px">暂无消息通知</div>
             <div v-for="(n, i) in notifications" :key="i" class="todo-item" style="padding: 10px 16px">
               <span class="tag" :class="n.tagClass">{{ n.tag }}</span>
               <div>
                 <div class="todo-title">{{ n.title }}</div>
                 <div class="todo-meta">{{ n.meta }}</div>
               </div>
-            </div>
-          </div>
-        </div>
-
-        <div v-if="logOpen" class="notif-panel" @click.stop>
-          <div class="notif-head">
-            接口联调日志（共 {{ apiLog.total }} 次）
-            <span class="more" style="cursor: pointer" @click.stop="apiLog.entries = []">清空 →</span>
-          </div>
-          <div class="notif-list">
-            <div v-for="(e, i) in apiLog.entries" :key="i" class="todo-item" style="padding: 8px 16px">
-              <span class="tag" :class="e.code === '00000' ? 'tag-green' : 'tag-red'">{{ e.code }}</span>
-              <div>
-                <div class="todo-title">{{ e.method }} {{ e.path }}</div>
-                <div class="todo-meta">{{ e.time }} · {{ e.ms }}ms · {{ e.message }}</div>
-              </div>
-            </div>
-            <div v-if="!apiLog.entries.length" style="padding: 16px; font-size: 12px; color: var(--text-3)">
-              暂无请求，点击页面上的按钮即可发起真实接口调用
             </div>
           </div>
         </div>
