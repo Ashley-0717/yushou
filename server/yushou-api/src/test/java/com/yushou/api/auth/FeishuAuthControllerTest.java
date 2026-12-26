@@ -3,6 +3,7 @@ package com.yushou.api.auth;
 import com.yushou.api.auth.controller.FeishuAuthController;
 import com.yushou.api.auth.dto.FeishuLoginRequest;
 import com.yushou.api.auth.dto.LoginResponse;
+import com.yushou.api.auth.dto.ReauthResponse;
 import com.yushou.api.auth.dto.UserProfile;
 import com.yushou.api.auth.service.AuthService;
 import com.yushou.api.auth.service.FeishuAuthService;
@@ -24,6 +25,7 @@ import java.util.List;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.containsString;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -60,6 +62,8 @@ class FeishuAuthControllerTest {
         StringRedisTemplate redis = mock(StringRedisTemplate.class);
         when(redis.opsForValue()).thenReturn(valueOps);
         when(valueOps.getAndDelete("feishu:oauth:state:valid-state")).thenReturn("1");
+        when(valueOps.getAndDelete("feishu:reauth:state:reauth-state")).thenReturn("100100:1001");
+        when(valueOps.getAndDelete("feishu:reauth:state:reauth-bad")).thenReturn("not-a-pair");
 
         mockMvc = MockMvcBuilders
                 .standaloneSetup(new FeishuAuthController(props, feishuAuthService, authService, redis))
@@ -110,6 +114,46 @@ class FeishuAuthControllerTest {
                         .param("code", "feishu-code-1").param("state", "valid-state"))
                 .andExpect(status().isFound())
                 .andExpect(header().string("Location", containsString("login_error")));
+    }
+
+    @Test
+    void reauthCallbackIssuesReauthTokenAndRedirectsToCallbackPage() throws Exception {
+        when(authService.confirmFeishuReauth(100100L, 1001L, "reauth-code"))
+                .thenReturn(new ReauthResponse("ra_token-123", 300));
+
+        mockMvc.perform(get("/api/auth/feishu/callback")
+                        .param("code", "reauth-code").param("state", "reauth-state"))
+                .andExpect(status().isFound())
+                .andExpect(header().string("Location",
+                        "https://yushou.yanlei.fun/reauth/callback#reauth_token=ra_token-123&expires_in=300"));
+        verify(authService).confirmFeishuReauth(100100L, 1001L, "reauth-code");
+        verify(authService, never()).login(any());
+    }
+
+    @Test
+    void reauthCallbackFailureRedirectsWithReauthError() throws Exception {
+        when(authService.confirmFeishuReauth(100100L, 1001L, "reauth-code"))
+                .thenThrow(new BizException(ErrorCode.FEISHU_AUTH_FAILED, "feishu identity does not match current user"));
+
+        String location = mockMvc.perform(get("/api/auth/feishu/callback")
+                        .param("code", "reauth-code").param("state", "reauth-state"))
+                .andExpect(status().isFound())
+                .andReturn().getResponse().getHeader("Location");
+        assertThat(location)
+                .startsWith("https://yushou.yanlei.fun/reauth/callback#reauth_error=")
+                .contains("reauth_error");
+        verify(authService, never()).login(any());
+    }
+
+    @Test
+    void reauthCallbackWithMalformedStateRedirectsError() throws Exception {
+        String location = mockMvc.perform(get("/api/auth/feishu/callback")
+                        .param("code", "reauth-code").param("state", "reauth-bad"))
+                .andExpect(status().isFound())
+                .andReturn().getResponse().getHeader("Location");
+        assertThat(location).startsWith("https://yushou.yanlei.fun/reauth/callback#reauth_error=");
+        verify(authService, never()).confirmFeishuReauth(anyLong(), anyLong(), any());
+        verify(authService, never()).login(any());
     }
 
     @Test

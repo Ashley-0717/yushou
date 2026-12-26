@@ -10,9 +10,14 @@ import com.yushou.api.admin.service.AdminPromptService;
 import com.yushou.api.admin.service.AdminRoleService;
 import com.yushou.api.admin.service.AdminTenantService;
 import com.yushou.api.admin.service.AdminUserService;
+import com.yushou.api.admin.support.ReauthGuard;
+import com.yushou.api.auth.service.TokenService;
+import com.yushou.api.framework.auth.AuthContext;
+import com.yushou.api.framework.auth.UserPrincipal;
 import com.yushou.api.config.GlobalExceptionHandler;
 import com.yushou.common.api.PageQuery;
 import com.yushou.common.api.PageResult;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.MediaType;
@@ -22,8 +27,10 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import java.util.List;
 
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -47,6 +54,7 @@ class AdminEndpointContractTest {
     private AdminAuditService auditService;
     private AdminEvalService evalService;
     private AdminMetricsService metricsService;
+    private TokenService tokenService;
 
     private MockMvc tenants;
     private MockMvc users;
@@ -69,12 +77,17 @@ class AdminEndpointContractTest {
         auditService = mock(AdminAuditService.class);
         evalService = mock(AdminEvalService.class);
         metricsService = mock(AdminMetricsService.class);
-        tenants = mvc(new AdminTenantController(tenantService));
-        users = mvc(new AdminUserController(userService));
-        roles = mvc(new AdminRoleController(roleService));
-        models = mvc(new AdminModelController(modelService));
-        prompts = mvc(new AdminPromptController(promptService));
-        connectors = mvc(new AdminConnectorController(connectorService));
+        tokenService = mock(TokenService.class);
+        // 真实 ReauthGuard：只认当前用户 Redis 中存在的 TOKEN（契约测试用 mock TokenService 放行）
+        when(tokenService.consumeReauthToken(anyLong(), eq(TOKEN))).thenReturn(true);
+        ReauthGuard guard = new ReauthGuard(tokenService);
+        AuthContext.set(new UserPrincipal("1001", "100100", "", "管理员", "", null, null, 0));
+        tenants = mvc(new AdminTenantController(tenantService, guard));
+        users = mvc(new AdminUserController(userService, guard));
+        roles = mvc(new AdminRoleController(roleService, guard));
+        models = mvc(new AdminModelController(modelService, guard));
+        prompts = mvc(new AdminPromptController(promptService, guard));
+        connectors = mvc(new AdminConnectorController(connectorService, guard));
         auditLogs = mvc(new AdminAuditController(auditService));
         evals = mvc(new AdminEvalController(evalService));
         metrics = mvc(new AdminMetricsController(metricsService));
@@ -94,6 +107,11 @@ class AdminEndpointContractTest {
         when(connectorService.list()).thenReturn(List.of());
         when(connectorService.tools(any(), any())).thenReturn(List.of());
         when(metricsService.overview(any(), any())).thenReturn(new AdminDtos.MetricsOverviewVO());
+    }
+
+    @AfterEach
+    void tearDown() {
+        AuthContext.clear();
     }
 
     private MockMvc mvc(Object controller) {

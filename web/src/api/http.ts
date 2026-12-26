@@ -1,6 +1,7 @@
 import axios from 'axios'
 import { reactive } from 'vue'
 import { ElMessage } from 'element-plus'
+import { clearReauth } from './reauth'
 
 const http = axios.create({
   baseURL: '/api',
@@ -133,6 +134,10 @@ http.interceptors.response.use(
           return replay.data
         }
       }
+      if (body.errorCode === 'A0340') {
+        // 二次验证令牌缺失/过期/已使用：清掉本地令牌状态，页面会回到「未验证」
+        clearReauth()
+      }
       if (!redirectToLogin(body.errorCode, cfg.__skipRedirect)) {
         ElMessage.error(body.userTip || body.errorMessage || '请求失败')
       }
@@ -155,6 +160,9 @@ http.interceptors.response.use(
         return replay.data
       }
     }
+    if (String(code) === 'A0340') {
+      clearReauth()
+    }
     if (!redirectToLogin(String(code), cfg?.__skipRedirect)) {
       ElMessage.error(body?.userTip || body?.errorMessage || err.message || '网络异常')
     }
@@ -175,8 +183,10 @@ export const api = {
       headers: { ...idemHeaders(idempotent), ...(extraHeaders || {}) },
     }) as unknown as Promise<T>
   },
-  put<T = any>(url: string, data?: any, idempotent = false): Promise<T> {
-    return http.put(url, data, { headers: idemHeaders(idempotent) }) as unknown as Promise<T>
+  put<T = any>(url: string, data?: any, idempotent = false, extraHeaders?: Record<string, string>): Promise<T> {
+    return http.put(url, data, {
+      headers: { ...idemHeaders(idempotent), ...(extraHeaders || {}) },
+    }) as unknown as Promise<T>
   },
   del<T = any>(url: string, idempotent = false): Promise<T> {
     return http.delete(url, { headers: idemHeaders(idempotent) }) as unknown as Promise<T>

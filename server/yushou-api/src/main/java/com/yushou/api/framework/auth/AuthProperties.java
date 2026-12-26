@@ -48,7 +48,7 @@ public class AuthProperties {
      * 本地/联调 mock 开关：为 true 时不调用飞书开放平台，登录直接映射到配置的演示身份。
      * 生产环境必须设为 false（AUTH_MOCK_ENABLED=false）。
      */
-    private boolean mockEnabled = true;
+    private boolean mockEnabled = false;
 
     private final Feishu feishu = new Feishu();
 

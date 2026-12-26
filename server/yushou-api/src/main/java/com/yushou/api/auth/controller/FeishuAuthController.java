@@ -2,9 +2,11 @@ package com.yushou.api.auth.controller;
 
 import com.yushou.api.auth.dto.FeishuLoginRequest;
 import com.yushou.api.auth.dto.LoginResponse;
+import com.yushou.api.auth.dto.ReauthResponse;
 import com.yushou.api.auth.service.AuthService;
 import com.yushou.api.auth.service.FeishuAuthService;
 import com.yushou.api.auth.service.JwtService;
+import com.yushou.api.auth.support.ReauthFlow;
 import com.yushou.api.config.FeishuProperties;
 import com.yushou.common.exception.BizException;
 import lombok.RequiredArgsConstructor;
@@ -77,6 +79,11 @@ public class FeishuAuthController {
         if (code == null || state == null) {
             return redirectError("缺少授权码或 state");
         }
+        // 二次验证（5.5 弹窗授权）与登录共用同一回调地址，靠独立 state 前缀区分，互不串用
+        String reauthSaved = redisTemplate.opsForValue().getAndDelete(ReauthFlow.STATE_PREFIX + state);
+        if (reauthSaved != null) {
+            return completeReauth(code, state, reauthSaved);
+        }
         String saved = redisTemplate.opsForValue().getAndDelete(STATE_PREFIX + state);
         if (saved == null) {
             return redirectError("state 校验失败或已过期，请重新登录");
@@ -105,6 +112,42 @@ public class FeishuAuthController {
             String tip = e.getUserTip() == null || e.getUserTip().isBlank() ? e.getMessage() : e.getUserTip();
             return redirectError(tip);
         }
+    }
+
+    /**
+     * 5.5 弹窗授权回调：state 里绑定发起人的 tenantId:userId，换码校验 open_id 归属该用户后
+     * 签发一次性二次验证令牌，302 回前端 {@code /reauth/callback#reauth_token=...&expires_in=...}。
+     * 令牌放在 URL fragment，不进入服务端访问日志。
+     */
+    private ResponseEntity<Void> completeReauth(String code, String state, String saved) {
+        long[] ids = ReauthFlow.decode(saved);
+        if (ids == null) {
+            log.warn("feishu reauth state invalid: state={}", state);
+            return redirectReauthError("二次验证 state 无效，请重新验证");
+        }
+        try {
+            ReauthResponse result = authService.confirmFeishuReauth(ids[0], ids[1], code);
+            String target = trimTrailingSlash(props.getWebBaseUrl())
+                    + "/reauth/callback#reauth_token=" + URLEncoder.encode(result.reauthToken(), StandardCharsets.UTF_8)
+                    + "&expires_in=" + result.expiresIn();
+            log.info("feishu reauth success: tenantId={}, userId={}", ids[0], ids[1]);
+            return ResponseEntity.status(HttpStatus.FOUND).header("Location", target).build();
+        } catch (BizException e) {
+            log.warn("feishu reauth failed: state={}, errorCode={}, reason={}",
+                    state, e.getErrorCode(), e.getMessage());
+            String tip = e.getUserTip() == null || e.getUserTip().isBlank() ? e.getMessage() : e.getUserTip();
+            return redirectReauthError(tip);
+        }
+    }
+
+    private ResponseEntity<Void> redirectReauthError(String msg) {
+        String target = trimTrailingSlash(props.getWebBaseUrl())
+                + "/reauth/callback#reauth_error=" + URLEncoder.encode(msg, StandardCharsets.UTF_8);
+        return ResponseEntity.status(HttpStatus.FOUND).header("Location", target).build();
+    }
+
+    private static String trimTrailingSlash(String url) {
+        return url == null ? "" : url.replaceAll("/+$", "");
     }
 
     private ResponseEntity<Void> redirectError(String msg) {

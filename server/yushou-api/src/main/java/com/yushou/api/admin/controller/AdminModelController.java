@@ -28,6 +28,7 @@ import java.util.List;
 public class AdminModelController {
 
     private final AdminModelService service;
+    private final ReauthGuard reauthGuard;
 
     @GetMapping("/models")
     @RequirePermissions(AdminCodes.MODEL_MANAGE)
@@ -44,7 +45,7 @@ public class AdminModelController {
     public ApiResponse<AdminDtos.ModelVO> createModel(
             @RequestHeader(value = ReauthGuard.HEADER, required = false) String reauthToken,
             @RequestBody AdminRequests.ModelUpsertRequest request) {
-        ReauthGuard.require(reauthToken);
+        reauthGuard.require(reauthToken);
         return ApiResponse.ok(service.create(request));
     }
 
@@ -56,7 +57,7 @@ public class AdminModelController {
             @PathVariable String modelId,
             @RequestHeader(value = ReauthGuard.HEADER, required = false) String reauthToken,
             @RequestBody AdminRequests.ModelUpsertRequest request) {
-        ReauthGuard.require(reauthToken);
+        reauthGuard.require(reauthToken);
         return ApiResponse.ok(service.update(modelId, request));
     }
 
@@ -67,7 +68,7 @@ public class AdminModelController {
             @PathVariable String modelId,
             @RequestHeader(value = ReauthGuard.HEADER, required = false) String reauthToken,
             @RequestBody(required = false) AdminRequests.ModelTestRequest request) {
-        ReauthGuard.require(reauthToken);
+        reauthGuard.require(reauthToken);
         return ApiResponse.ok(service.test(modelId, request));
     }
 
@@ -85,7 +86,7 @@ public class AdminModelController {
             @PathVariable String scene,
             @RequestHeader(value = ReauthGuard.HEADER, required = false) String reauthToken,
             @RequestBody AdminRequests.ModelRouteUpdateRequest request) {
-        ReauthGuard.require(reauthToken);
+        reauthGuard.require(reauthToken);
         return ApiResponse.ok(service.updateRoute(scene, request));
     }
 }

@@ -4,6 +4,7 @@ import com.yushou.api.auth.dto.FeishuLoginRequest;
 import com.yushou.api.auth.dto.LoginResponse;
 import com.yushou.api.auth.dto.LogoutRequest;
 import com.yushou.api.auth.dto.MeResponse;
+import com.yushou.api.auth.dto.ReauthAuthorizeResponse;
 import com.yushou.api.auth.dto.ReauthRequest;
 import com.yushou.api.auth.dto.ReauthResponse;
 import com.yushou.api.auth.dto.RefreshRequest;
@@ -61,5 +62,14 @@ public class AuthController {
     @PostMapping("/reauths")
     public ApiResponse<ReauthResponse> reauth(@Valid @RequestBody ReauthRequest request) {
         return ApiResponse.ok(authService.reauth(request));
+    }
+
+    /**
+     * 5.5 二次验证授权入口（不要求 Idempotency-Key）：需已登录；
+     * 真实模式返回飞书授权地址供前端弹窗打开，mock 模式直接返回一次性令牌。
+     */
+    @PostMapping("/reauths/authorize")
+    public ApiResponse<ReauthAuthorizeResponse> authorizeReauth() {
+        return ApiResponse.ok(authService.authorizeReauth());
     }
 }

@@ -10,6 +10,12 @@ const router = createRouter({
       meta: { title: '登录' },
     },
     {
+      path: '/reauth/callback',
+      name: 'reauth-callback',
+      component: () => import('../views/ReauthCallbackView.vue'),
+      meta: { title: '二次验证' },
+    },
+    {
       path: '/',
       component: () => import('../views/MainLayout.vue'),
       children: [
