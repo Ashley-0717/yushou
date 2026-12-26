@@ -6,8 +6,8 @@ import java.time.Duration;
 /**
  * 对象存储适配接口（接口设计文档 2.11 / 14.1~14.3）。
  *
- * <p>默认实现为本地文件存储 LocalFileStorageServiceImpl；接入 MinIO/OSS 时
- * 提供新的实现并替换 Bean 即可（需生成真实预签名 URL）。</p>
+ * <p>默认实现为本地文件存储 LocalFileStorageServiceImpl；MinIO 实现已在仓库，
+ * 切换只需设置 STORAGE_TYPE=minio 与 MINIO_SECRET_KEY，无需新增实现。</p>
  */
 public interface FileStorageService {
 

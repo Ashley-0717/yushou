@@ -98,8 +98,8 @@ yushou:
     # 本地存储适配器根目录（type=local 时使用）
     root: ${STORAGE_ROOT:./data/files}
     download-base-url: ${STORAGE_DOWNLOAD_BASE_URL:}
-    # 本地短时下载链接签名密钥（type=minio 时由 MinIO 预签名 URL 替代；生产也必须用环境变量覆盖）
-    sign-secret: ${STORAGE_SIGN_SECRET:dev-only-storage-sign-secret-change-me}
+    # 本地短时下载链接签名密钥（type=minio 时由 MinIO 预签名 URL 替代）；无默认值，未配置时本地适配器进程内随机生成
+    sign-secret: ${STORAGE_SIGN_SECRET:}
     max-upload-bytes: 209715200
     allowed-extensions: doc,docx,pdf,ppt,pptx,xls,xlsx,txt,md,png,jpg,jpeg,webp,m4a,mp3,wav
     download-url-ttl-seconds: 600
