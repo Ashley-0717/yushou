@@ -5,6 +5,7 @@ import com.yushou.model.enums.ConfirmationRiskLevel;
 
 import java.time.OffsetDateTime;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 
 /**
@@ -15,6 +16,19 @@ public interface ConfirmationPort {
 
     /** 创建待确认项（初始 status=PENDING，version=0）。 */
     CreatedConfirmation create(CreateConfirmationCommand command);
+
+    /**
+     * 查找同一业务对象尚未结束（PENDING/EXECUTING 且未过期）的待确认项，用于重复提交时复用，
+     * 避免不同幂等键对同一业务对象重复创建确认单。
+     *
+     * @param payloadField payload 中的业务键字段名（如 {@code draftId}）
+     * @param payloadValue 业务键值（按文本比较）
+     * @return 命中的既有确认单；无则 {@link Optional#empty()}
+     */
+    default Optional<ExistingConfirmation> findActive(String tenantId, ConfirmationConfirmationType confirmationType,
+                                                      String requestedBy, String payloadField, String payloadValue) {
+        return Optional.empty();
+    }
 
     /**
      * @param requestedBy    发起人 userId
@@ -30,5 +44,9 @@ public interface ConfirmationPort {
     }
 
     record CreatedConfirmation(String confirmationId, String status, OffsetDateTime expiresAt) {
+    }
+
+    /** 既有待确认项摘要（复用时直接作为 202 响应返回）。 */
+    record ExistingConfirmation(String confirmationId, String status, OffsetDateTime expiresAt) {
     }
 }

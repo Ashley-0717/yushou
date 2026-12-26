@@ -30,6 +30,8 @@ import com.yushou.common.api.PageResult;
 import com.yushou.common.exception.BizException;
 import com.yushou.mapper.ScheduleDraftMapper;
 import com.yushou.mapper.ScheduleMapper;
+import com.yushou.mapper.condition.ScheduleListCondition;
+import com.yushou.mapper.condition.ScheduleOverlapQuery;
 import com.yushou.model.entity.Schedule;
 import com.yushou.model.entity.ScheduleDraft;
 import com.yushou.model.enums.ConfirmationConfirmationType;
@@ -48,6 +50,7 @@ import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -313,8 +316,14 @@ class ScheduleServiceImplTest {
         assertThat(auditCaptor.getValue().result()).isEqualTo("SUCCESS");
 
         verify(feishuCalendarPort).listFreeBusy(eq(List.of(USER, ATTENDEE)), eq(DEC30_START), eq(DEC30_END));
-        verify(scheduleMapper).selectOverlappingForUsers(eq(TENANT_ID), eq(List.of(USER, ATTENDEE)),
-                isNull(), eq(DEC30_START), eq(DEC30_END));
+        ArgumentCaptor<ScheduleOverlapQuery> overlapCaptor = ArgumentCaptor.forClass(ScheduleOverlapQuery.class);
+        verify(scheduleMapper).selectOverlappingForUsers(overlapCaptor.capture());
+        ScheduleOverlapQuery overlapQuery = overlapCaptor.getValue();
+        assertThat(overlapQuery.tenantId()).isEqualTo(TENANT_ID);
+        assertThat(overlapQuery.userIds()).containsExactly(USER, ATTENDEE);
+        assertThat(overlapQuery.excludeScheduleId()).isNull();
+        assertThat(overlapQuery.startTime()).isEqualTo(DEC30_START);
+        assertThat(overlapQuery.endTime()).isEqualTo(DEC30_END);
     }
 
     @Test
@@ -439,7 +448,7 @@ class ScheduleServiceImplTest {
     @Test
     void createDraft_organizerOwnOverlapProducesTimeOverlapAndAlternatives() {
         Schedule busy = overlap(1L, USER_ID, "张三", DEC30_START, DEC30_END, "[]");
-        when(scheduleMapper.selectOverlappingForUsers(anyLong(), anyList(), any(), any(), any()))
+        when(scheduleMapper.selectOverlappingForUsers(any()))
                 .thenReturn(List.of(busy));
 
         ScheduleDraftVO vo = service.createDraft(structuredRequest());
@@ -468,7 +477,7 @@ class ScheduleServiceImplTest {
     void createDraft_attendeeInternalOverlapProducesAttendeeBusy() {
         Schedule busy = overlap(2L, OTHER_USER_ID, "王五", DEC30_START, DEC30_END,
                 "[{\"userId\":\"" + ATTENDEE + "\",\"name\":\"陈默\",\"status\":\"ACCEPTED\"}]");
-        when(scheduleMapper.selectOverlappingForUsers(anyLong(), anyList(), any(), any(), any()))
+        when(scheduleMapper.selectOverlappingForUsers(any()))
                 .thenReturn(List.of(busy));
 
         ScheduleDraftVO vo = service.createDraft(structuredRequest());
@@ -521,7 +530,7 @@ class ScheduleServiceImplTest {
                         new FeishuCalendarPort.BusyRange(DEC30_START.minusHours(1), DEC30_START.plusMinutes(30))),
                         ATTENDEE, List.of()));
         Schedule internal = overlap(3L, USER_ID, "张三", DEC30_START.plusMinutes(15), DEC30_END.plusHours(1), "[]");
-        when(scheduleMapper.selectOverlappingForUsers(anyLong(), anyList(), any(), any(), any()))
+        when(scheduleMapper.selectOverlappingForUsers(any()))
                 .thenReturn(List.of(internal));
 
         ScheduleDraftVO vo = service.createDraft(structuredRequest());
@@ -536,7 +545,7 @@ class ScheduleServiceImplTest {
     void createDraft_alternativesPreferFullyAvailableSlotsWithinWorkingHours() {
         // 原始时段冲突：组织者内部日程占用原时段
         Schedule busy = overlap(1L, USER_ID, "张三", DEC30_START, DEC30_END, "[]");
-        when(scheduleMapper.selectOverlappingForUsers(anyLong(), anyList(), any(), any(), any()))
+        when(scheduleMapper.selectOverlappingForUsers(any()))
                 .thenReturn(List.of(busy));
         // 参会人 1 从今天 00:00（Asia/Shanghai）忙到明天 12:00（Asia/Shanghai）= 2026-12-25 16:00Z ~ 2026-12-26 04:00Z
         OffsetDateTime busyStart = OffsetDateTime.of(2026, 12, 25, 0, 0, 0, 0, ZoneOffset.ofHours(8))
@@ -710,7 +719,7 @@ class ScheduleServiceImplTest {
         OffsetDateTime newEnd = DEC30_END.plusHours(2);
         Schedule busy = overlap(4L, OTHER_USER_ID, "王五", newStart, newEnd,
                 "[{\"userId\":\"" + ATTENDEE + "\",\"name\":\"陈默\",\"status\":\"ACCEPTED\"}]");
-        when(scheduleMapper.selectOverlappingForUsers(anyLong(), anyList(), any(), any(), any()))
+        when(scheduleMapper.selectOverlappingForUsers(any()))
                 .thenReturn(List.of(busy));
         UpdateScheduleDraftRequest request = new UpdateScheduleDraftRequest();
         request.setVersion(0);
@@ -800,6 +809,34 @@ class ScheduleServiceImplTest {
         verifyNoInteractions(feishuCalendarPort);
         verify(draftMapper, never()).updateWithVersion(any(), anyInt());
         verify(auditPort).record(any());
+    }
+
+    @Test
+    void submitCreate_reusesExistingActiveConfirmationInsteadOfCreatingDuplicate() {
+        ScheduleDraft draft = draft();
+        OffsetDateTime expiresAt = NOW.plusHours(6);
+        when(draftMapper.selectActive(TENANT_ID, 5001L)).thenReturn(draft);
+        when(confirmationPort.findActive(TENANT, ConfirmationConfirmationType.CALENDAR_CREATE, USER,
+                "draftId", "5001")).thenReturn(Optional.of(
+                new ConfirmationPort.ExistingConfirmation("395107526963761152", "PENDING", expiresAt)));
+        CreateScheduleRequest request = new CreateScheduleRequest();
+        request.setDraftId("5001");
+
+        ConfirmationRefVO vo = service.submitCreate(request);
+
+        assertThat(vo.getConfirmationId()).isEqualTo("395107526963761152");
+        assertThat(vo.getStatus()).isEqualTo("PENDING");
+        assertThat(vo.getExpiresAt()).isEqualTo("2026-12-25 12:00:00");
+        verify(draftMapper).lockActive(TENANT_ID, 5001L);
+        verify(confirmationPort).findActive(TENANT, ConfirmationConfirmationType.CALENDAR_CREATE, USER,
+                "draftId", "5001");
+        verify(confirmationPort, never()).create(any());
+        verifyNoInteractions(scheduleMapper, feishuCalendarPort);
+        ArgumentCaptor<AuditPort.AuditEvent> auditCaptor = ArgumentCaptor.forClass(AuditPort.AuditEvent.class);
+        verify(auditPort).record(auditCaptor.capture());
+        assertThat(auditCaptor.getValue().action()).isEqualTo("schedule.create.submit");
+        assertThat(auditCaptor.getValue().detail())
+                .contains("confirmationId=395107526963761152").contains("reused=true");
     }
 
     @Test
@@ -916,7 +953,7 @@ class ScheduleServiceImplTest {
     void list_spanExactly62DaysIsAllowed() {
         ScheduleListQuery query = listQuery(LocalDateTime.of(2026, 10, 1, 0, 0),
                 LocalDateTime.of(2026, 12, 2, 0, 0));
-        when(scheduleMapper.countVisible(anyLong(), anyLong(), anyString(), any(), any())).thenReturn(0L);
+        when(scheduleMapper.countVisible(any())).thenReturn(0L);
 
         PageResult<ScheduleVO> result = service.list(query);
 
@@ -944,7 +981,7 @@ class ScheduleServiceImplTest {
     void list_emptyTotalReturnsEmptyPageWithoutPageQuery() {
         ScheduleListQuery query = listQuery(LocalDateTime.of(2026, 12, 1, 0, 0),
                 LocalDateTime.of(2026, 12, 31, 0, 0));
-        when(scheduleMapper.countVisible(anyLong(), anyLong(), anyString(), any(), any())).thenReturn(0L);
+        when(scheduleMapper.countVisible(any())).thenReturn(0L);
 
         PageResult<ScheduleVO> result = service.list(query);
 
@@ -952,8 +989,7 @@ class ScheduleServiceImplTest {
         assertThat(result.getPageNum()).isEqualTo(1);
         assertThat(result.getPageSize()).isEqualTo(20);
         assertThat(result.getList()).isEmpty();
-        verify(scheduleMapper, never()).selectVisiblePage(anyLong(), anyLong(), anyString(),
-                any(), any(), anyBoolean(), anyInt(), anyLong());
+        verify(scheduleMapper, never()).selectVisiblePage(any());
     }
 
     @Test
@@ -962,10 +998,8 @@ class ScheduleServiceImplTest {
                 LocalDateTime.of(2026, 12, 31, 0, 0));
         query.setPageNum(5);
         query.setPageSize(2);
-        when(scheduleMapper.countVisible(eq(TENANT_ID), eq(USER_ID), eq(USER),
-                any(), any())).thenReturn(5L);
-        when(scheduleMapper.selectVisiblePage(eq(TENANT_ID), eq(USER_ID), eq(USER),
-                any(), any(), eq(false), eq(2), eq(4L))).thenReturn(List.of(schedule()));
+        when(scheduleMapper.countVisible(any())).thenReturn(5L);
+        when(scheduleMapper.selectVisiblePage(any())).thenReturn(List.of(schedule()));
 
         PageResult<ScheduleVO> result = service.list(query);
 
@@ -997,10 +1031,17 @@ class ScheduleServiceImplTest {
         assertThat(vo.getCreatedAt()).isEqualTo("2026-12-24 06:00:00");
         assertThat(vo.getUpdatedAt()).isEqualTo("2026-12-24 06:00:00");
 
-        verify(scheduleMapper).selectVisiblePage(eq(TENANT_ID), eq(USER_ID), eq(USER),
-                eq(OffsetDateTime.of(2026, 12, 1, 0, 0, 0, 0, ZoneOffset.UTC)),
-                eq(OffsetDateTime.of(2026, 12, 31, 0, 0, 0, 0, ZoneOffset.UTC)),
-                eq(false), eq(2), eq(4L));
+        ArgumentCaptor<ScheduleListCondition> pageCaptor = ArgumentCaptor.forClass(ScheduleListCondition.class);
+        verify(scheduleMapper).selectVisiblePage(pageCaptor.capture());
+        ScheduleListCondition pageCondition = pageCaptor.getValue();
+        assertThat(pageCondition.tenantId()).isEqualTo(TENANT_ID);
+        assertThat(pageCondition.userId()).isEqualTo(USER_ID);
+        assertThat(pageCondition.userIdText()).isEqualTo(USER);
+        assertThat(pageCondition.rangeStart()).isEqualTo(OffsetDateTime.of(2026, 12, 1, 0, 0, 0, 0, ZoneOffset.UTC));
+        assertThat(pageCondition.rangeEnd()).isEqualTo(OffsetDateTime.of(2026, 12, 31, 0, 0, 0, 0, ZoneOffset.UTC));
+        assertThat(pageCondition.asc()).isFalse();
+        assertThat(pageCondition.limit()).isEqualTo(2);
+        assertThat(pageCondition.offset()).isEqualTo(4L);
     }
 
     @Test
@@ -1009,15 +1050,21 @@ class ScheduleServiceImplTest {
                 LocalDateTime.of(2026, 12, 31, 0, 0));
         query.setSortBy("startTime");
         query.setSortOrder("ASC");
-        when(scheduleMapper.countVisible(anyLong(), anyLong(), anyString(), any(), any())).thenReturn(1L);
-        when(scheduleMapper.selectVisiblePage(anyLong(), anyLong(), anyString(), any(), any(),
-                eq(true), eq(20), eq(0L))).thenReturn(List.of(schedule()));
+        when(scheduleMapper.countVisible(any())).thenReturn(1L);
+        when(scheduleMapper.selectVisiblePage(any())).thenReturn(List.of(schedule()));
 
         PageResult<ScheduleVO> result = service.list(query);
 
         assertThat(result.getList()).hasSize(1);
-        verify(scheduleMapper).selectVisiblePage(eq(TENANT_ID), eq(USER_ID), eq(USER),
-                any(), any(), eq(true), eq(20), eq(0L));
+        ArgumentCaptor<ScheduleListCondition> pageCaptor = ArgumentCaptor.forClass(ScheduleListCondition.class);
+        verify(scheduleMapper).selectVisiblePage(pageCaptor.capture());
+        ScheduleListCondition pageCondition = pageCaptor.getValue();
+        assertThat(pageCondition.tenantId()).isEqualTo(TENANT_ID);
+        assertThat(pageCondition.userId()).isEqualTo(USER_ID);
+        assertThat(pageCondition.userIdText()).isEqualTo(USER);
+        assertThat(pageCondition.asc()).isTrue();
+        assertThat(pageCondition.limit()).isEqualTo(20);
+        assertThat(pageCondition.offset()).isEqualTo(0L);
     }
 
     // =====================================================================
@@ -1195,9 +1242,16 @@ class ScheduleServiceImplTest {
         // 不直接修改 schedule 行；冲突检测排除自身
         verify(scheduleMapper, never()).insert(any(Schedule.class));
         verify(scheduleMapper, never()).updateById(any(Schedule.class));
-        verify(scheduleMapper).selectOverlappingForUsers(eq(TENANT_ID), eq(List.of(USER, ATTENDEE)),
-                eq(7001L), eq(OffsetDateTime.of(2026, 12, 30, 7, 0, 0, 0, ZoneOffset.UTC)),
-                eq(OffsetDateTime.of(2026, 12, 30, 8, 0, 0, 0, ZoneOffset.UTC)));
+        ArgumentCaptor<ScheduleOverlapQuery> overlapCaptor = ArgumentCaptor.forClass(ScheduleOverlapQuery.class);
+        verify(scheduleMapper).selectOverlappingForUsers(overlapCaptor.capture());
+        ScheduleOverlapQuery overlapQuery = overlapCaptor.getValue();
+        assertThat(overlapQuery.tenantId()).isEqualTo(TENANT_ID);
+        assertThat(overlapQuery.userIds()).containsExactly(USER, ATTENDEE);
+        assertThat(overlapQuery.excludeScheduleId()).isEqualTo(7001L);
+        assertThat(overlapQuery.startTime())
+                .isEqualTo(OffsetDateTime.of(2026, 12, 30, 7, 0, 0, 0, ZoneOffset.UTC));
+        assertThat(overlapQuery.endTime())
+                .isEqualTo(OffsetDateTime.of(2026, 12, 30, 8, 0, 0, 0, ZoneOffset.UTC));
         verify(auditPort).record(any());
     }
 
@@ -1208,7 +1262,7 @@ class ScheduleServiceImplTest {
         OffsetDateTime newEnd = OffsetDateTime.of(2026, 12, 30, 8, 0, 0, 0, ZoneOffset.UTC);
         Schedule busy = overlap(2L, OTHER_USER_ID, "王五", newStart, newEnd,
                 "[{\"userId\":\"" + ATTENDEE + "\",\"name\":\"陈默\",\"status\":\"ACCEPTED\"}]");
-        when(scheduleMapper.selectOverlappingForUsers(anyLong(), anyList(), any(), any(), any()))
+        when(scheduleMapper.selectOverlappingForUsers(any()))
                 .thenReturn(List.of(busy));
         UpdateScheduleRequest request = new UpdateScheduleRequest();
         request.setVersion(1);

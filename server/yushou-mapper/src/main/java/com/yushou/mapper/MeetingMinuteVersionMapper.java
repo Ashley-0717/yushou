@@ -34,7 +34,8 @@ public interface MeetingMinuteVersionMapper extends BaseMapper<MeetingMinuteVers
 
     @Select("""
             <script>
-            SELECT """ + COLUMNS + """
+            SELECT
+            """ + COLUMNS + """
             FROM meeting_minute_version
             WHERE tenant_id = #{tenantId} AND meeting_id = #{meetingId}
             ORDER BY version <choose><when test="asc">ASC</when><otherwise>DESC</otherwise></choose>, id DESC

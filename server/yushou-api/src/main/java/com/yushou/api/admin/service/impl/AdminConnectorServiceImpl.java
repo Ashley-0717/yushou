@@ -12,6 +12,7 @@ import com.yushou.api.admin.support.AdminAuthSupport;
 import com.yushou.api.admin.support.AdminCodes;
 import com.yushou.api.admin.support.AdminIds;
 import com.yushou.api.admin.support.AdminJson;
+import com.yushou.api.admin.support.AdminSecretCipher;
 import com.yushou.api.admin.support.AdminTime;
 import com.yushou.api.admin.support.Masking;
 import com.yushou.common.api.ErrorCode;
@@ -21,10 +22,8 @@ import com.yushou.model.entity.ToolRegistry;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
-import java.nio.charset.StandardCharsets;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
-import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -37,6 +36,7 @@ public class AdminConnectorServiceImpl implements AdminConnectorService {
 
     private final ConnectorMapper connectorMapper;
     private final ToolRegistryMapper toolMapper;
+    private final AdminSecretCipher secretCipher;
     private final AdminAuditRecorder audit;
 
     @Override
@@ -160,21 +160,13 @@ public class AdminConnectorServiceImpl implements AdminConnectorService {
         return vo;
     }
 
-    /** V1 占位：凭据以编码隔离写入，正式版接 KMS / 信封加密后替换。 */
-    private static String encodeCredentials(Map<String, String> values) {
-        return Base64.getEncoder().encodeToString(
-                AdminJson.stringify(values).getBytes(StandardCharsets.UTF_8));
+    /** 凭据以 AES-GCM 加密写入 credential_cipher，响应仅掩码。 */
+    private String encodeCredentials(Map<String, String> values) {
+        return secretCipher.encrypt(AdminJson.stringify(values));
     }
 
-    private static Map<String, String> decodeCredentials(String value) {
-        if (value == null || value.isBlank()) {
-            return new LinkedHashMap<>();
-        }
-        try {
-            String json = new String(Base64.getDecoder().decode(value), StandardCharsets.UTF_8);
-            return AdminJson.stringMap(json);
-        } catch (IllegalArgumentException e) {
-            return new LinkedHashMap<>();
-        }
+    private Map<String, String> decodeCredentials(String value) {
+        String json = secretCipher.decrypt(value);
+        return json == null || json.isBlank() ? new LinkedHashMap<>() : AdminJson.stringMap(json);
     }
 }

@@ -38,6 +38,7 @@ import com.yushou.mapper.MeetingMinuteMapper;
 import com.yushou.mapper.MeetingMinuteVersionMapper;
 import com.yushou.mapper.MeetingTranscriptionMapper;
 import com.yushou.mapper.TranscriptSegmentMapper;
+import com.yushou.mapper.condition.MeetingListCondition;
 import com.yushou.model.entity.Meeting;
 import com.yushou.model.entity.MeetingMinute;
 import com.yushou.model.entity.MeetingMinuteVersion;
@@ -334,12 +335,11 @@ class MeetingServiceImplTest {
     void list_escapesKeywordClampsPageAndMapsBriefs() {
         OffsetDateTime from = OffsetDateTime.of(2026, 12, 1, 0, 0, 0, 0, ZoneOffset.UTC);
         OffsetDateTime to = OffsetDateTime.of(2026, 12, 31, 23, 59, 59, 0, ZoneOffset.UTC);
-        when(meetingMapper.countVisible(TENANT_ID, USER_ID, USER, "%100!%!_!!%", "CREATED", from, to))
-                .thenReturn(25L);
+        ArgumentCaptor<MeetingListCondition> countCaptor = ArgumentCaptor.forClass(MeetingListCondition.class);
+        when(meetingMapper.countVisible(countCaptor.capture())).thenReturn(25L);
         Meeting listed = visibleMeeting();
         listed.setParticipantCount(5);
-        when(meetingMapper.selectVisiblePage(TENANT_ID, USER_ID, USER, "%100!%!_!!%", "CREATED", from, to,
-                "createdAt", true, 20, 20L)).thenReturn(List.of(listed));
+        when(meetingMapper.selectVisiblePage(any())).thenReturn(List.of(listed));
         MeetingTranscription latest = transcription(2001L, "PROCESSING", 40);
         when(transcriptionMapper.selectLatest(TENANT_ID, MEETING_ID)).thenReturn(latest);
         when(minuteMapper.selectByMeeting(TENANT_ID, MEETING_ID)).thenReturn(minute(MINUTE_ID, "DRAFT", 2, "摘要"));
@@ -371,18 +371,33 @@ class MeetingServiceImplTest {
         assertThat(vo.getTranscription().getProgress()).isEqualTo(40);
         assertThat(vo.getMinutes().getMinutesId()).isEqualTo("3001");
         assertThat(vo.getMinutes().getVersion()).isEqualTo(2);
+
+        ArgumentCaptor<MeetingListCondition> pageCaptor = ArgumentCaptor.forClass(MeetingListCondition.class);
+        verify(meetingMapper).selectVisiblePage(pageCaptor.capture());
+        MeetingListCondition countCondition = countCaptor.getValue();
+        assertThat(countCondition.tenantId()).isEqualTo(TENANT_ID);
+        assertThat(countCondition.userId()).isEqualTo(USER_ID);
+        assertThat(countCondition.userIdText()).isEqualTo(USER);
+        assertThat(countCondition.keywordPattern()).isEqualTo("%100!%!_!!%");
+        assertThat(countCondition.status()).isEqualTo("CREATED");
+        assertThat(countCondition.startFrom()).isEqualTo(from);
+        assertThat(countCondition.startTo()).isEqualTo(to);
+        MeetingListCondition pageCondition = pageCaptor.getValue();
+        assertThat(pageCondition.tenantId()).isEqualTo(TENANT_ID);
+        assertThat(pageCondition.sortBy()).isEqualTo("createdAt");
+        assertThat(pageCondition.asc()).isTrue();
+        assertThat(pageCondition.limit()).isEqualTo(20);
+        assertThat(pageCondition.offset()).isEqualTo(20L);
     }
 
     @Test
     void list_zeroTotalReturnsEmptyPageWithoutQueryingRows() {
-        when(meetingMapper.countVisible(eq(TENANT_ID), eq(USER_ID), eq(USER), isNull(), isNull(), isNull(), isNull()))
-                .thenReturn(0L);
+        when(meetingMapper.countVisible(any())).thenReturn(0L);
         PageResult<MeetingVO> result = service.list(new MeetingListQuery());
         assertThat(result.getTotal()).isZero();
         assertThat(result.getPageNum()).isEqualTo(1);
         assertThat(result.getList()).isEmpty();
-        verify(meetingMapper, never()).selectVisiblePage(anyLong(), anyLong(), anyString(), any(), any(), any(), any(),
-                any(), anyBoolean(), anyInt(), anyLong());
+        verify(meetingMapper, never()).selectVisiblePage(any());
     }
 
     @Test

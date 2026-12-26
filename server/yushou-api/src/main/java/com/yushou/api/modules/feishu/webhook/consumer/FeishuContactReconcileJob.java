@@ -2,6 +2,7 @@ package com.yushou.api.modules.feishu.webhook.consumer;
 
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.yushou.api.audit.service.AuditService;
+import com.yushou.api.modules.common.support.AuditOutcome;
 import com.yushou.api.modules.feishu.port.FeishuContactPort;
 import com.yushou.mapper.AppUserMapper;
 import com.yushou.mapper.UserIdentityMapper;
@@ -83,7 +84,8 @@ public class FeishuContactReconcileJob {
             doReconcile();
         } catch (RuntimeException e) {
             log.warn("feishu contact reconcile failed: {}", e.getClass().getSimpleName());
-            audit(0L, "reconcile failed: " + e.getClass().getSimpleName(), false, "C0201", e.getMessage());
+            audit(0L, AuditOutcome.failure("reconcile failed: " + e.getClass().getSimpleName(),
+                    "C0201", e.getMessage()));
         } finally {
             releaseLock();
         }
@@ -95,11 +97,12 @@ public class FeishuContactReconcileJob {
             contacts = feishuContactPort.listDepartmentUsers(ROOT_DEPT_ID, PAGE_SIZE);
         } catch (RuntimeException e) {
             log.warn("feishu contact reconcile list failed: {}", e.getClass().getSimpleName());
-            audit(0L, "contact list failed: " + e.getClass().getSimpleName(), false, "C0201", e.getMessage());
+            audit(0L, AuditOutcome.failure("contact list failed: " + e.getClass().getSimpleName(),
+                    "C0201", e.getMessage()));
             return;
         }
         if (contacts == null || contacts.isEmpty()) {
-            audit(0L, "contact list empty, nothing to reconcile", true, "", "");
+            audit(0L, AuditOutcome.success("contact list empty, nothing to reconcile"));
             return;
         }
         Map<String, FeishuContactPort.ContactUser> byOpenId = new HashMap<>();
@@ -142,7 +145,7 @@ public class FeishuContactReconcileJob {
         }
         String summary = "checked=" + checked + ",left=" + left + ",disabled=" + disabled + ",missing=" + missing;
         log.info("feishu contact reconcile finished: {}", summary);
-        audit(0L, summary, true, "", "");
+        audit(0L, AuditOutcome.success(summary));
     }
 
     private int markLeft(UserIdentity identity) {
@@ -176,11 +179,11 @@ public class FeishuContactReconcileJob {
         }
     }
 
-    private void audit(long tenantId, String digest, boolean success, String errorCode, String errorMessage) {
+    private void audit(long tenantId, AuditOutcome outcome) {
         try {
             auditService.recordOutcome(null, tenantId, 0L, "feishu.contact.reconcile", "CONTACT_RECONCILE",
-                    LocalDate.now(SHANGHAI).toString(), digest, success, errorCode, errorMessage,
-                    null, null, null);
+                    LocalDate.now(SHANGHAI).toString(), outcome.detail(), outcome.success(),
+                    outcome.errorCode(), outcome.errorMessage(), null, null, null);
         } catch (RuntimeException e) {
             log.warn("feishu contact reconcile audit failed: {}", e.getClass().getSimpleName());
         }

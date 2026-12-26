@@ -29,6 +29,13 @@ public interface ScheduleDraftMapper extends BaseMapper<ScheduleDraft> {
     @Select("SELECT " + COLUMNS + " FROM schedule_draft WHERE tenant_id = #{tenantId} AND id = #{id}")
     ScheduleDraft selectActive(@Param("tenantId") long tenantId, @Param("id") long id);
 
+    /**
+     * 11.3 提交创建前锁定草稿行：串行化同一草稿的并发提交，
+     * 配合“复用未结束的待确认单”避免不同幂等键同时各建一张 CALENDAR_CREATE。
+     */
+    @Select("SELECT id FROM schedule_draft WHERE tenant_id = #{tenantId} AND id = #{id} FOR UPDATE")
+    Long lockActive(@Param("tenantId") long tenantId, @Param("id") long id);
+
     @Insert("""
             INSERT INTO schedule_draft
               (id, tenant_id, user_id, source, raw_text, time_zone, title, start_time, end_time,

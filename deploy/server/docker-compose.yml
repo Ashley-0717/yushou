@@ -38,6 +38,8 @@ services:
       AUTH_MOCK_ENABLED: ${AUTH_MOCK_ENABLED:-false}
       AUTH_ENFORCE: ${AUTH_ENFORCE:-false}
       API_REQUIRE_VERSION: ${API_REQUIRE_VERSION:-false}
+      # 管理后台敏感字段（模型 apiKey / 连接器凭据）AES-256-GCM 加密主密钥，至少 16 位；未配置启动失败
+      ADMIN_CRYPTO_KEY: ${ADMIN_CRYPTO_KEY:-}
       JWT_SECRET: ${JWT_SECRET}
       QWEN_API_KEY: ${QWEN_API_KEY}
       QWEN_BASE_URL: ${QWEN_BASE_URL:-https://dashscope.aliyuncs.com/compatible-mode/v1}

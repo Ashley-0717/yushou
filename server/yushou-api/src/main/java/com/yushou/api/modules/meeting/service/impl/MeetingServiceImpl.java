@@ -9,6 +9,7 @@ import com.yushou.api.modules.common.port.ConfirmationPort;
 import com.yushou.api.modules.common.port.FileServicePort;
 import com.yushou.api.modules.common.port.TaskPort;
 import com.yushou.api.modules.common.port.UserDirectoryPort;
+import com.yushou.api.modules.common.support.AuditOutcome;
 import com.yushou.api.modules.common.vo.ConfirmationRefVO;
 import com.yushou.api.modules.common.vo.FailedReasonVO;
 import com.yushou.api.modules.common.vo.TaskAcceptedVO;
@@ -44,6 +45,7 @@ import com.yushou.mapper.MeetingMinuteMapper;
 import com.yushou.mapper.MeetingMinuteVersionMapper;
 import com.yushou.mapper.MeetingTranscriptionMapper;
 import com.yushou.mapper.TranscriptSegmentMapper;
+import com.yushou.mapper.condition.MeetingListCondition;
 import com.yushou.model.entity.Meeting;
 import com.yushou.model.entity.MeetingMinute;
 import com.yushou.model.entity.MeetingMinuteVersion;
@@ -164,8 +166,8 @@ public class MeetingServiceImpl implements MeetingService {
 
         meetingMapper.insert(meeting);
 
-        audit(principal, "meeting.create", String.valueOf(meeting.getId()), "SUCCESS",
-                "participantCount=" + participants.size());
+        audit(principal, "meeting.create", String.valueOf(meeting.getId()),
+                AuditOutcome.success("participantCount=" + participants.size()));
         return toMeetingVO(meeting, true, null, null);
     }
 
@@ -181,22 +183,21 @@ public class MeetingServiceImpl implements MeetingService {
         MeetingListQuery q = query == null ? new MeetingListQuery() : query;
         int pageSize = q.resolvedPageSize();
         boolean asc = q.isAsc();
-        q.requireAllowedSortBy(MEETING_SORT_FIELDS);
-        String sortBy = StringUtils.hasText(q.getSortBy()) ? q.getSortBy().trim() : null;
+        String sortBy = q.requireAllowedSortBy(MEETING_SORT_FIELDS);
         String status = StringUtils.hasText(q.getStatus()) ? q.getStatus().trim() : null;
         String keywordPattern = likePattern(q.getKeyword());
         OffsetDateTime startFrom = toUtc(q.getStartTimeFrom());
         OffsetDateTime startTo = toUtc(q.getStartTimeTo());
 
-        long total = meetingMapper.countVisible(tenantId, userId, principal.userId(),
-                keywordPattern, status, startFrom, startTo);
+        MeetingListCondition condition = new MeetingListCondition(tenantId, userId, principal.userId(),
+                keywordPattern, status, startFrom, startTo, sortBy, asc, 0, 0L);
+        long total = meetingMapper.countVisible(condition);
         if (total <= 0) {
             return PageResult.of(List.of(), 0, q);
         }
         int pageNum = q.clampPageNum(total);
         long offset = (long) (pageNum - 1) * pageSize;
-        List<Meeting> rows = meetingMapper.selectVisiblePage(tenantId, userId, principal.userId(),
-                keywordPattern, status, startFrom, startTo, sortBy, asc, pageSize, offset);
+        List<Meeting> rows = meetingMapper.selectVisiblePage(condition.withPage(pageSize, offset));
         List<MeetingVO> list = new ArrayList<>();
         if (rows != null) {
             for (Meeting meeting : rows) {
@@ -302,8 +303,8 @@ public class MeetingServiceImpl implements MeetingService {
 
         meetingMapper.updateStatus(meeting.getId(), tenantId, "TRANSCRIBING", "{}");
 
-        audit(principal, "meeting.transcription.start", String.valueOf(meeting.getId()), "SUCCESS",
-                "transcriptionId=" + transcriptionId + ",source=" + source);
+        audit(principal, "meeting.transcription.start", String.valueOf(meeting.getId()),
+                AuditOutcome.success("transcriptionId=" + transcriptionId + ",source=" + source));
 
         TranscriptionAcceptedVO vo = new TranscriptionAcceptedVO();
         vo.setTranscriptionId(String.valueOf(transcriptionId));
@@ -411,8 +412,8 @@ public class MeetingServiceImpl implements MeetingService {
                     tenantId, transcription.getId(), segmentIds.get(i), speakerName);
         }
 
-        audit(principal, "meeting.speakers.update", String.valueOf(meeting.getId()), "SUCCESS",
-                "updatedSegments=" + updatedSegments);
+        audit(principal, "meeting.speakers.update", String.valueOf(meeting.getId()),
+                AuditOutcome.success("updatedSegments=" + updatedSegments));
         SpeakerCorrectionVO vo = new SpeakerCorrectionVO();
         vo.setSpeakers(speakers);
         vo.setUpdatedSegments(updatedSegments);
@@ -477,8 +478,8 @@ public class MeetingServiceImpl implements MeetingService {
         }
         meetingMapper.updateStatus(meeting.getId(), tenantId, "MINUTES_GENERATING", "{}");
 
-        audit(principal, "meeting.minutes.generate", String.valueOf(meeting.getId()), "SUCCESS",
-                "minutesId=" + minuteId + ",transcriptionId=" + transcription.getId());
+        audit(principal, "meeting.minutes.generate", String.valueOf(meeting.getId()),
+                AuditOutcome.success("minutesId=" + minuteId + ",transcriptionId=" + transcription.getId()));
 
         TaskAcceptedVO vo = new TaskAcceptedVO();
         vo.setTaskId(task == null || task.taskId() == null ? "" : task.taskId());
@@ -574,8 +575,8 @@ public class MeetingServiceImpl implements MeetingService {
         version.setCreatedByName(truncate(resolveUserName(principal, tenantIdText), 64));
         minuteVersionMapper.insertVersion(version);
 
-        audit(principal, "meeting.minutes.update", String.valueOf(meeting.getId()), "SUCCESS",
-                "minutesId=" + minute.getId() + ",version=" + newVersion);
+        audit(principal, "meeting.minutes.update", String.valueOf(meeting.getId()),
+                AuditOutcome.success("minutesId=" + minute.getId() + ",version=" + newVersion));
 
         MeetingMinute reloaded = minuteMapper.selectByMeeting(tenantId, meeting.getId());
         if (reloaded != null) {
@@ -752,8 +753,8 @@ public class MeetingServiceImpl implements MeetingService {
             throw BizException.internal("confirmation service returned empty confirmationId");
         }
 
-        audit(principal, "meeting.minutes.distribute", String.valueOf(meeting.getId()), "SUCCESS",
-                "confirmationId=" + created.confirmationId() + ",minutesVersion=" + currentVersion);
+        audit(principal, "meeting.minutes.distribute", String.valueOf(meeting.getId()),
+                AuditOutcome.success("confirmationId=" + created.confirmationId() + ",minutesVersion=" + currentVersion));
 
         ConfirmationRefVO vo = new ConfirmationRefVO();
         vo.setConfirmationId(created.confirmationId());
@@ -1383,10 +1384,10 @@ public class MeetingServiceImpl implements MeetingService {
         }
     }
 
-    private void audit(UserPrincipal principal, String action, String resourceId, String result, String detail) {
+    private void audit(UserPrincipal principal, String action, String resourceId, AuditOutcome outcome) {
         try {
             auditPort.record(new AuditPort.AuditEvent(principal.tenantId(), principal.userId(),
-                    action, "MEETING", resourceId, result, detail));
+                    action, "MEETING", resourceId, outcome.result(), outcome.detail()));
         } catch (Exception e) {
             log.warn("failed to write audit log: action={}, resourceId={}, error={}", action, resourceId, e.getMessage());
         }

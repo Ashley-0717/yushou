@@ -19,6 +19,7 @@ import com.yushou.mapper.ConfirmationCommandMapper;
 import com.yushou.mapper.FileObjectMapper;
 import com.yushou.mapper.UserIdentityMapper;
 import com.yushou.model.entity.AppUser;
+import com.yushou.model.entity.Confirmation;
 import com.yushou.model.entity.FileObject;
 import com.yushou.model.entity.Task;
 import com.yushou.model.entity.UserIdentity;
@@ -424,5 +425,41 @@ class B3PortAdaptersTest {
                         e -> assertThat(e.getErrorCode()).isEqualTo("A0402"));
         verify(commandMapper, org.mockito.Mockito.never()).insertPending(anyLong(), anyLong(), anyString(),
                 any(), any(), anyLong(), anyString(), anyString(), anyString(), anyString(), any());
+    }
+
+    @Test
+    void confirmationPort_findActiveReturnsExistingPendingConfirmation() {
+        ConfirmationCommandMapper commandMapper = mock(ConfirmationCommandMapper.class);
+        ObjectMapper objectMapper = ContractTestSupport.objectMapper();
+        ConfirmationPort port = new B3PortAdapters().confirmationPort(commandMapper, objectMapper);
+        OffsetDateTime expiresAt = OffsetDateTime.of(2026, 12, 26, 6, 0, 0, 0, ZoneOffset.UTC);
+        Confirmation row = new Confirmation();
+        row.setId(395107526963761152L);
+        row.setStatus("PENDING");
+        row.setExpiresAt(expiresAt);
+        when(commandMapper.selectActiveByPayloadField(eq(TENANT_ID), eq("CALENDAR_CREATE"), eq(USER_ID),
+                eq("draftId"), eq("5001"), any(OffsetDateTime.class))).thenReturn(row);
+
+        Optional<ConfirmationPort.ExistingConfirmation> active = port.findActive(TENANT,
+                ConfirmationConfirmationType.CALENDAR_CREATE, USER, "draftId", "5001");
+
+        assertThat(active).isPresent();
+        assertThat(active.get().confirmationId()).isEqualTo("395107526963761152");
+        assertThat(active.get().status()).isEqualTo("PENDING");
+        assertThat(active.get().expiresAt()).isEqualTo(expiresAt);
+
+        // 未命中
+        when(commandMapper.selectActiveByPayloadField(eq(TENANT_ID), eq("CALENDAR_CREATE"), eq(USER_ID),
+                eq("draftId"), eq("5002"), any(OffsetDateTime.class))).thenReturn(null);
+        assertThat(port.findActive(TENANT, ConfirmationConfirmationType.CALENDAR_CREATE, USER,
+                "draftId", "5002")).isEmpty();
+
+        // 非法入参不查库
+        assertThat(port.findActive("abc", ConfirmationConfirmationType.CALENDAR_CREATE, USER,
+                "draftId", "5001")).isEmpty();
+        assertThat(port.findActive(TENANT, ConfirmationConfirmationType.CALENDAR_CREATE, USER,
+                " ", "5001")).isEmpty();
+        verify(commandMapper, times(2)).selectActiveByPayloadField(anyLong(), anyString(), anyLong(),
+                anyString(), anyString(), any(OffsetDateTime.class));
     }
 }

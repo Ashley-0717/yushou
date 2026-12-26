@@ -4,7 +4,6 @@ import com.yushou.api.storage.config.StorageProperties;
 import com.yushou.api.storage.service.FileStorageService;
 import com.yushou.common.api.ErrorCode;
 import com.yushou.common.exception.BizException;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
@@ -19,6 +18,7 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.nio.file.StandardCopyOption;
 import java.security.MessageDigest;
+import java.security.SecureRandom;
 import java.time.Duration;
 import java.util.HexFormat;
 
@@ -26,17 +26,30 @@ import java.util.HexFormat;
  * 本地文件存储适配器（默认实现）。
  *
  * <p>对象落在 {@code yushou.storage.root} 下，下载链接由本服务签名，
- * 指向 {@code GET /api/files/{fileId}/content?expires=...&signature=...}。
- * 生产建议切换为 MinIO/OSS 实现，由对象存储生成真正的预签名 URL。</p>
+ * 指向 {@code GET /api/files/{fileId}/content?expires=...&signature=...}。</p>
  */
 @Slf4j
 @Service
-@RequiredArgsConstructor
 @org.springframework.boot.autoconfigure.condition.ConditionalOnProperty(
         name = "yushou.storage.type", havingValue = "local", matchIfMissing = true)
 public class LocalFileStorageServiceImpl implements FileStorageService {
 
     private final StorageProperties properties;
+    private final byte[] signKey;
+
+    public LocalFileStorageServiceImpl(StorageProperties properties) {
+        this.properties = properties;
+        String configured = properties.getSignSecret() == null ? "" : properties.getSignSecret().trim();
+        if (configured.isEmpty()) {
+            byte[] random = new byte[32];
+            new SecureRandom().nextBytes(random);
+            this.signKey = random;
+            log.warn("STORAGE_SIGN_SECRET(yushou.storage.sign-secret) 未配置，本地存储使用进程内随机签名密钥，"
+                    + "重启后已签发下载链接失效；生产请通过环境变量显式配置");
+        } else {
+            this.signKey = configured.getBytes(StandardCharsets.UTF_8);
+        }
+    }
 
     @Override
     public void put(String objectKey, InputStream inputStream, long size, String contentType) {
@@ -99,7 +112,7 @@ public class LocalFileStorageServiceImpl implements FileStorageService {
     private String sign(Long fileId, String objectKey, long expires) {
         try {
             Mac mac = Mac.getInstance("HmacSHA256");
-            mac.init(new SecretKeySpec(properties.getSignSecret().getBytes(StandardCharsets.UTF_8), "HmacSHA256"));
+            mac.init(new SecretKeySpec(signKey, "HmacSHA256"));
             String payload = fileId + ":" + objectKey + ":" + expires;
             return HexFormat.of().formatHex(mac.doFinal(payload.getBytes(StandardCharsets.UTF_8)));
         } catch (Exception e) {

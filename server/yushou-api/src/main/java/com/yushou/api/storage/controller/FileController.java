@@ -28,7 +28,7 @@ import java.nio.charset.StandardCharsets;
  * 文件接口（接口设计文档 14.1~14.3）。
  *
  * <p>额外提供本地存储适配器使用的签名下载端点 {@code GET /api/files/{fileId}/content}，
- * 对应 14.3 返回的 downloadUrl；切换 MinIO/OSS 后由对象存储预签名 URL 替代。</p>
+ * 对应 14.3 返回的 downloadUrl；MinIO 模式下直接返回对象存储预签名 URL。</p>
  */
 @RestController
 @RequestMapping("/api/files")

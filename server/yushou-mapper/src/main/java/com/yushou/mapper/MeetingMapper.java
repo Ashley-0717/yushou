@@ -1,13 +1,13 @@
 package com.yushou.mapper;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
+import com.yushou.mapper.condition.MeetingListCondition;
 import com.yushou.model.entity.Meeting;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
 import org.apache.ibatis.annotations.Update;
 
-import java.time.OffsetDateTime;
 import java.util.List;
 
 /**
@@ -20,9 +20,9 @@ import java.util.List;
 public interface MeetingMapper extends BaseMapper<Meeting> {
 
     String VISIBLE_CONDITION = """
-            (m.creator_id = #{userId} OR m.host_id = #{userId}
+            (m.creator_id = #{q.userId} OR m.host_id = #{q.userId}
              OR EXISTS (SELECT 1 FROM jsonb_array_elements(m.participants) p
-                        WHERE p->>'userId' = #{userIdText}))
+                        WHERE p->>'userId' = #{q.userIdText}))
             """;
 
     @Select("""
@@ -35,52 +35,36 @@ public interface MeetingMapper extends BaseMapper<Meeting> {
     @Select("""
             <script>
             SELECT m.* FROM meeting m
-            WHERE m.tenant_id = #{tenantId} AND m.deleted_at IS NULL
+            WHERE m.tenant_id = #{q.tenantId} AND m.deleted_at IS NULL
               AND """ + VISIBLE_CONDITION + """
-              <if test="keywordPattern != null"> AND m.title ILIKE #{keywordPattern} ESCAPE '!'</if>
-              <if test="status != null"> AND m.status = #{status}</if>
-              <if test="startFrom != null"> AND m.start_time &gt;= #{startFrom}</if>
-              <if test="startTo != null"> AND m.start_time &lt;= #{startTo}</if>
+              <if test="q.keywordPattern != null"> AND m.title ILIKE #{q.keywordPattern} ESCAPE '!'</if>
+              <if test="q.status != null"> AND m.status = #{q.status}</if>
+              <if test="q.startFrom != null"> AND m.start_time &gt;= #{q.startFrom}</if>
+              <if test="q.startTo != null"> AND m.start_time &lt;= #{q.startTo}</if>
             ORDER BY
               <choose>
-                <when test="sortBy == 'createdAt'">m.created_at</when>
+                <when test="q.sortBy == 'createdAt'">m.created_at</when>
                 <otherwise>m.start_time</otherwise>
               </choose>
-              <choose><when test="asc">ASC</when><otherwise>DESC</otherwise></choose>,
+              <choose><when test="q.asc">ASC</when><otherwise>DESC</otherwise></choose>,
               m.id DESC
-            LIMIT #{limit} OFFSET #{offset}
+            LIMIT #{q.limit} OFFSET #{q.offset}
             </script>
             """)
-    List<Meeting> selectVisiblePage(@Param("tenantId") long tenantId,
-                                    @Param("userId") long userId,
-                                    @Param("userIdText") String userIdText,
-                                    @Param("keywordPattern") String keywordPattern,
-                                    @Param("status") String status,
-                                    @Param("startFrom") OffsetDateTime startFrom,
-                                    @Param("startTo") OffsetDateTime startTo,
-                                    @Param("sortBy") String sortBy,
-                                    @Param("asc") boolean asc,
-                                    @Param("limit") int limit,
-                                    @Param("offset") long offset);
+    List<Meeting> selectVisiblePage(@Param("q") MeetingListCondition condition);
 
     @Select("""
             <script>
             SELECT COUNT(*) FROM meeting m
-            WHERE m.tenant_id = #{tenantId} AND m.deleted_at IS NULL
+            WHERE m.tenant_id = #{q.tenantId} AND m.deleted_at IS NULL
               AND """ + VISIBLE_CONDITION + """
-              <if test="keywordPattern != null"> AND m.title ILIKE #{keywordPattern} ESCAPE '!'</if>
-              <if test="status != null"> AND m.status = #{status}</if>
-              <if test="startFrom != null"> AND m.start_time &gt;= #{startFrom}</if>
-              <if test="startTo != null"> AND m.start_time &lt;= #{startTo}</if>
+              <if test="q.keywordPattern != null"> AND m.title ILIKE #{q.keywordPattern} ESCAPE '!'</if>
+              <if test="q.status != null"> AND m.status = #{q.status}</if>
+              <if test="q.startFrom != null"> AND m.start_time &gt;= #{q.startFrom}</if>
+              <if test="q.startTo != null"> AND m.start_time &lt;= #{q.startTo}</if>
             </script>
             """)
-    long countVisible(@Param("tenantId") long tenantId,
-                      @Param("userId") long userId,
-                      @Param("userIdText") String userIdText,
-                      @Param("keywordPattern") String keywordPattern,
-                      @Param("status") String status,
-                      @Param("startFrom") OffsetDateTime startFrom,
-                      @Param("startTo") OffsetDateTime startTo);
+    long countVisible(@Param("q") MeetingListCondition condition);
 
     /** 更新会议状态并重置失败原因（传 "{}" 表示清空）。 */
     @Update("""
