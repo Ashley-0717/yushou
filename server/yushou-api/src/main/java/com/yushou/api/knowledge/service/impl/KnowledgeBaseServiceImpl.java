@@ -1,5 +1,6 @@
 package com.yushou.api.knowledge.service.impl;
 
+import com.yushou.api.admin.support.ReauthGuard;
 import com.yushou.api.knowledge.service.KbAccessService;
 import com.yushou.api.knowledge.service.KbIndexService;
 import com.yushou.api.knowledge.service.KnowledgeBaseService;
@@ -9,7 +10,6 @@ import com.yushou.api.knowledge.support.KbIds;
 import com.yushou.common.api.TraceContext;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.yushou.api.auth.service.TokenService;
 import com.yushou.common.api.ErrorCode;
 import com.yushou.common.api.PageResult;
 import com.yushou.api.framework.auth.UserPrincipal;
@@ -85,7 +85,7 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
     private final TaskMapper taskRecordMapper;
     private final AuditLogMapper auditRecordMapper;
     private final KbIndexService indexService;
-    private final TokenService tokenService;
+    private final ReauthGuard reauthGuard;
     private final ObjectMapper objectMapper;
 
     public KnowledgeBaseServiceImpl(KbAccessService access,
@@ -98,7 +98,7 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
                                 TaskMapper taskRecordMapper,
                                 AuditLogMapper auditRecordMapper,
                                 KbIndexService indexService,
-                                TokenService tokenService,
+                                ReauthGuard reauthGuard,
                                 ObjectMapper objectMapper) {
         this.access = access;
         this.kbMapper = kbMapper;
@@ -110,7 +110,7 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
         this.taskRecordMapper = taskRecordMapper;
         this.auditRecordMapper = auditRecordMapper;
         this.indexService = indexService;
-        this.tokenService = tokenService;
+        this.reauthGuard = reauthGuard;
         this.objectMapper = objectMapper;
     }
 
@@ -331,9 +331,8 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
         long kbId = parseId(kbIdRaw, "kbId");
         KnowledgeBase kb = access.requireKb(tenantId, kbId);
         access.requireDelete(kb, user);
-        if (!tokenService.consumeReauthToken(userId, reauthToken)) {
-            throw new BizException(ErrorCode.REAUTH_REQUIRED, "X-Reauth-Token is missing, invalid or expired");
-        }
+        // 二次验证统一走 ReauthGuard：缺失/过期/已使用 → 403/A0340，格式非法 → 400/A0402
+        reauthGuard.require(reauthToken);
         long startNanos = System.nanoTime();
         long propagationTaskId = SnowflakeIdGenerator.nextId();
 
@@ -527,15 +526,20 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
         if (reason.length() > 200) {
             throw new BizException(ErrorCode.PARAM_OUT_OF_RANGE, "reason must be at most 200 characters");
         }
+        // 行锁串行化同一知识库的并发重建请求：活跃任务检查与任务创建在同一事务内完成，
+        // 提交时任务仍为 PENDING（真正异步执行），后续请求的 countActive 可稳定命中 A0430。
+        KnowledgeBase locked = kbMapper.lockActive(kbId, tenantId);
+        if (locked == null) {
+            throw new BizException(ErrorCode.NOT_FOUND, "knowledge base not found: " + kbId);
+        }
         if (reindexJobMapper.countActive(tenantId, kbId) > 0) {
             throw new BizException(ErrorCode.STATE_CONFLICT, "a reindex job is already in progress for this knowledge base");
         }
 
-        int fromVersion = kb.getIndexVersion() == null ? 0 : kb.getIndexVersion();
+        int fromVersion = locked.getIndexVersion() == null ? 0 : locked.getIndexVersion();
         int toVersion = fromVersion + 1;
         int totalDocs = Math.toIntExact(linkMapper.countActiveDocuments(tenantId, kbId));
         long jobId = SnowflakeIdGenerator.nextId();
-        OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
 
         KnowledgeBaseReindexJob job = new KnowledgeBaseReindexJob();
         job.setId(jobId);
@@ -549,32 +553,11 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
         job.setProcessedDocs(0);
         job.setErrorMessage("");
         job.setCreatedBy(userId);
-        job.setStartedAt(now);
         reindexJobMapper.insert(job);
         kbMapper.updateIndexStatus(kbId, tenantId, "REBUILDING");
 
-        // 写新版本切片 → 全部成功后切换 index_version 并清理旧版本（期间旧索引仍可用）
-        int processed = 0;
-        List<Long> docIds = linkMapper.selectDocumentIds(tenantId, kbId);
-        for (Long docId : docIds) {
-            Document doc = documentMapper.selectActive(docId, tenantId);
-            if (doc == null) {
-                continue;
-            }
-            indexService.insertChunks(kb, doc, toVersion);
-            processed++;
-        }
-        chunkMapper.deleteByKbExceptVersion(tenantId, kbId, toVersion);
-        linkMapper.refreshIndexedCounts(tenantId, kbId, toVersion);
-        int docs = Math.toIntExact(linkMapper.countActiveDocuments(tenantId, kbId));
-        int chunks = Math.toIntExact(chunkMapper.countByKb(tenantId, kbId, toVersion));
-        kbMapper.updateCounters(kbId, tenantId, docs, chunks);
-        kbMapper.updateIndexState(kbId, tenantId, "READY", toVersion, OffsetDateTime.now(ZoneOffset.UTC), "");
-
-        job.setStatus("SUCCEEDED");
-        job.setProcessedDocs(processed);
-        job.setFinishedAt(OffsetDateTime.now(ZoneOffset.UTC));
-        reindexJobMapper.updateById(job);
+        // 重建由 KbReindexJobWorker 异步执行（PENDING → RUNNING → SUCCEEDED/FAILED）：
+        // 期间 indexVersion 不变，检索继续使用旧索引；完成后原子切换版本并清理旧切片。
         return new ReindexResponse(String.valueOf(jobId), String.valueOf(kbId), "PENDING");
     }
 
