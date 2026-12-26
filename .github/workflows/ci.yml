@@ -146,3 +146,58 @@ jobs:
             ${{ steps.meta.outputs.acr_web }}:${{ github.sha }}
             ${{ steps.meta.outputs.acr_web }}:latest
           cache-from: type=gha,scope=yushou-web
+
+  # ===== A 机自动部署（master 镜像双推成功后，用受限 SSH 密钥触发 deploy.sh）=====
+  # - 仅在 push master 且 images 成功时执行；PR / dev / workflow_dispatch 不部署
+  # - 需配置 Secrets：A_DEPLOY_SSH_KEY / A_DEPLOY_HOST（必填）、A_DEPLOY_USER（缺省 root）、A_DEPLOY_KNOWN_HOSTS（可选）
+  # - 仓库 Variable `A_DEPLOY_ENABLED=false` 可一键停用自动部署
+  # - A 机 ~/.ssh/authorized_keys 对该公钥设置 command="/opt/yushou/deploy_hook.sh",restrict，
+  #   私钥只能触发「部署指定 40 位 SHA」，不能执行其它任何命令；失败由 deploy.sh 自动回滚
+  deploy:
+    name: 自动部署到 A 机 (SSH)
+    needs: [images]
+    if: github.ref == 'refs/heads/master' && github.event_name == 'push' && vars.A_DEPLOY_ENABLED != 'false'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    concurrency:
+      group: a-machine-deploy
+      cancel-in-progress: false
+    steps:
+      - name: 检查部署凭据
+        id: guard
+        env:
+          A_DEPLOY_SSH_KEY: ${{ secrets.A_DEPLOY_SSH_KEY }}
+          A_DEPLOY_HOST: ${{ secrets.A_DEPLOY_HOST }}
+        run: |
+          if [ -z "$A_DEPLOY_SSH_KEY" ] || [ -z "$A_DEPLOY_HOST" ]; then
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::未配置 A_DEPLOY_SSH_KEY / A_DEPLOY_HOST，跳过自动部署（仍可在 A 机手动执行 deploy.sh）"
+          else
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: 通过受限 SSH 触发 A 机部署
+        if: steps.guard.outputs.enabled == 'true'
+        env:
+          A_DEPLOY_SSH_KEY: ${{ secrets.A_DEPLOY_SSH_KEY }}
+          A_DEPLOY_HOST: ${{ secrets.A_DEPLOY_HOST }}
+          A_DEPLOY_USER: ${{ secrets.A_DEPLOY_USER }}
+          A_DEPLOY_KNOWN_HOSTS: ${{ secrets.A_DEPLOY_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          install -d -m 700 "$HOME/.ssh"
+          printf '%s\n' "$A_DEPLOY_SSH_KEY" > "$HOME/.ssh/a_deploy_key"
+          chmod 600 "$HOME/.ssh/a_deploy_key"
+          if [ -n "${A_DEPLOY_KNOWN_HOSTS:-}" ]; then
+            printf '%s\n' "$A_DEPLOY_KNOWN_HOSTS" > "$HOME/.ssh/a_known_hosts"
+          else
+            ssh-keyscan -T 10 -t ed25519 "$A_DEPLOY_HOST" > "$HOME/.ssh/a_known_hosts" 2>/dev/null
+          fi
+          chmod 600 "$HOME/.ssh/a_known_hosts"
+          echo "触发 A 机自动部署：${A_DEPLOY_HOST} <- ${GITHUB_SHA}"
+          ssh -i "$HOME/.ssh/a_deploy_key" \
+            -o BatchMode=yes -o IdentitiesOnly=yes \
+            -o UserKnownHostsFile="$HOME/.ssh/a_known_hosts" \
+            -o StrictHostKeyChecking=yes -o ConnectTimeout=15 \
+            -o ServerAliveInterval=10 -o ServerAliveCountMax=12 \
+            "${A_DEPLOY_USER:-root}@${A_DEPLOY_HOST}" "${GITHUB_SHA}"

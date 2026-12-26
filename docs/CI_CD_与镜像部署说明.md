@@ -1,8 +1,8 @@
 # CI/CD 与镜像部署说明（ghcr.io + 阿里云 ACR 双推）
 
 > 2026-12-26 引入。目标：发版从「本地构建 + 手工传包 + 手工替换」变为
-> 「合并 master 自动出镜像 → A 机一条命令切换（带健康检查与自动回滚）」。
-> 触发方式为**半自动**：GitHub Actions 只负责测试与构建推送镜像；部署由管理员在 A 机执行 `deploy.sh`，**不把 SSH 私钥放进 GitHub**。
+> 「合并 master 自动出镜像 → A 机自动切换（带健康检查与自动回滚）」。
+> 触发方式为**自动 + 手动兜底**：GitHub Actions 测试并推送镜像后，`deploy` job 用一把**受限专用密钥** SSH 到 A 机触发 `deploy.sh`（见 4.1）；管理员仍可 SSH 到 A 机手动执行 `deploy.sh <sha>` / `rollback` / `status`。
 >
 > 镜像仓库：**ghcr.io 始终推送**（零配置）；**阿里云 ACR 个人版可选双推**（免费，A 机同地域拉取快）。配置了 ACR Secrets 后两者同时推送，A 机可随时在两者间切换。
 
@@ -13,7 +13,8 @@ PR → dev / master：后端 mvn test + 前端 npm build（+ 构建镜像验证�
 merge / push master：测试 → 构建并推送镜像（tag = git 完整 SHA + latest）
    ├─ ghcr.io/ashley-0717/yushou-api|yushou-web（默认，始终推送，用 GITHUB_TOKEN）
    └─ <ACR_REGISTRY>/<ACR_NAMESPACE>/yushou-api|yushou-web（配了 ACR Secrets 才推送）
-A 机：bash /opt/yushou/deploy.sh <git-sha>   （拉镜像 → 切 api → 健康检查 → 切 web）
+              └─ deploy job（仅 push master）：受限 SSH 触发 A 机 deploy.sh <git-sha>
+A 机：bash /opt/yushou/deploy.sh <git-sha>   （拉镜像 → 切 api → 健康检查 → 切 web；失败自动回滚）
 ```
 
 - 工作流文件：`.github/workflows/ci.yml`
@@ -105,8 +106,11 @@ bash /opt/yushou/deploy.sh status
 
 ## 4. 日常发布与回滚
 
+> 正常发版：**合并/推送 master 后无需手工操作**，流水线 `deploy` job 会自动在 A 机部署本次 `github.sha`（见 4.1）。
+> 下面的手动命令用于：自动部署被停用、需要部署历史版本、或需要回滚/查看状态。
+
 ```bash
-# 发布（管理员 SSH 到 A 机；<sha> 为 master 最新提交完整 SHA，Actions 已推送镜像）
+# 手动发布（管理员 SSH 到 A 机；<sha> 为 master 最新提交完整 SHA，Actions 已推送镜像）
 bash /opt/yushou/deploy.sh <sha>
 
 # 状态
@@ -122,7 +126,44 @@ bash /opt/yushou/deploy.sh rollback
 3. 重建 api → 用容器 IP 轮询 `http://<api-ip>:8080/api/health`（默认最多 180s，出现 `"status":"UP"` 视为通过）；
 4. 重建 web → 轮询 `http://127.0.0.1/api/health`；
 5. 任一步失败自动切回旧 tag 并重建（同样先 api 后 web），脚本返回非 0；成功则记录 `.deployed_tag` 与 `.deployed_prev_tag`；
-6. 日志输出到 `/opt/yushou/deploy.log`（不含任何密钥）。
+6. 日志输出到 `/opt/yushou/deploy.log`（不含任何密钥）；
+7. 发布/回滚全程持有 `flock` 发布锁（`/opt/yushou/.deploy.lock`，`DEPLOY_LOCK_TIMEOUT` 默认 600s），自动与手动部署不会交叉。
+
+### 4.1 自动部署（master 合并后自动执行）
+
+```
+push master → backend-test / frontend-build → images（ghcr + ACR 双推）→ deploy
+  deploy：用 Secrets 中的专用密钥 SSH 到 A 机，执行 `ssh root@<A机> <完整 40 位 SHA>`
+  A 机 authorized_keys：command="/opt/yushou/deploy_hook.sh",restrict
+  hook：校验 SHA → 已是线上版本且健康则跳过 → 否则 exec bash /opt/yushou/deploy.sh <SHA>
+```
+
+所需 GitHub Secrets（仓库 Settings → Secrets and variables → Actions）：
+
+| Secret | 值 | 说明 |
+|---|---|---|
+| `A_DEPLOY_SSH_KEY` | 专用 ed25519 私钥（本机 `~/.ssh/yushou_gh_deploy`） | 与管理员部署密钥分开；在 A 机被 `command=...,restrict` 限制 |
+| `A_DEPLOY_HOST` | `114.55.73.253` | A 机公网 IP |
+| `A_DEPLOY_USER` | `root` | 可省略，缺省 root |
+| `A_DEPLOY_KNOWN_HOSTS` | `ssh-keyscan 114.55.73.253` 的非注释输出 | 固定主机指纹，启用 StrictHostKeyChecking |
+
+仓库 Variable：`A_DEPLOY_ENABLED`（当前 `true`）；设为 `false` 即一键停用自动部署（job 直接跳过，仍可手动 `deploy.sh`）。四个 A_DEPLOY_* Secrets 任一（SSH_KEY/HOST）缺失时 `deploy` job 也会自动跳过并在日志中提示。
+
+A 机一次性配置（已完成；hook 脚本见 `deploy/server/deploy_hook.sh`）：
+
+```bash
+install -m 700 deploy/server/deploy_hook.sh /opt/yushou/deploy_hook.sh
+# /root/.ssh/authorized_keys 追加（内容为 ~/.ssh/yushou_gh_deploy.pub）：
+# command="/opt/yushou/deploy_hook.sh",restrict ssh-ed25519 AAAA... github-actions-a-deploy
+```
+
+安全与行为边界：
+- **只能部署**：hook 只接受 40 位小写十六进制 SHA，其它任何命令（shell、读文件、`rollback`、`status`）一律拒绝并 `exit 64`；`restrict` 同时禁用 pty / 端口转发 / agent 转发。
+- **幂等**：`.deployed_tag` 等于目标 SHA 且 `http://127.0.0.1/api/health` 为 UP 时直接跳过。
+- **并发**：deploy job 设 `concurrency: a-machine-deploy`（不取消进行中的部署）；A 机侧 `deploy.sh` 的 `flock` 再兜一层，与手动发布互斥。
+- **失败可见**：`deploy.sh` 自动回滚旧 tag 并返回非 0 → Actions 该 job 标红；完整日志在 Actions 页面与 `/opt/yushou/deploy.log`。
+- **手动兜底不变**：管理员密钥不受 hook 限制，可正常 `deploy.sh <sha>` / `rollback` / `status`。
+- **只更新 A 机**：自动部署会更新 A 机 api + web 容器；**公网静态仍由 HK 提供**，前端有改动时仍需同步 HK（见 `交付物/19_HK公网前端同步正式版_发给小鱼.md`）。
 
 ## 5. 回退到旧 jar 模式（应急）
 
@@ -142,7 +183,7 @@ curl -s http://127.0.0.1/api/health
 
 ## 6. 权限与安全
 
-- GitHub Actions 只推镜像，不持有 A 机 SSH；A 机部署凭据只有管理员本地 SSH 密钥。
+- A 机部署有两把独立密钥：管理员本机 `~/.ssh/yushou_deploy`（完整登录权限）与 GitHub Actions 专用 `~/.ssh/yushou_gh_deploy`（私钥存仓库 Secret `A_DEPLOY_SSH_KEY`，A 机 `authorized_keys` 用 `command="/opt/yushou/deploy_hook.sh",restrict` 强制限制为「只能部署 40 位 SHA」）。泄露自动部署密钥最多只能触发部署一个已推送的镜像，不能登录 shell、不能回滚、不能改配置；如需彻底吊销：从 `authorized_keys` 删除该行并删除对应 Secrets。
 - ghcr.io 登录凭据保存在 A 机 `/root/.docker/config.json`，建议使用**只读** PAT（`read:packages`），不要用带 repo 写权限的 token。切到 ACR 后 A 机不再需要登录 ghcr，可 `docker logout ghcr.io`。
 - ACR 固定密码同时保存在 GitHub Secrets（CI 推送）与 A 机 `/root/.docker/config.json`（拉取），仅此两处；个人版固定密码为账号级仓库访问密码，如后续有更细粒度需求再升级企业版 + RAM 子账号。
 - ACR 仓库类型选**私有**；镜像内不含 `.env`/密钥（`.dockerignore` 已排除 `.env`；密钥全部运行期由 A 机 `.env` 注入）。
@@ -152,7 +193,7 @@ curl -s http://127.0.0.1/api/health
 
 ## 7. 后续可选项
 
-- **A 机自动 pull（全自动但不开 SSH）**：systemd timer 定时检查镜像 digest 变化后调用 `deploy.sh <sha>`，需要时再加。
+- ~~A 机自动部署~~：已由 4.1 的 `deploy` job（受限 SSH + hook）实现；systemd timer 方案不再需要。
 - **HK 静态前端收敛**：当前公网静态仍由 HK `yushou-web` 提供，每次前端更新需 HK、A 同步；后续可让 HK nginx 只反代到 A（静态由 A 提供），或把 `web` 镜像化后 HK 侧 `docker pull`。
 - **B 机镜像/数据库变更**：Flyway 迁移仍按数据库约定走 `V*` 脚本 + 提交仓库，不随镜像自动执行。
 
@@ -167,3 +208,8 @@ curl -s http://127.0.0.1/api/health
 | 发布时 api 健康检查超时 | `docker logs yushou-api --since 5m`；常见为 `.env` 配置缺失或启动报错；脚本已自动回滚旧 tag |
 | web 返回 502 但 api 正常 | nginx 解析的 api IP 过期，确认 deploy.sh 已重建 web；或手工 `docker compose up -d --force-recreate web` |
 | 想确认线上版本 | `deploy.sh status`（`docker ps` 的 image tag 即 git sha，同时可见镜像来自 ghcr 还是 ACR）；公网前端指纹看首页引用的 `index-*.js` |
+| Actions `deploy` job 失败：`Permission denied (publickey)` | 核对 `A_DEPLOY_SSH_KEY` 是否为 `~/.ssh/yushou_gh_deploy` 私钥、A 机 `/root/.ssh/authorized_keys` 是否含对应 `github-actions-a-deploy` 行；`A_DEPLOY_USER` 应为 `root` |
+| Actions `deploy` job 失败：`Host key verification failed` | `A_DEPLOY_KNOWN_HOSTS` 与 A 机当前 host key 不一致（重装系统/IP 复用）；重新 `ssh-keyscan 114.55.73.253` 更新该 Secret |
+| Actions `deploy` job 失败：`仅接受 40 位 git commit SHA`（exit 64） | 调用方传参被改动；GitHub Actions 正常只传 `GITHUB_SHA`，检查是否有外部脚本复用该密钥 |
+| Actions `deploy` job 未执行 | 看是否 `vars.A_DEPLOY_ENABLED=false`、是否配置了 `A_DEPLOY_SSH_KEY`/`A_DEPLOY_HOST`、是否 push master（PR/dev 不部署）；再看 `images` job 是否成功 |
+| 自动部署卡住或超时 | `ssh` 执行 `deploy.sh` 最长约 `HEALTH_TIMEOUT`×2；查看 `/opt/yushou/deploy.log` 末尾与 `docker ps`；Job 超时 15 分钟 |
