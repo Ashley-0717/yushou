@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 御助手 A 机镜像发布脚本（半自动）
+# 御助手 A 机镜像发布脚本（支持手动与 GitHub Actions 自动触发）
 #
 # 用法：
 #   deploy.sh <git-sha>   拉取并切换到指定版本镜像（自动备份 .env、健康检查、失败自动回滚）
@@ -10,6 +10,7 @@
 #   APP_DIR=/opt/yushou           应用目录（含 .env、docker-compose.yml）
 #   COMPOSE_FILE=docker-compose.yml
 #   HEALTH_TIMEOUT=180            api 启动健康检查超时（秒）
+#   DEPLOY_LOCK_TIMEOUT=600       等待发布锁超时（秒）：同一时刻只允许一个发布/回滚流程
 #
 # 说明：
 # - 要求 APP_DIR/docker-compose.yml 已是镜像模式（api/web 的 image 引用 IMAGE_TAG）。
@@ -24,6 +25,7 @@ set -Eeuo pipefail
 APP_DIR="${APP_DIR:-/opt/yushou}"
 COMPOSE_FILE="${COMPOSE_FILE:-docker-compose.yml}"
 HEALTH_TIMEOUT="${HEALTH_TIMEOUT:-180}"
+DEPLOY_LOCK_TIMEOUT="${DEPLOY_LOCK_TIMEOUT:-600}"
 ENV_FILE="${APP_DIR}/.env"
 STATE_FILE="${APP_DIR}/.deployed_tag"
 PREV_FILE="${APP_DIR}/.deployed_prev_tag"
@@ -44,6 +46,14 @@ usage() {
 
 compose() {
   (cd "$APP_DIR" && docker compose -f "$COMPOSE_FILE" "$@")
+}
+
+acquire_lock() {
+  local lock_file="${APP_DIR}/.deploy.lock"
+  exec 9>"$lock_file"
+  if ! flock -w "$DEPLOY_LOCK_TIMEOUT" 9; then
+    die "等待发布锁超时（${DEPLOY_LOCK_TIMEOUT}s，${lock_file} 被其它发布/回滚流程占用）"
+  fi
 }
 
 env_get() { # key
@@ -206,6 +216,7 @@ main() {
       status_info
       ;;
     rollback)
+      acquire_lock
       rollback_tag
       ;;
     ""|-h|--help|help)
@@ -215,6 +226,7 @@ main() {
       if [[ ! "$1" =~ ^[0-9a-f]{7,40}$ ]]; then
         die "tag 需为 7~40 位 git SHA（如 a321105...）：$1"
       fi
+      acquire_lock
       deploy_tag "$1"
       ;;
   esac

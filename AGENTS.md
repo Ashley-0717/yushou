@@ -7,13 +7,13 @@
 - 前端构建：`cd web && npm.cmd run build`（vue-tsc 类型检查 + vite build；PowerShell 用 `npm.cmd` 不用 `npm`）
 - 本地依赖：`cd deploy && docker compose up -d`（PG:5432 / Redis:6379，密码均为 `yushou`）
 
-## CI 与发布（ghcr.io / 阿里云 ACR 镜像 + 半自动部署）
+## CI 与发布（ghcr.io / 阿里云 ACR 镜像 + A 机自动部署）
 
 - CI：`.github/workflows/ci.yml`（PR 到 dev/master 跑 `mvn test` + `npm run build` 并验证镜像构建；合并 master 后推送 `ghcr.io/ashley-0717/yushou-api|yushou-web:<git-sha>`，用内置 `GITHUB_TOKEN`，无需额外 Secrets；若配置了 `ACR_REGISTRY` / `ACR_NAMESPACE` / `ACR_USERNAME` / `ACR_PASSWORD` 四个 Secrets 则同时推阿里云 ACR，未配置自动跳过）
 - 镜像文件：`server/Dockerfile`、`web/Dockerfile`（构建上下文为仓库根目录，`.dockerignore` 已排除 `target/`、`node_modules/`、`.env`）
-- A 机发布：`bash /opt/yushou/deploy.sh <master-git-sha>`（拉镜像 → 重建 api → 健康检查 → 重建 web；失败自动回滚旧 tag）；`deploy.sh rollback` / `deploy.sh status`
+- A 机发布：**推送 master 后由 CI `deploy` job 自动执行**（`images` 双推成功后，用 `A_DEPLOY_SSH_KEY` 受限 SSH 触发 A 机 `/opt/yushou/deploy_hook.sh` → `deploy.sh <sha>`；仓库 Variable `A_DEPLOY_ENABLED=false` 可停用；Secrets：`A_DEPLOY_SSH_KEY`/`A_DEPLOY_HOST`/`A_DEPLOY_USER`/`A_DEPLOY_KNOWN_HOSTS`）；手动兜底：`bash /opt/yushou/deploy.sh <master-git-sha>`（拉镜像 → 重建 api → 健康检查 → 重建 web；失败自动回滚旧 tag）、`deploy.sh rollback` / `deploy.sh status`；自动部署只更新 A 机，公网静态在 HK，前端有改动仍需同步 HK
 - A 机 compose（镜像模式）：`deploy/server/docker-compose.yml`，`.env` 中 `IMAGE_TAG` 由 `deploy.sh` 维护；镜像来源由 `.env` 的 `API_IMAGE` / `WEB_IMAGE` 决定（缺省 ghcr，可切 ACR）
-- 详细迁移、回滚、故障排查见 `docs/CI_CD_与镜像部署说明.md`
+- 详细迁移、自动部署（4.1）、回滚、故障排查见 `docs/CI_CD_与镜像部署说明.md`；自动部署 hook 脚本：`deploy/server/deploy_hook.sh`
 
 ## 数据库约定（唯一基线）
 
