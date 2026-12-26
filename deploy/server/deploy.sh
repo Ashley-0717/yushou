@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 御助手 A 机镜像发布脚本（ghcr.io + 半自动）
+# 御助手 A 机镜像发布脚本（半自动）
 #
 # 用法：
 #   deploy.sh <git-sha>   拉取并切换到指定版本镜像（自动备份 .env、健康检查、失败自动回滚）
@@ -13,6 +13,9 @@
 #
 # 说明：
 # - 要求 APP_DIR/docker-compose.yml 已是镜像模式（api/web 的 image 引用 IMAGE_TAG）。
+# - 镜像来源由 .env 的 API_IMAGE / WEB_IMAGE 决定：缺省为 ghcr.io/ashley-0717/...，
+#   切到阿里云 ACR 时在 .env 写入这两项（如 registry-vpc.cn-hangzhou.aliyuncs.com/<ns>/yushou-api）。
+#   使用私有仓库前需在 A 机执行一次 `docker login <registry>`。
 # - 本脚本不输出 .env 内容；日志写入 APP_DIR/deploy.log。
 # - nginx 的 `proxy_pass http://api:8080` 在启动时解析一次 api 容器 IP，api 重建后 IP 会变，
 #   因此每次发布都按「先 api（经容器 IP 做健康检查）→ 再 web」顺序重建两个容器。
@@ -36,7 +39,7 @@ die() {
 }
 
 usage() {
-  sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '2,/^[^#]/p' "$0" | sed -n '/^#/p' | sed 's/^# \{0,1\}//'
 }
 
 compose() {
@@ -69,6 +72,13 @@ api_ip() {
   docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' yushou-api 2>/dev/null | head -n 1
 }
 
+image_registry() {
+  local img
+  img="$(env_get API_IMAGE || true)"
+  [ -n "$img" ] || img="ghcr.io/ashley-0717/yushou-api"
+  printf '%s' "${img%%/*}"
+}
+
 wait_api() {
   local deadline=$(( $(date +%s) + HEALTH_TIMEOUT )) ip
   while [ "$(date +%s)" -lt "$deadline" ]; do
@@ -98,7 +108,10 @@ switch_tag() { # tag
   log "切换镜像版本 -> ${tag}"
 
   log "拉取镜像 ${tag}"
-  compose pull api web || return 1
+  if ! compose pull api web; then
+    log "镜像拉取失败：私有仓库需先在 A 机登录：docker login $(image_registry)"
+    return 1
+  fi
 
   log "重建 api 容器 (${tag})"
   compose up -d --no-deps --force-recreate api || return 1
@@ -129,7 +142,7 @@ deploy_tag() { # new_tag
   log "开始发布 tag=${new}（当前 ${old:-unknown}）"
   export IMAGE_TAG="$new"
   if ! compose pull api web; then
-    log "镜像拉取失败，未改动现网（当前仍为 ${old:-unknown}）"
+    log "镜像拉取失败，未改动现网（当前仍为 ${old:-unknown}）；私有仓库需先在 A 机登录：docker login $(image_registry)"
     return 1
   fi
 

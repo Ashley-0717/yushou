@@ -1,4 +1,4 @@
-name: "CI & GHCR Images"
+name: "CI & Container Images"
 
 on:
   pull_request:
@@ -52,7 +52,7 @@ jobs:
         run: npm run build
 
   images:
-    name: 构建镜像 (ghcr.io)
+    name: 构建镜像 (ghcr.io + 阿里云 ACR)
     needs: [backend-test, frontend-build]
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -64,10 +64,23 @@ jobs:
 
       - name: Compute image names
         id: meta
+        env:
+          # ACR 四件套任一缺失时仅推 ghcr（不影响现有流水线）
+          ACR_REGISTRY: ${{ secrets.ACR_REGISTRY }}
+          ACR_NAMESPACE: ${{ secrets.ACR_NAMESPACE }}
+          ACR_USERNAME: ${{ secrets.ACR_USERNAME }}
+          ACR_PASSWORD: ${{ secrets.ACR_PASSWORD }}
         run: |
           owner="$(printf '%s' '${{ github.repository_owner }}' | tr '[:upper:]' '[:lower:]')"
           echo "api=ghcr.io/${owner}/yushou-api" >> "$GITHUB_OUTPUT"
           echo "web=ghcr.io/${owner}/yushou-web" >> "$GITHUB_OUTPUT"
+          if [ -n "$ACR_REGISTRY" ] && [ -n "$ACR_NAMESPACE" ] && [ -n "$ACR_USERNAME" ] && [ -n "$ACR_PASSWORD" ]; then
+            echo "acr_enabled=true" >> "$GITHUB_OUTPUT"
+            echo "acr_api=${ACR_REGISTRY}/${ACR_NAMESPACE}/yushou-api" >> "$GITHUB_OUTPUT"
+            echo "acr_web=${ACR_REGISTRY}/${ACR_NAMESPACE}/yushou-web" >> "$GITHUB_OUTPUT"
+          else
+            echo "acr_enabled=false" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Login to GHCR
         if: github.ref == 'refs/heads/master' && github.event_name != 'pull_request'
@@ -100,3 +113,36 @@ jobs:
             ${{ steps.meta.outputs.web }}:latest
           cache-from: type=gha,scope=yushou-web
           cache-to: type=gha,mode=max,scope=yushou-web
+
+      # ===== 阿里云 ACR 镜像（可选，Secrets 未配置时自动跳过）=====
+      - name: Login to ACR
+        if: steps.meta.outputs.acr_enabled == 'true' && github.ref == 'refs/heads/master' && github.event_name != 'pull_request'
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ secrets.ACR_REGISTRY }}
+          username: ${{ secrets.ACR_USERNAME }}
+          password: ${{ secrets.ACR_PASSWORD }}
+
+      - name: Build & push API image to ACR
+        if: steps.meta.outputs.acr_enabled == 'true' && github.ref == 'refs/heads/master' && github.event_name != 'pull_request'
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: server/Dockerfile
+          push: true
+          tags: |
+            ${{ steps.meta.outputs.acr_api }}:${{ github.sha }}
+            ${{ steps.meta.outputs.acr_api }}:latest
+          cache-from: type=gha,scope=yushou-api
+
+      - name: Build & push Web image to ACR
+        if: steps.meta.outputs.acr_enabled == 'true' && github.ref == 'refs/heads/master' && github.event_name != 'pull_request'
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: web/Dockerfile
+          push: true
+          tags: |
+            ${{ steps.meta.outputs.acr_web }}:${{ github.sha }}
+            ${{ steps.meta.outputs.acr_web }}:latest
+          cache-from: type=gha,scope=yushou-web
