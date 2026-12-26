@@ -50,6 +50,7 @@ import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -808,6 +809,34 @@ class ScheduleServiceImplTest {
         verifyNoInteractions(feishuCalendarPort);
         verify(draftMapper, never()).updateWithVersion(any(), anyInt());
         verify(auditPort).record(any());
+    }
+
+    @Test
+    void submitCreate_reusesExistingActiveConfirmationInsteadOfCreatingDuplicate() {
+        ScheduleDraft draft = draft();
+        OffsetDateTime expiresAt = NOW.plusHours(6);
+        when(draftMapper.selectActive(TENANT_ID, 5001L)).thenReturn(draft);
+        when(confirmationPort.findActive(TENANT, ConfirmationConfirmationType.CALENDAR_CREATE, USER,
+                "draftId", "5001")).thenReturn(Optional.of(
+                new ConfirmationPort.ExistingConfirmation("395107526963761152", "PENDING", expiresAt)));
+        CreateScheduleRequest request = new CreateScheduleRequest();
+        request.setDraftId("5001");
+
+        ConfirmationRefVO vo = service.submitCreate(request);
+
+        assertThat(vo.getConfirmationId()).isEqualTo("395107526963761152");
+        assertThat(vo.getStatus()).isEqualTo("PENDING");
+        assertThat(vo.getExpiresAt()).isEqualTo("2026-12-25 12:00:00");
+        verify(draftMapper).lockActive(TENANT_ID, 5001L);
+        verify(confirmationPort).findActive(TENANT, ConfirmationConfirmationType.CALENDAR_CREATE, USER,
+                "draftId", "5001");
+        verify(confirmationPort, never()).create(any());
+        verifyNoInteractions(scheduleMapper, feishuCalendarPort);
+        ArgumentCaptor<AuditPort.AuditEvent> auditCaptor = ArgumentCaptor.forClass(AuditPort.AuditEvent.class);
+        verify(auditPort).record(auditCaptor.capture());
+        assertThat(auditCaptor.getValue().action()).isEqualTo("schedule.create.submit");
+        assertThat(auditCaptor.getValue().detail())
+                .contains("confirmationId=395107526963761152").contains("reused=true");
     }
 
     @Test

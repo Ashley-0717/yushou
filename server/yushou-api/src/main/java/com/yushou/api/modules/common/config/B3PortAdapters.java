@@ -22,8 +22,10 @@ import com.yushou.mapper.ConfirmationCommandMapper;
 import com.yushou.mapper.FileObjectMapper;
 import com.yushou.mapper.UserIdentityMapper;
 import com.yushou.model.entity.AppUser;
+import com.yushou.model.entity.Confirmation;
 import com.yushou.model.entity.FileObject;
 import com.yushou.model.entity.Task;
+import com.yushou.model.enums.ConfirmationConfirmationType;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.context.annotation.Bean;
@@ -231,40 +233,65 @@ public class B3PortAdapters {
 
     @Bean
     public ConfirmationPort confirmationPort(ConfirmationCommandMapper commandMapper, ObjectMapper objectMapper) {
-        return command -> {
-            if (command == null) {
-                throw new BizException(ErrorCode.PARAM_MISSING, "confirmation command is required");
+        return new ConfirmationPort() {
+            @Override
+            public CreatedConfirmation create(CreateConfirmationCommand command) {
+                if (command == null) {
+                    throw new BizException(ErrorCode.PARAM_MISSING, "confirmation command is required");
+                }
+                Long tenantId = parseLongOrNull(command.tenantId());
+                Long requestedBy = parseLongOrNull(command.requestedBy());
+                if (tenantId == null || requestedBy == null) {
+                    throw new BizException(ErrorCode.PARAM_INVALID,
+                            "confirmation command requires numeric tenantId/requestedBy");
+                }
+                Map<String, Object> payload = new LinkedHashMap<>();
+                if (command.payload() != null) {
+                    payload.putAll(command.payload());
+                }
+                // 主线 ConfirmationService 从 payload.editableFields 读取可修改字段白名单（MODIFY 决策校验用）
+                if (command.editableFields() != null && !command.editableFields().isEmpty()) {
+                    payload.put("editableFields", new ArrayList<>(command.editableFields()));
+                }
+                String payloadJson;
+                try {
+                    payloadJson = objectMapper.writeValueAsString(payload);
+                } catch (Exception e) {
+                    throw new BizException(ErrorCode.PARAM_INVALID, "confirmation payload is not serializable");
+                }
+                OffsetDateTime expiresAt = command.expiresAt() != null
+                        ? command.expiresAt() : OffsetDateTime.now(ZoneOffset.UTC).plusHours(24);
+                long id = SnowflakeIdGenerator.nextId();
+                String riskLevel = command.riskLevel() == null ? "MEDIUM" : command.riskLevel().name();
+                commandMapper.insertPending(id, tenantId, command.confirmationType().name(),
+                        parseLongOrNull(command.taskId()), parseLongOrNull(command.stepId()), requestedBy,
+                        truncate(command.title() == null ? "" : command.title(), 128),
+                        truncate(command.summary() == null ? "" : command.summary(), 300),
+                        payloadJson, riskLevel, expiresAt);
+                return new ConfirmationPort.CreatedConfirmation(String.valueOf(id), "PENDING", expiresAt);
             }
-            Long tenantId = parseLongOrNull(command.tenantId());
-            Long requestedBy = parseLongOrNull(command.requestedBy());
-            if (tenantId == null || requestedBy == null) {
-                throw new BizException(ErrorCode.PARAM_INVALID,
-                        "confirmation command requires numeric tenantId/requestedBy");
+
+            @Override
+            public Optional<ExistingConfirmation> findActive(String tenantIdText,
+                                                             ConfirmationConfirmationType confirmationType,
+                                                             String requestedByText, String payloadField,
+                                                             String payloadValue) {
+                Long tenantId = parseLongOrNull(tenantIdText);
+                Long requestedBy = parseLongOrNull(requestedByText);
+                if (tenantId == null || requestedBy == null || confirmationType == null
+                        || !StringUtils.hasText(payloadField) || !StringUtils.hasText(payloadValue)) {
+                    return Optional.empty();
+                }
+                Confirmation active = commandMapper.selectActiveByPayloadField(tenantId, confirmationType.name(),
+                        requestedBy, payloadField, payloadValue, OffsetDateTime.now(ZoneOffset.UTC));
+                if (active == null || active.getId() == null) {
+                    return Optional.empty();
+                }
+                return Optional.of(new ConfirmationPort.ExistingConfirmation(
+                        String.valueOf(active.getId()),
+                        StringUtils.hasText(active.getStatus()) ? active.getStatus() : "PENDING",
+                        active.getExpiresAt()));
             }
-            Map<String, Object> payload = new LinkedHashMap<>();
-            if (command.payload() != null) {
-                payload.putAll(command.payload());
-            }
-            // 主线 ConfirmationService 从 payload.editableFields 读取可修改字段白名单（MODIFY 决策校验用）
-            if (command.editableFields() != null && !command.editableFields().isEmpty()) {
-                payload.put("editableFields", new ArrayList<>(command.editableFields()));
-            }
-            String payloadJson;
-            try {
-                payloadJson = objectMapper.writeValueAsString(payload);
-            } catch (Exception e) {
-                throw new BizException(ErrorCode.PARAM_INVALID, "confirmation payload is not serializable");
-            }
-            OffsetDateTime expiresAt = command.expiresAt() != null
-                    ? command.expiresAt() : OffsetDateTime.now(ZoneOffset.UTC).plusHours(24);
-            long id = SnowflakeIdGenerator.nextId();
-            String riskLevel = command.riskLevel() == null ? "MEDIUM" : command.riskLevel().name();
-            commandMapper.insertPending(id, tenantId, command.confirmationType().name(),
-                    parseLongOrNull(command.taskId()), parseLongOrNull(command.stepId()), requestedBy,
-                    truncate(command.title() == null ? "" : command.title(), 128),
-                    truncate(command.summary() == null ? "" : command.summary(), 300),
-                    payloadJson, riskLevel, expiresAt);
-            return new ConfirmationPort.CreatedConfirmation(String.valueOf(id), "PENDING", expiresAt);
         };
     }
 

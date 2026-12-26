@@ -290,7 +290,8 @@ public class ScheduleServiceImpl implements ScheduleService {
         int expectedVersion = request.getVersion();
         if (expectedVersion != currentVersion) {
             throw BizException.of(ErrorCode.STATE_CONFLICT,
-                    "draft version mismatch: request " + expectedVersion + ", current " + currentVersion);
+                    "draft was modified concurrently, please reload: " + draftId
+                            + " (request " + expectedVersion + ", current " + currentVersion + ")");
         }
         String timeZoneName = StringUtils.hasText(draft.getTimeZone())
                 ? draft.getTimeZone().trim() : DEFAULT_TIME_ZONE;
@@ -392,6 +393,8 @@ public class ScheduleServiceImpl implements ScheduleService {
             throw BizException.of(ErrorCode.PARAM_MISSING, "draftId is required");
         }
         long draftId = parseId(request.getDraftId(), "draftId");
+        // 串行化同一草稿的并发提交，避免不同幂等键同时通过下方的“复用待确认单”检查
+        draftMapper.lockActive(tenantId, draftId);
         ScheduleDraft draft = draftMapper.selectActive(tenantId, draftId);
         if (draft == null) {
             throw BizException.of(ErrorCode.NOT_FOUND, "schedule draft not found: " + request.getDraftId());
@@ -413,6 +416,18 @@ public class ScheduleServiceImpl implements ScheduleService {
             throw BizException.of(ErrorCode.STATE_CONFLICT,
                     "schedule draft is missing startTime/endTime",
                     "请先解决时间冲突或补齐必填信息");
+        }
+
+        // 同一草稿已有未结束（PENDING/EXECUTING 且未过期）的 CALENDAR_CREATE 确认单时直接复用，
+        // 不同 Idempotency-Key 重复提交也不会生成第二张确认单
+        ConfirmationPort.ExistingConfirmation active = confirmationPort.findActive(tenantIdText,
+                ConfirmationConfirmationType.CALENDAR_CREATE, String.valueOf(userId),
+                "draftId", String.valueOf(draft.getId())).orElse(null);
+        if (active != null) {
+            audit(principal, "schedule.create.submit", String.valueOf(draft.getId()),
+                    AuditOutcome.success("confirmationId=" + active.confirmationId() + ",reused=true"));
+            return toConfirmationRef(new ConfirmationPort.CreatedConfirmation(active.confirmationId(),
+                    active.status(), active.expiresAt()), active.expiresAt());
         }
 
         List<ScheduleDraftAttendeeVO> attendees = parseDraftAttendees(draft.getAttendees());

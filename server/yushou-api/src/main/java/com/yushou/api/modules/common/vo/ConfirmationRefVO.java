@@ -9,7 +9,7 @@ import lombok.Data;
 @Data
 public class ConfirmationRefVO {
     private String confirmationId = "";
-    /** 固定为 PENDING（待确认项已创建） */
+    /** 新建或不冲突的待确认项为 PENDING；11.3 复用既有确认单时返回其当前状态（PENDING/EXECUTING） */
     private String status = "PENDING";
     /** 过期时间（GMT yyyy-MM-dd HH:mm:ss） */
     private String expiresAt = "";
