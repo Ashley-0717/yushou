@@ -3,23 +3,34 @@ import { onMounted, ref } from 'vue'
 import { toast } from '../composables/useToast'
 import { api } from '../api/http'
 
-const draftText = ref('下周三下午两点和产品部评审 Q4 方案，预计一小时')
+const p2 = (n: number) => String(n).padStart(2, '0')
+
+function buildWeek() {
+  const now = new Date()
+  const day = now.getDay()
+  const offset = day === 0 ? -6 : 1 - day
+  const monday = new Date(now.getFullYear(), now.getMonth(), now.getDate() + offset)
+  const names = ['周一', '周二', '周三', '周四', '周五']
+  return names.map((name, i) => {
+    const d = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + i)
+    return {
+      name,
+      date: `${p2(d.getMonth() + 1)}-${p2(d.getDate())}`,
+      iso: `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`,
+    }
+  })
+}
+
+const draftText = ref('')
 const draft = ref({
-  title: 'Q4 方案评审',
-  date: '2026-12-24',
-  start: '14:00',
-  end: '15:00',
-  people: '林晓彤、陈建国、苏晴、王浩',
+  title: '',
+  date: '',
+  start: '',
+  end: '',
+  people: '',
 })
 
-// 与高保真原型保持一致的本周视图（周一 ~ 周五）
-const weekDays = [
-  { name: '周一', date: '12-22' },
-  { name: '周二', date: '12-23' },
-  { name: '周三', date: '12-24' },
-  { name: '周四', date: '12-25' },
-  { name: '周五', date: '12-26' },
-]
+const weekDays = buildWeek()
 
 interface CalEvent {
   text: string
@@ -27,21 +38,10 @@ interface CalEvent {
   scheduleId?: string
 }
 
-const events = ref<CalEvent[][]>([
-  [{ text: '产品需求对齐 10:00', cls: '' }],
-  [
-    { text: '产品评审会 14:00', cls: 'orange' },
-    { text: '客户回访 16:30', cls: '' },
-    { text: '部门周会 18:00', cls: 'green' },
-  ],
-  [{ text: 'Q4方案评审 14:00（草稿）', cls: 'dashed' }],
-  [{ text: '供应商协调会 09:30', cls: 'orange' }],
-  [{ text: '迭代计划评审 15:00', cls: '' }],
-])
+const events = ref<CalEvent[][]>(weekDays.map(() => []))
+const weekLoaded = ref(false)
 
-// ---- 第十一章接口接线状态 ----
 const loading = ref(false)
-const live = ref(false)
 const draftId = ref('')
 const draftVersion = ref(0)
 const draftStatus = ref('')
@@ -56,26 +56,33 @@ const selectedSchedule = ref<any>(null)
 function gmtToLocal(gmt: string) {
   const d = new Date(String(gmt).replace(' ', 'T') + 'Z')
   if (Number.isNaN(d.getTime())) return null
-  const p = (n: number) => String(n).padStart(2, '0')
   return {
-    date: `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`,
-    time: `${p(d.getHours())}:${p(d.getMinutes())}`,
-    monthDay: `${p(d.getMonth() + 1)}-${p(d.getDate())}`,
+    date: `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`,
+    time: `${p2(d.getHours())}:${p2(d.getMinutes())}`,
+    monthDay: `${p2(d.getMonth() + 1)}-${p2(d.getDate())}`,
   }
 }
 
-/** 本地日期 + 时间 → GMT 字符串（yyyy-MM-dd HH:mm:ss），接口 2.7 统一按 GMT 传输 */
+/** 本地日期 + 时间 → GMT 字符串（yyyy-MM-dd HH:mm:ss） */
 function localToGmt(date: string, time: string) {
   const d = new Date(`${date}T${time}:00`)
   if (Number.isNaN(d.getTime())) return ''
   return d.toISOString().slice(0, 19).replace('T', ' ')
 }
 
-/** 本周查询窗口（本地周一 00:00 ~ 下周一 00:00） */
+function nextDayIso(iso: string) {
+  const d = new Date(`${iso}T00:00:00`)
+  d.setDate(d.getDate() + 1)
+  return `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`
+}
+
+/** 本周查询窗口（本地周一 00:00 ~ 周六 00:00） */
 function weekRange() {
+  const first = weekDays[0].iso
+  const last = weekDays[weekDays.length - 1].iso
   return {
-    startTime: localToGmt('2026-12-22', '00:00'),
-    endTime: localToGmt('2026-12-27', '00:00'),
+    startTime: localToGmt(first, '00:00'),
+    endTime: localToGmt(nextDayIso(last), '00:00'),
   }
 }
 
@@ -86,41 +93,43 @@ function applyDraft(d: any) {
   conflicts.value = d?.conflicts || []
   alternatives.value = d?.alternatives || []
   missingFields.value = d?.missingFields || []
-  if (d?.title) draft.value.title = d.title
   const s = gmtToLocal(d?.startTime || '')
   const e = gmtToLocal(d?.endTime || '')
-  if (s) {
-    draft.value.date = s.date
-    draft.value.start = s.time
-  }
-  if (e) draft.value.end = e.time
-  if (Array.isArray(d?.attendees) && d.attendees.length) {
-    draft.value.people = d.attendees.map((a: any) => a.name || a.userId).join('、')
+  draft.value = {
+    title: d?.title || '',
+    date: s?.date || '',
+    start: s?.time || '',
+    end: e?.time || '',
+    people: Array.isArray(d?.attendees) ? d.attendees.map((a: any) => a.name || a.userId).join('、') : '',
   }
 }
 
-/** 11.1 创建日程草稿（自然语言解析 + 冲突检测） */
+/** 创建日程草稿（自然语言解析 + 冲突检测） */
 async function parseDraft() {
   if (loading.value) return
+  if (!draftText.value.trim()) {
+    toast('请先描述日程内容')
+    return
+  }
   loading.value = true
   try {
-    const d = await api.post('/schedule_drafts', { text: draftText.value, timeZone: 'Asia/Shanghai' }, true)
+    const d = await api.post('/schedule_drafts', { text: draftText.value.trim(), timeZone: 'Asia/Shanghai' }, true)
     applyDraft(d)
-    live.value = true
-    toast(`11.1 草稿已生成：${draftId.value}（${draftStatus.value}，冲突 ${conflicts.value.length} 项）`)
+    const conflictTip = conflicts.value.length ? `，冲突 ${conflicts.value.length} 项` : ''
+    toast(`草稿已生成${conflictTip}`)
     await loadWeek()
   } catch {
-    /* 保留原型草稿，错误由 http 拦截器提示 */
+    /* 错误提示由请求拦截器统一给出 */
   } finally {
     loading.value = false
   }
 }
 
-/** 11.2 修改草稿并重新检测 */
+/** 按建议时间修改草稿并重新检测 */
 async function adoptSuggested() {
-  if (!draftId.value) return toast('请先点「解析并生成草稿」获得 draftId')
+  if (!draftId.value) return toast('请先点击「解析并生成草稿」')
   const alt = alternatives.value[0]
-  if (!alt) return toast('11.1 未返回候选时间，可直接编辑表单后重新解析')
+  if (!alt) return toast('当前没有可用的建议时间，可直接编辑表单后重新解析')
   try {
     const d = await api.put(
       `/schedule_drafts/${draftId.value}`,
@@ -128,34 +137,29 @@ async function adoptSuggested() {
       true,
     )
     applyDraft(d)
-    toast(`11.2 已按建议时间重新检测：${draftStatus.value}`)
+    toast(`已按建议时间重新检测：${draftStatus.value}`)
   } catch {
-    /* 由拦截器提示 */
+    /* 错误提示由请求拦截器统一给出 */
   }
 }
 
-/** 11.3 提交创建日程（两步确认，返回确认单） */
+/** 提交创建日程（返回确认单，到待办提醒确认） */
 async function forceCreate() {
-  if (!draftId.value) return toast('请先点「解析并生成草稿」获得 draftId')
+  if (!draftId.value) return toast('请先点击「解析并生成草稿」')
   try {
     const d = await api.post('/schedules', { draftId: draftId.value }, true)
-    toast(`11.3 创建日程确认单：${d?.confirmationId || ''}（到待办提醒确认）`)
+    toast(`创建日程确认单已生成${d?.confirmationId ? `：${d.confirmationId}` : ''}，请到待办提醒确认`)
     await loadWeek()
   } catch {
-    /* CONFLICT/DRAFT 草稿后端会返回 A0430，属预期 */
+    /* 冲突或草稿状态不符合要求时后端会返回业务错误，拦截器已提示 */
   }
 }
 
-/** 11.4 查询日程列表并覆盖本周视图 */
+/** 查询本周日程并刷新周视图 */
 async function loadWeek() {
   try {
     const d = await api.get('/schedules', { ...weekRange(), pageSize: 50 })
-    live.value = true
     const list: any[] = d?.list || []
-    if (!list.length) {
-      toast('11.4 本周日程返回 0 条，继续展示原型视图')
-      return
-    }
     const grid: CalEvent[][] = weekDays.map(() => [])
     list.forEach((s: any) => {
       const loc = gmtToLocal(s.startTime || '')
@@ -170,11 +174,13 @@ async function loadWeek() {
     })
     events.value = grid
   } catch {
-    /* 由拦截器提示 */
+    events.value = weekDays.map(() => [])
+  } finally {
+    weekLoaded.value = true
   }
 }
 
-/** 11.8 忙闲查询 */
+/** 忙闲查询 */
 async function loadFreeBusy() {
   if (!currentUserId.value) await loadCurrentUser()
   if (!currentUserId.value) return
@@ -184,43 +190,43 @@ async function loadFreeBusy() {
       ...weekRange(),
     })
     const u = (d?.users || [])[0]
-    toast(`11.8 忙闲查询完成：${u?.userName || currentUserId.value} 忙碌 ${(u?.busy || []).length} 段`)
+    toast(`忙闲查询完成：忙碌 ${(u?.busy || []).length} 段`)
   } catch {
-    /* 由拦截器提示 */
+    /* 错误提示由请求拦截器统一给出 */
   }
 }
 
-/** 11.9 会议室可用性 */
+/** 会议室可用性 */
 async function loadRooms() {
   try {
     const d = await api.get('/meeting_rooms/availability', weekRange())
     rooms.value = d?.rooms || []
-    toast(`11.9 会议室可用性：${d?.sourceStatus || '—'}，共 ${rooms.value.length} 间`)
+    toast(`会议室可用性：共 ${rooms.value.length} 间`)
   } catch {
-    /* 由拦截器提示 */
+    /* 错误提示由请求拦截器统一给出 */
   }
 }
 
-/** 「周视图 ▾」：一次点击触发 11.4 / 11.8 / 11.9 */
+/** 周视图刷新：日程 / 忙闲 / 会议室 */
 async function refreshCalendar() {
   await loadWeek()
   await loadFreeBusy()
   await loadRooms()
 }
 
-/** 11.5 日程详情 */
+/** 日程详情 */
 async function openDetail(ev: CalEvent) {
-  if (!ev.scheduleId) return toast(ev.text)
+  if (!ev.scheduleId) return
   try {
     const d = await api.get(`/schedules/${ev.scheduleId}`)
     selectedSchedule.value = d
-    toast(`11.5 已加载日程详情：${d?.title || ev.scheduleId}`)
+    toast(`已加载日程详情：${d?.title || ''}`)
   } catch {
-    /* 由拦截器提示 */
+    /* 错误提示由请求拦截器统一给出 */
   }
 }
 
-/** 11.6 修改日程（改期 1 小时，两步确认） */
+/** 修改日程（改期 1 小时，生成确认单） */
 async function updateSchedule() {
   const s = selectedSchedule.value
   if (!s) return
@@ -238,25 +244,25 @@ async function updateSchedule() {
       { version: s.version, startTime: shift(start.date, start.time, 1), endTime: shift(end.date, end.time, 1) },
       true,
     )
-    toast(`11.6 改期确认单：${d?.confirmationId || ''}`)
+    toast(`改期确认单已生成${d?.confirmationId ? `：${d.confirmationId}` : ''}，请到待办提醒确认`)
     selectedSchedule.value = null
     await loadWeek()
   } catch {
-    /* 由拦截器提示 */
+    /* 错误提示由请求拦截器统一给出 */
   }
 }
 
-/** 11.7 取消日程（两步确认） */
+/** 取消日程（生成确认单） */
 async function cancelSchedule() {
   const s = selectedSchedule.value
   if (!s) return
   try {
     const d = await api.del(`/schedules/${s.scheduleId}`, true)
-    toast(`11.7 取消日程确认单：${d?.confirmationId || ''}`)
+    toast(`取消日程确认单已生成${d?.confirmationId ? `：${d.confirmationId}` : ''}，请到待办提醒确认`)
     selectedSchedule.value = null
     await loadWeek()
   } catch {
-    /* 由拦截器提示 */
+    /* 错误提示由请求拦截器统一给出 */
   }
 }
 
@@ -265,7 +271,7 @@ async function loadCurrentUser() {
     const d = await api.get('/auth/me')
     currentUserId.value = String(d?.user?.userId || '')
   } catch {
-    /* 由拦截器提示 */
+    /* 错误提示由请求拦截器统一给出 */
   }
 }
 
@@ -288,7 +294,7 @@ onMounted(() => {
             placeholder="用自然语言描述，例如：下周三下午两点和产品部评审 Q4 方案"
           ></textarea>
           <button class="btn btn-primary" style="margin-top: 10px; width: 100%" :disabled="loading" @click="parseDraft">
-            解析并生成草稿（11.1）
+            {{ loading ? '解析中…' : '解析并生成草稿' }}
           </button>
         </div>
 
@@ -300,11 +306,11 @@ onMounted(() => {
           <div class="form-row">
             <div class="form-item">
               <label>标题</label>
-              <input v-model="draft.title" />
+              <input v-model="draft.title" placeholder="解析后自动填入" />
             </div>
             <div class="form-item">
               <label>日期</label>
-              <input v-model="draft.date" />
+              <input v-model="draft.date" placeholder="YYYY-MM-DD" />
             </div>
           </div>
           <div class="form-row">
@@ -318,8 +324,8 @@ onMounted(() => {
             </div>
           </div>
           <div class="form-item" style="margin-bottom: 10px">
-            <label>参与人（已按「产品部」解析）</label>
-            <input v-model="draft.people" />
+            <label>参与人</label>
+            <input v-model="draft.people" placeholder="解析后自动填入" />
           </div>
           <div class="conflict-box">
             <template v-if="conflicts.length">
@@ -333,20 +339,23 @@ onMounted(() => {
             <template v-else-if="missingFields.length">
               ⚠️ 缺失必填字段：{{ missingFields.join('、') }}
             </template>
+            <template v-else-if="draftId">
+              未检测到时间冲突
+            </template>
             <template v-else>
-              ⚠️ 检测到冲突：你 14:30 有「客户回访」日程。建议改至 <b>15:00–16:00</b> 或 <b>明天 10:00</b>。
+              输入日程描述并点击「解析并生成草稿」后，将在此显示冲突与缺失字段提示
             </template>
           </div>
           <div style="display: flex; gap: 8px; margin-top: 12px">
-            <button class="btn btn-primary btn-sm" @click="adoptSuggested">采用建议时间（11.2）</button>
-            <button class="btn btn-ghost btn-sm" @click="forceCreate">仍按原时间创建（11.3）</button>
+            <button class="btn btn-primary btn-sm" @click="adoptSuggested">采用建议时间</button>
+            <button class="btn btn-ghost btn-sm" @click="forceCreate">仍按原时间创建</button>
           </div>
         </div>
 
-        <!-- 11.5 / 11.6 / 11.7 日程详情面板 -->
+        <!-- 日程详情面板 -->
         <div v-if="selectedSchedule" class="card card-pad" style="margin-top: 16px">
           <div class="card-title">
-            日程详情（11.5）
+            日程详情
             <span class="more" @click="selectedSchedule = null">✕ 关闭</span>
           </div>
           <div style="font-size: 13px; line-height: 1.9; color: var(--text-2)">
@@ -355,8 +364,8 @@ onMounted(() => {
             <div>地点：{{ selectedSchedule.location || '—' }} · 状态：{{ selectedSchedule.status }}</div>
           </div>
           <div style="display: flex; gap: 8px; margin-top: 12px">
-            <button class="btn btn-ghost btn-sm" @click="updateSchedule">改期 +1 小时（11.6）</button>
-            <button class="btn btn-ghost btn-sm" @click="cancelSchedule">取消日程（11.7）</button>
+            <button class="btn btn-ghost btn-sm" @click="updateSchedule">改期 +1 小时</button>
+            <button class="btn btn-ghost btn-sm" @click="cancelSchedule">取消日程</button>
           </div>
         </div>
       </div>
@@ -364,7 +373,7 @@ onMounted(() => {
       <div class="card card-pad">
         <div class="card-title">
           本周日程
-          <span class="more" @click="refreshCalendar">周视图 ▾（11.4/11.8/11.9）</span>
+          <span class="more" @click="refreshCalendar">周视图 ▾</span>
         </div>
         <div class="cal-grid">
           <div v-for="d in weekDays" :key="d.date" class="cal-head">
@@ -382,6 +391,9 @@ onMounted(() => {
               {{ ev.text }}
             </div>
           </div>
+        </div>
+        <div v-if="weekLoaded && !events.some(d => d.length)" class="empty-hint" style="text-align: center; margin-top: 12px">
+          本周暂无日程
         </div>
       </div>
     </div>

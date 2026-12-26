@@ -28,9 +28,8 @@ const editTitle = ref('')
 const commentText = ref('')
 const showCreate = ref(false)
 const newItem = ref({ title: '', priority: 'MEDIUM', dueTime: '' })
-const extractText = ref('从会议纪要里提取：王浩周五前更新项目排期，苏晴协调一名前端支持')
+const extractText = ref('')
 
-/** GMT yyyy-MM-dd HH:mm:ss（接口 2.7）↔ 本地表单值 */
 function localToGmt(v: string) {
   if (!v) return ''
   const d = new Date(v.length === 16 ? `${v}:00` : v)
@@ -72,7 +71,7 @@ function toRow(w: any): TodoItem {
   }
 }
 
-/** 12.1 待办列表 + 12.3 看板 + 6.3 通知 + 13.9 确认单 */
+/** 待办列表 + 看板 + 通知 + 确认单 */
 async function load() {
   try {
     const [wi, bo, msg, conf] = await Promise.all([
@@ -107,7 +106,6 @@ async function load() {
     const items: TodoItem[] = (wi?.list || []).map(toRow)
     if (items.length) rows.push(...items)
     todos.value = rows
-    if (!rows.length) toast('后端暂无待办/通知/确认单')
   } catch {
     live.value = false
     board.value = null
@@ -115,7 +113,7 @@ async function load() {
   }
 }
 
-/** 12.2 新建待办 */
+/** 新建待办 */
 async function createItem() {
   if (!newItem.value.title.trim()) return toast('请填写待办标题')
   try {
@@ -124,52 +122,53 @@ async function createItem() {
       priority: newItem.value.priority,
       dueTime: localToGmt(newItem.value.dueTime),
     }, true)
-    toast(`12.2 待办已创建：${d?.workItemId || ''}`)
+    toast(`待办已创建${d?.workItemId ? `：${d.workItemId}` : ''}`)
     newItem.value.title = ''
     showCreate.value = false
     await load()
   } catch {
-    /* 拦截器已提示 */
+    /* 错误提示由请求拦截器统一给出 */
   }
 }
 
-/** 12.4 从内容提取待办（异步任务，结果在任务详情 outputRefs.suggestedWorkItems） */
+/** 从内容提取待办（异步任务，结果在任务中心查看） */
 async function extractItems() {
   if (!extractText.value.trim()) return toast('请填写待提取内容')
   try {
     const d = await api.post('/work_item_extractions', { sourceType: 'TEXT', text: extractText.value.trim() }, true)
-    toast(`12.4 提取任务已受理：${d?.taskId || ''}（到任务中心查看 suggestedWorkItems）`)
+    toast(`提取任务已受理${d?.taskId ? `：${d.taskId}` : ''}，可在任务中心查看结果`)
   } catch {
-    /* 拦截器已提示 */
+    /* 错误提示由请求拦截器统一给出 */
   }
 }
 
-/** 勾选：业务待办走 12.7 状态流转；确认单走 13.11；通知走 6.4 */
+/** 勾选：业务待办走状态流转；确认单提交批准；通知标记已读 */
 async function toggle(t: TodoItem) {
   const before = t.done
   t.done = !t.done
-  toast(t.done ? `已完成：${t.title}` : `已恢复：${t.title}`)
   try {
     if (t.workItemId) {
       const target = t.done ? 'DONE' : 'TODO'
       const d = await api.put(`/work_items/${t.workItemId}/status`,
-        { status: target, version: t.version ?? 0, comment: '前端联调：勾选变更状态' }, true)
+        { status: target, version: t.version ?? 0, comment: '通过待办列表更新状态' }, true)
       t.version = Number(d?.version ?? (t.version ?? 0) + 1)
       t.status = target
-      toast(`12.7 状态已变更为 ${target}`)
+      toast(t.done ? `已完成：${t.title}` : `已恢复：${t.title}`)
     } else if (t.confirmationId) {
       await api.post(`/confirmations/${t.confirmationId}/decisions`, { decision: 'APPROVE' }, true)
-      toast('确认决策已提交后端')
+      toast('确认已提交')
     } else if (t.notificationId && t.done) {
       await api.put('/messages/read_flags', { readStatus: 'READ', notificationIds: [t.notificationId] }, true)
-      toast('已通知后端标记已读')
+      toast('已标记为已读')
+    } else {
+      toast(t.done ? `已完成：${t.title}` : `已恢复：${t.title}`)
     }
   } catch {
     t.done = before
   }
 }
 
-/** 12.5 详情 + 12.9 评论列表 */
+/** 待办详情 + 评论列表 */
 async function openDetail(t: TodoItem) {
   if (!t.workItemId) return toast(t.confirmationId ? '确认事项请通过左侧勾选提交决策' : '通知条目不支持编辑')
   try {
@@ -180,27 +179,26 @@ async function openDetail(t: TodoItem) {
     detail.value = d
     editTitle.value = d?.title || t.title
     comments.value = c?.list || []
-    toast(`12.5 已加载待办详情，12.9 评论 ${comments.value.length} 条`)
   } catch {
-    /* 拦截器已提示 */
+    /* 错误提示由请求拦截器统一给出 */
   }
 }
 
-/** 12.6 修改待办 */
+/** 修改待办 */
 async function updateItem() {
   const d = detail.value
   if (!d) return
   try {
     const r = await api.put(`/work_items/${d.workItemId}`, { version: d.version, title: editTitle.value }, true)
     detail.value = r
-    toast(`12.6 已保存，版本 v${r?.version}`)
+    toast(`已保存，版本 v${r?.version}`)
     await load()
   } catch {
-    /* 拦截器已提示 */
+    /* 错误提示由请求拦截器统一给出 */
   }
 }
 
-/** 12.7 推进状态（TODO→DOING→DONE→TODO） */
+/** 推进状态（TODO→DOING→DONE→TODO） */
 async function advanceStatus() {
   const d = detail.value
   if (!d) return
@@ -209,61 +207,51 @@ async function advanceStatus() {
     const r = await api.put(`/work_items/${d.workItemId}/status`,
       { status: next[d.status] || 'DOING', version: d.version }, true)
     detail.value = r
-    toast(`12.7 状态已推进到 ${r?.status}`)
+    toast(`状态已更新为 ${r?.status}`)
     await load()
   } catch {
-    /* 拦截器已提示 */
+    /* 错误提示由请求拦截器统一给出 */
   }
 }
 
-/** 12.10 添加评论 */
+/** 添加评论 */
 async function addComment() {
   const d = detail.value
   if (!d || !commentText.value.trim()) return toast('请填写评论内容')
   try {
     await api.post(`/work_items/${d.workItemId}/comments`, { content: commentText.value.trim() }, true)
-    toast('12.10 评论已添加')
+    toast('评论已添加')
     commentText.value = ''
     const c = await api.get(`/work_items/${d.workItemId}/comments`, { pageSize: 20 })
     comments.value = c?.list || []
   } catch {
-    /* 拦截器已提示 */
+    /* 错误提示由请求拦截器统一给出 */
   }
 }
 
-/** 12.8 删除待办 */
+/** 删除待办 */
 async function deleteItem() {
   const d = detail.value
   if (!d) return
   try {
     await api.del(`/work_items/${d.workItemId}`, true)
-    toast('12.8 待办已逻辑删除')
+    toast('待办已删除')
     detail.value = null
     await load()
   } catch {
-    /* 拦截器已提示 */
+    /* 错误提示由请求拦截器统一给出 */
   }
 }
 
-/** 12.11 提交待办同步（创建 WORK_ITEM_SYNC 确认单） */
+/** 同步飞书任务（创建确认单） */
 async function syncItem() {
   const d = detail.value
   if (!d) return
   try {
     const r = await api.post('/work_item_syncs', { workItemIds: [d.workItemId], target: 'FEISHU_TASK' }, true)
-    toast(`12.11 同步确认单：${r?.confirmationId || ''}（到待办提醒确认）`)
+    toast(`同步确认单已生成${r?.confirmationId ? `：${r.confirmationId}` : ''}，请到待办提醒确认`)
   } catch {
-    /* 拦截器已提示 */
-  }
-}
-
-/** 5.6 查询个人偏好 */
-async function showPreferences() {
-  try {
-    const d = await api.get('/users/me/preferences')
-    toast(`偏好：${d?.language || '—'} · ${d?.timeZone || '—'} · 免打扰 ${d?.quietHours?.enabled ? '开' : '关'}`)
-  } catch {
-    /* 拦截器已提示 */
+    /* 错误提示由请求拦截器统一给出 */
   }
 }
 
@@ -277,11 +265,10 @@ onMounted(load)
         <div class="card card-pad" style="margin-bottom: 16px">
           <div class="card-title">
             从对话与会议收集的待办
-            <span class="more" style="cursor: pointer" @click="load">↻ 刷新（12.1/12.3）</span>
-            <span class="more" style="cursor: pointer; margin-left: 10px" @click="showCreate = !showCreate">＋ 新建待办（12.2）</span>
+            <span class="more" style="cursor: pointer" @click="load">↻ 刷新</span>
+            <span class="more" style="cursor: pointer; margin-left: 10px" @click="showCreate = !showCreate">＋ 新建待办</span>
           </div>
 
-          <!-- 12.2 新建待办 / 12.4 从内容提取 -->
           <div v-if="showCreate" class="card card-pad" style="margin-bottom: 14px; background: var(--bg-2, #fafafa)">
             <div class="form-row">
               <div class="form-item"><label>标题</label><input v-model="newItem.title" placeholder="待办标题" /></div>
@@ -294,12 +281,12 @@ onMounted(load)
               <div class="form-item"><label>截止（本地时间）</label><input v-model="newItem.dueTime" type="datetime-local" /></div>
             </div>
             <div class="form-item" style="margin-top: 6px">
-              <label>从内容提取待办（12.4 · sourceType=TEXT）</label>
-              <input v-model="extractText" placeholder="粘贴会议纪要或对话文本" />
+              <label>从内容识别待办</label>
+              <input v-model="extractText" placeholder="粘贴会议纪要或对话文本，自动提取待办" />
             </div>
             <div style="display: flex; gap: 8px; margin-top: 10px">
-              <button class="btn btn-primary btn-sm" @click="createItem">创建待办（12.2）</button>
-              <button class="btn btn-ghost btn-sm" @click="extractItems">提取待办（12.4）</button>
+              <button class="btn btn-primary btn-sm" @click="createItem">创建待办</button>
+              <button class="btn btn-ghost btn-sm" @click="extractItems">提取待办</button>
             </div>
           </div>
 
@@ -318,14 +305,13 @@ onMounted(load)
             <button class="btn btn-ghost btn-sm" @click="openDetail(t)">{{ t.workItemId ? '编辑' : '查看' }}</button>
           </div>
           <div v-if="!todos.length" style="padding: 18px 4px; font-size: 12.5px; color: var(--text-3)">
-            {{ live ? '暂无待办、通知或待确认事项' : '后端未连接或数据加载失败，请稍后刷新重试' }}
+            {{ live ? '暂无待办、通知或待确认事项' : '数据加载失败，请稍后刷新重试' }}
           </div>
         </div>
 
-        <!-- 12.5~12.11 待办详情面板 -->
         <div v-if="detail" class="card card-pad" style="margin-bottom: 16px">
           <div class="card-title">
-            待办详情（12.5）
+            待办详情
             <span class="more" style="cursor: pointer" @click="detail = null">✕ 关闭</span>
           </div>
           <div style="font-size: 13px; line-height: 1.9; color: var(--text-2)">
@@ -333,15 +319,15 @@ onMounted(load)
             <div>责任人：{{ detail.ownerName || '—' }} · 截止：{{ detail.dueTime ? gmtToLocal(detail.dueTime) : '待定' }} · 评论 {{ detail.commentCount ?? comments.length }}</div>
           </div>
           <div class="form-row" style="margin-top: 10px">
-            <div class="form-item"><label>标题（12.6）</label><input v-model="editTitle" /></div>
-            <div class="form-item"><label>评论（12.10）</label><input v-model="commentText" placeholder="写一条评论" /></div>
+            <div class="form-item"><label>标题</label><input v-model="editTitle" /></div>
+            <div class="form-item"><label>评论</label><input v-model="commentText" placeholder="写一条评论" /></div>
           </div>
           <div style="display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap">
-            <button class="btn btn-primary btn-sm" @click="updateItem">保存（12.6）</button>
-            <button class="btn btn-ghost btn-sm" @click="advanceStatus">推进状态（12.7）</button>
-            <button class="btn btn-ghost btn-sm" @click="addComment">添加评论（12.10）</button>
-            <button class="btn btn-ghost btn-sm" @click="syncItem">同步飞书任务（12.11）</button>
-            <button class="btn btn-ghost btn-sm" @click="deleteItem">删除（12.8）</button>
+            <button class="btn btn-primary btn-sm" @click="updateItem">保存</button>
+            <button class="btn btn-ghost btn-sm" @click="advanceStatus">推进状态</button>
+            <button class="btn btn-ghost btn-sm" @click="addComment">添加评论</button>
+            <button class="btn btn-ghost btn-sm" @click="syncItem">同步飞书任务</button>
+            <button class="btn btn-ghost btn-sm" @click="deleteItem">删除</button>
           </div>
           <div v-if="comments.length" style="margin-top: 12px; font-size: 12.5px; color: var(--text-2)">
             <div v-for="c in comments" :key="c.commentId">· {{ c.authorName }}：{{ c.content }}（{{ c.createdAt }}）</div>
@@ -350,31 +336,16 @@ onMounted(load)
       </div>
 
       <div class="card card-pad">
-        <div class="card-title">
-          提醒规则
-          <span style="font-size: 11.5px; color: var(--text-3)">{{ live ? '● 已连后端' : '○ 未连接后端' }}</span>
-        </div>
-
-        <!-- 12.3 待办看板 -->
-        <div v-if="board?.summary" style="margin-bottom: 12px; font-size: 12.5px; line-height: 1.9; color: var(--text-2)">
-          <div style="font-weight: 600; color: var(--text-1)">待办看板（12.3）</div>
+        <div class="card-title">待办概览</div>
+        <div v-if="board?.summary" style="font-size: 12.5px; line-height: 1.9; color: var(--text-2)">
           <div>共 {{ board.summary.total }} 项 · 今日到期 {{ board.summary.dueTodayCount }} · 逾期 {{ board.summary.overdueCount }} · 本周完成 {{ board.summary.doneThisWeekCount }}</div>
-          <div>
+          <div style="margin-top: 8px">
             <span v-for="c in board?.columns || []" :key="c.status" class="tag tag-blue" style="margin-right: 6px">
               {{ c.status }} {{ c.count }}
             </span>
           </div>
         </div>
-
-        <div style="font-size: 13px; color: var(--text-2); line-height: 2">
-          · 截止前 1 天 09:00 推送<br />
-          · 临期任务每日汇总到工作台<br />
-          · 免打扰时段：22:00–08:00<br />
-          · 通知渠道：站内 + IM 卡片
-        </div>
-        <button class="btn btn-ghost btn-sm" style="margin-top: 12px" @click="showPreferences">
-          修改设置（读取个人偏好）
-        </button>
+        <div v-else class="empty-hint">暂无待办统计</div>
       </div>
     </div>
   </section>

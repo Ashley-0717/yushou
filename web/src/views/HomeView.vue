@@ -19,7 +19,6 @@ const greeting = computed(() => {
 
 const homeInput = ref('')
 const loading = ref(false)
-const live = ref(false)
 const heroLine = ref('正在加载工作台数据…')
 
 const stats = ref([
@@ -75,11 +74,10 @@ function timeOf(v: string) {
   return m ? `${m[1]}:${m[2]}` : v.slice(0, 5)
 }
 
-/** 6.1 工作台概览：始终以接口返回为准，空数组渲染空态，不使用原型假数据兜底 */
+/** 工作台概览：始终以接口返回为准，空数组渲染空态 */
 async function loadOverview() {
   const d = await api.get('/dashboard/overview')
   if (!d) return
-  live.value = true
   const schedules = Array.isArray(d.todaySchedules) ? d.todaySchedules : []
   const pending = Array.isArray(d.pendingConfirmations) ? d.pendingConfirmations : []
   const workItems = d.workItems || {}
@@ -119,11 +117,10 @@ async function loadOverview() {
   }
 }
 
-/** 6.2 场景入口与模板推荐：空数组渲染空态，不使用原型假数据兜底 */
+/** 场景入口与模板推荐：空数组渲染空态 */
 async function loadScenes() {
   const d = await api.get('/dashboard/scenes')
   if (!Array.isArray(d)) return
-  live.value = true
   scenes.value = d.map((s: any) => ({
     path: sceneStyle[s.scene]?.path || '/chat',
     ico: sceneStyle[s.scene]?.ico || '✨',
@@ -140,9 +137,8 @@ async function refresh() {
     const name = localStorage.getItem('yushou_user')
     if (name) rawName.value = name
     await Promise.all([loadOverview(), loadScenes()])
-    toast('工作台数据已从后端刷新')
+    toast('工作台数据已刷新')
   } catch {
-    live.value = false
     heroLine.value = '工作台数据加载失败，请点击刷新重试。'
     toast('工作台数据加载失败，请稍后重试')
   } finally {
@@ -150,14 +146,12 @@ async function refresh() {
   }
 }
 
-/** 点击「全部 →」主动发起一次 6.2 请求 */
+/** 点击「全部 →」刷新办公场景 */
 async function showScenes() {
   try {
-    const d = await api.get('/dashboard/scenes')
-    toast(`后端返回 ${Array.isArray(d) ? d.length : 0} 个可用场景`)
-    if (Array.isArray(d)) await loadScenes()
+    await loadScenes()
   } catch {
-    /* 拦截器已提示 */
+    /* 错误提示由请求拦截器统一给出 */
   }
 }
 
@@ -171,10 +165,6 @@ function goChat() {
   homeInput.value = ''
 }
 
-function toolClick(name: string) {
-  toast(`${name}（原型演示）`)
-}
-
 onMounted(refresh)
 </script>
 
@@ -183,13 +173,10 @@ onMounted(refresh)
     <div class="home-hero">
       <h2>{{ greeting }}，{{ userName }}</h2>
       <p>{{ heroLine }}</p>
-      <div style="margin-top: 8px; display: flex; align-items: center; gap: 10px">
+      <div style="margin-top: 8px">
         <button class="btn btn-ghost btn-sm" :disabled="loading" @click="refresh">
           {{ loading ? '请求中…' : '⟳ 刷新工作台数据' }}
         </button>
-        <span style="font-size: 11.5px; color: var(--text-3)">
-          {{ live ? '● 已连接后端（6.1 / 6.2）' : '○ 后端未连接或加载失败，暂无数据' }}
-        </span>
       </div>
     </div>
 
@@ -200,11 +187,6 @@ onMounted(refresh)
         @keydown.enter.exact.prevent="goChat"
       ></textarea>
       <div class="input-tools">
-        <div class="left">
-          <button class="tool-btn" title="上传附件" @click="toolClick('上传附件')">📎</button>
-          <button class="tool-btn" title="语音输入" @click="toolClick('语音输入')">🎤</button>
-          <button class="tool-btn" title="引用知识库" @click="toolClick('引用知识库')">📚</button>
-        </div>
         <div style="flex: 1"></div>
         <button class="btn btn-primary" @click="goChat">发送 →</button>
       </div>
