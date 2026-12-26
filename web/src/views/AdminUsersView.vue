@@ -251,7 +251,7 @@ onMounted(() => {
 <template>
   <div class="grid" style="gap: 18px">
     <div class="card card-pad">
-      <div class="card-title">成员开通与身份绑定（接口设计文档 V1.3 · 15.2）</div>
+      <div class="card-title">成员开通与身份绑定</div>
       <div class="empty-hint" style="margin-bottom: 14px; line-height: 1.7">
         生产不开自动建档。<strong>首选「待开通申请」</strong>：让员工在登录页点击「飞书账号登录」授权一次，
         平台自动暂存真实 <code>openId</code>，管理员核对后一键批准即可，<strong>无需翻日志抄 <code>openId</code></strong>。
