@@ -8,6 +8,7 @@ import com.yushou.api.modules.common.port.AuditPort;
 import com.yushou.api.modules.common.port.ConfirmationPort;
 import com.yushou.api.modules.common.port.TaskPort;
 import com.yushou.api.modules.common.port.UserDirectoryPort;
+import com.yushou.api.modules.common.support.AuditOutcome;
 import com.yushou.api.modules.common.vo.ConfirmationRefVO;
 import com.yushou.api.modules.common.vo.TaskAcceptedVO;
 import com.yushou.api.modules.workitem.dto.AddCommentRequest;
@@ -36,6 +37,7 @@ import com.yushou.common.exception.BizException;
 import com.yushou.mapper.ConversationMessageMapper;
 import com.yushou.mapper.WorkItemCommentMapper;
 import com.yushou.mapper.WorkItemMapper;
+import com.yushou.mapper.condition.WorkItemListCondition;
 import com.yushou.model.entity.ConversationMessage;
 import com.yushou.model.entity.WorkItem;
 import com.yushou.model.entity.WorkItemComment;
@@ -158,15 +160,15 @@ public class WorkItemServiceImpl implements WorkItemService {
         String sortOrder = query.isAsc() ? "ASC" : "DESC";
         int pageSize = query.resolvedPageSize();
 
-        long total = workItemMapper.countList(tenantId, view, userId, deptId, statuses, priority,
-                ownerId, dueBefore, keyword);
+        WorkItemListCondition condition = new WorkItemListCondition(tenantId, view, userId, deptId, statuses,
+                priority, ownerId, dueBefore, keyword, sortBy, sortOrder, 0, 0L);
+        long total = workItemMapper.countList(condition);
         if (total <= 0) {
             return PageResult.of(List.of(), 0, query);
         }
         int pageNum = query.clampPageNum(total);
         long offset = (long) (pageNum - 1) * pageSize;
-        List<WorkItem> rows = workItemMapper.selectWorkItemList(tenantId, view, userId, deptId, statuses, priority,
-                ownerId, dueBefore, keyword, sortBy, sortOrder, pageSize, offset);
+        List<WorkItem> rows = workItemMapper.selectWorkItemList(condition.withPage(pageSize, offset));
         List<WorkItemVO> list = new ArrayList<>();
         if (rows != null) {
             for (WorkItem row : rows) {
@@ -243,8 +245,8 @@ public class WorkItemServiceImpl implements WorkItemService {
         item.setDeletedAt(null);
         workItemMapper.insertWorkItem(item);
 
-        audit(principal, "work_item.create", String.valueOf(item.getId()), "SUCCESS",
-                "ownerId=" + ownerId + ",priority=" + priority);
+        audit(principal, "work_item.create", String.valueOf(item.getId()),
+                AuditOutcome.success("ownerId=" + ownerId + ",priority=" + priority));
         return toVO(item, 0);
     }
 
@@ -263,7 +265,8 @@ public class WorkItemServiceImpl implements WorkItemService {
             deptId = resolveDeptScope(principal, query == null ? null : query.getDeptId());
         }
 
-        List<WorkItem> rows = workItemMapper.selectBoardItems(tenantId, view, userId, deptId);
+        List<WorkItem> rows = workItemMapper.selectBoardItems(
+                WorkItemListCondition.board(tenantId, view, userId, deptId));
         OffsetDateTime now = currentTime();
         LocalDate today = now.atZoneSameInstant(BOARD_ZONE).toLocalDate();
         OffsetDateTime todayStart = toUtcAtZone(today.atStartOfDay(BOARD_ZONE));
@@ -384,8 +387,8 @@ public class WorkItemServiceImpl implements WorkItemService {
             throw BizException.internal("task service returned empty taskId");
         }
 
-        audit(principal, "work_item.extract", task.taskId(), "SUCCESS",
-                "sourceType=" + sourceType + (sourceId.isEmpty() ? "" : ",sourceId=" + sourceId));
+        audit(principal, "work_item.extract", task.taskId(),
+                AuditOutcome.success("sourceType=" + sourceType + (sourceId.isEmpty() ? "" : ",sourceId=" + sourceId)));
         TaskAcceptedVO vo = new TaskAcceptedVO();
         vo.setTaskId(task.taskId());
         vo.setStatus("CREATED");
@@ -502,8 +505,8 @@ public class WorkItemServiceImpl implements WorkItemService {
                     "work item was modified concurrently, please reload: " + workItemId);
         }
 
-        audit(principal, "work_item.update", String.valueOf(item.getId()), "SUCCESS",
-                "version=" + item.getVersion());
+        audit(principal, "work_item.update", String.valueOf(item.getId()),
+                AuditOutcome.success("version=" + item.getVersion()));
         return toVO(item, 0);
     }
 
@@ -567,8 +570,8 @@ public class WorkItemServiceImpl implements WorkItemService {
             insertComment(tenantId, item.getId(), userId, resolveUserName(principal, tenantIdText), commentText, now);
         }
 
-        audit(principal, "work_item.status.update", String.valueOf(item.getId()), "SUCCESS",
-                "status=" + currentStatus + "->" + targetStatus + ",version=" + item.getVersion());
+        audit(principal, "work_item.status.update", String.valueOf(item.getId()),
+                AuditOutcome.success("status=" + currentStatus + "->" + targetStatus + ",version=" + item.getVersion()));
         return toVO(item, 0);
     }
 
@@ -595,8 +598,8 @@ public class WorkItemServiceImpl implements WorkItemService {
         boolean externalTaskRemained = StringUtils.hasText(item.getExternalTaskId());
         if (item.getDeletedAt() == null) {
             workItemMapper.softDelete(id, tenantId, currentTime());
-            audit(principal, "work_item.delete", String.valueOf(id), "SUCCESS",
-                    "externalTaskRemained=" + externalTaskRemained);
+            audit(principal, "work_item.delete", String.valueOf(id),
+                    AuditOutcome.success("externalTaskRemained=" + externalTaskRemained));
         }
         WorkItemDeleteVO vo = new WorkItemDeleteVO();
         vo.setWorkItemId(String.valueOf(id));
@@ -672,8 +675,8 @@ public class WorkItemServiceImpl implements WorkItemService {
         String authorName = resolveUserName(principal, tenantIdText);
         WorkItemComment comment = insertComment(tenantId, item.getId(), userId, authorName, content, now);
 
-        audit(principal, "work_item.comment.add", String.valueOf(item.getId()), "SUCCESS",
-                "commentId=" + comment.getId());
+        audit(principal, "work_item.comment.add", String.valueOf(item.getId()),
+                AuditOutcome.success("commentId=" + comment.getId()));
         WorkItemCommentCreatedVO vo = new WorkItemCommentCreatedVO();
         vo.setCommentId(String.valueOf(comment.getId()));
         vo.setWorkItemId(String.valueOf(item.getId()));
@@ -774,9 +777,9 @@ public class WorkItemServiceImpl implements WorkItemService {
             throw BizException.internal("confirmation service returned empty confirmationId");
         }
 
-        audit(principal, "work_item.sync.submit", truncate(String.join(",", workItemIds), 128), "SUCCESS",
-                "confirmationId=" + created.confirmationId() + ",create=" + createCount
-                        + ",update=" + updateCount);
+        audit(principal, "work_item.sync.submit", truncate(String.join(",", workItemIds), 128),
+                AuditOutcome.success("confirmationId=" + created.confirmationId() + ",create=" + createCount
+                        + ",update=" + updateCount));
         ConfirmationRefVO vo = new ConfirmationRefVO();
         vo.setConfirmationId(created.confirmationId());
         vo.setStatus(StringUtils.hasText(created.status()) ? created.status() : "PENDING");
@@ -1088,10 +1091,10 @@ public class WorkItemServiceImpl implements WorkItemService {
         }
     }
 
-    private void audit(UserPrincipal principal, String action, String resourceId, String result, String detail) {
+    private void audit(UserPrincipal principal, String action, String resourceId, AuditOutcome outcome) {
         try {
             auditPort.record(new AuditPort.AuditEvent(principal.tenantId(), principal.userId(),
-                    action, "WORK_ITEM", resourceId, result, detail));
+                    action, "WORK_ITEM", resourceId, outcome.result(), outcome.detail()));
         } catch (Exception e) {
             log.warn("failed to write audit log: action={}, resourceId={}, error={}", action, resourceId, e.getMessage());
         }

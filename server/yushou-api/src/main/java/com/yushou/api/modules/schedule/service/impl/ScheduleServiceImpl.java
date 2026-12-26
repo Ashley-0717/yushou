@@ -7,6 +7,7 @@ import com.yushou.api.framework.auth.UserPrincipal;
 import com.yushou.api.modules.common.port.AuditPort;
 import com.yushou.api.modules.common.port.ConfirmationPort;
 import com.yushou.api.modules.common.port.UserDirectoryPort;
+import com.yushou.api.modules.common.support.AuditOutcome;
 import com.yushou.api.modules.common.vo.ConfirmationRefVO;
 import com.yushou.api.modules.feishu.port.FeishuCalendarPort;
 import com.yushou.api.modules.schedule.dto.CreateScheduleDraftRequest;
@@ -37,6 +38,8 @@ import com.yushou.common.api.PageResult;
 import com.yushou.common.exception.BizException;
 import com.yushou.mapper.ScheduleDraftMapper;
 import com.yushou.mapper.ScheduleMapper;
+import com.yushou.mapper.condition.ScheduleListCondition;
+import com.yushou.mapper.condition.ScheduleOverlapQuery;
 import com.yushou.model.entity.Schedule;
 import com.yushou.model.entity.ScheduleDraft;
 import com.yushou.model.enums.ConfirmationConfirmationType;
@@ -214,8 +217,9 @@ public class ScheduleServiceImpl implements ScheduleService {
         List<ScheduleConflictVO> conflicts = new ArrayList<>();
         List<ScheduleAlternativeVO> alternatives = new ArrayList<>();
         if (missingFields.isEmpty()) {
-            ConflictResult result = detectConflicts(tenantId, userId, toParticipants(attendees),
-                    startTime, endTime, null, zone, now, true);
+            ScheduleConflictContext context = new ScheduleConflictContext(tenantId, userId,
+                    toParticipants(attendees), null, zone, now);
+            ConflictResult result = detectConflicts(context, startTime, endTime, true);
             conflicts = result.conflicts();
             alternatives = result.alternatives();
             applyAttendeeBusyFlags(attendees, result.busyUserIds());
@@ -247,8 +251,9 @@ public class ScheduleServiceImpl implements ScheduleService {
         draft.setUpdatedAt(persistedAt);
         draftMapper.insertDraft(draft);
 
-        audit(principal, "schedule.draft.create", String.valueOf(draft.getId()), "SUCCESS",
-                "status=" + status + ",conflicts=" + conflicts.size() + ",missingFields=" + missingFields.size());
+        audit(principal, "schedule.draft.create", String.valueOf(draft.getId()),
+                AuditOutcome.success("status=" + status + ",conflicts=" + conflicts.size()
+                        + ",missingFields=" + missingFields.size()));
         return toDraftVO(draft);
     }
 
@@ -334,8 +339,9 @@ public class ScheduleServiceImpl implements ScheduleService {
             attendee.setBusyFlag(false);
         }
         if (missingFields.isEmpty()) {
-            ConflictResult result = detectConflicts(tenantId, userId, toParticipants(attendees),
-                    startTime, endTime, null, zone, now, true);
+            ScheduleConflictContext context = new ScheduleConflictContext(tenantId, userId,
+                    toParticipants(attendees), null, zone, now);
+            ConflictResult result = detectConflicts(context, startTime, endTime, true);
             conflicts = result.conflicts();
             alternatives = result.alternatives();
             applyAttendeeBusyFlags(attendees, result.busyUserIds());
@@ -362,8 +368,9 @@ public class ScheduleServiceImpl implements ScheduleService {
             throw BizException.of(ErrorCode.STATE_CONFLICT, "draft was modified concurrently, please reload: " + draftId);
         }
 
-        audit(principal, "schedule.draft.update", String.valueOf(draft.getId()), "SUCCESS",
-                "status=" + status + ",version=" + draft.getVersion() + ",conflicts=" + conflicts.size());
+        audit(principal, "schedule.draft.update", String.valueOf(draft.getId()),
+                AuditOutcome.success("status=" + status + ",version=" + draft.getVersion()
+                        + ",conflicts=" + conflicts.size()));
         return toDraftVO(draft);
     }
 
@@ -442,8 +449,8 @@ public class ScheduleServiceImpl implements ScheduleService {
             throw BizException.internal("confirmation service returned empty confirmationId");
         }
 
-        audit(principal, "schedule.create.submit", String.valueOf(draft.getId()), "SUCCESS",
-                "confirmationId=" + created.confirmationId());
+        audit(principal, "schedule.create.submit", String.valueOf(draft.getId()),
+                AuditOutcome.success("confirmationId=" + created.confirmationId()));
         return toConfirmationRef(created, expiresAt);
     }
 
@@ -476,14 +483,15 @@ public class ScheduleServiceImpl implements ScheduleService {
         query.requireAllowedSortBy(SCHEDULE_SORT_FIELDS);
 
         String userIdText = String.valueOf(userId);
-        long total = scheduleMapper.countVisible(tenantId, userId, userIdText, rangeStart, rangeEnd);
+        ScheduleListCondition condition = new ScheduleListCondition(tenantId, userId, userIdText,
+                rangeStart, rangeEnd, asc, 0, 0L);
+        long total = scheduleMapper.countVisible(condition);
         if (total <= 0) {
             return PageResult.of(List.of(), 0, query);
         }
         int pageNum = query.clampPageNum(total);
         long offset = (long) (pageNum - 1) * pageSize;
-        List<Schedule> rows = scheduleMapper.selectVisiblePage(tenantId, userId, userIdText,
-                rangeStart, rangeEnd, asc, pageSize, offset);
+        List<Schedule> rows = scheduleMapper.selectVisiblePage(condition.withPage(pageSize, offset));
         List<ScheduleVO> list = new ArrayList<>();
         if (rows != null) {
             for (Schedule schedule : rows) {
@@ -585,9 +593,10 @@ public class ScheduleServiceImpl implements ScheduleService {
         }
 
         String organizerName = nullToEmpty(schedule.getOrganizerName());
-        ConflictResult conflictResult = detectConflicts(tenantId, userId,
-                toParticipantsFromSchedule(attendees), startTime, endTime, schedule.getId(),
-                DEFAULT_ZONE, now, false);
+        ConflictResult conflictResult = detectConflicts(
+                new ScheduleConflictContext(tenantId, userId, toParticipantsFromSchedule(attendees),
+                        schedule.getId(), DEFAULT_ZONE, now),
+                startTime, endTime, false);
 
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("scheduleId", String.valueOf(schedule.getId()));
@@ -623,9 +632,9 @@ public class ScheduleServiceImpl implements ScheduleService {
             throw BizException.internal("confirmation service returned empty confirmationId");
         }
 
-        audit(principal, "schedule.update.submit", String.valueOf(schedule.getId()), "SUCCESS",
-                "confirmationId=" + created.confirmationId() + ",organizer=" + organizerName
-                        + ",conflicts=" + conflictResult.conflicts().size());
+        audit(principal, "schedule.update.submit", String.valueOf(schedule.getId()),
+                AuditOutcome.success("confirmationId=" + created.confirmationId() + ",organizer=" + organizerName
+                        + ",conflicts=" + conflictResult.conflicts().size()));
         return toConfirmationRef(created, expiresAt);
     }
 
@@ -680,8 +689,8 @@ public class ScheduleServiceImpl implements ScheduleService {
             throw BizException.internal("confirmation service returned empty confirmationId");
         }
 
-        audit(principal, "schedule.cancel.submit", String.valueOf(schedule.getId()), "SUCCESS",
-                "confirmationId=" + created.confirmationId());
+        audit(principal, "schedule.cancel.submit", String.valueOf(schedule.getId()),
+                AuditOutcome.success("confirmationId=" + created.confirmationId()));
         return toConfirmationRef(created, expiresAt);
     }
 
@@ -819,26 +828,18 @@ public class ScheduleServiceImpl implements ScheduleService {
     /**
      * 冲突检测：合并飞书日历忙闲（失败静默降级）与平台内部 schedule 占用，按用户截断到 [startTime, endTime]。
      *
+     * @param context             冲突检测上下文（租户、组织者、参会人、排除日程、时区、当前时间）
      * @param computeAlternatives 是否计算候选时间（草稿 11.1/11.2 需要，11.6 确认单只需冲突提示）
      */
-    private ConflictResult detectConflicts(long tenantId, long organizerId, List<Participant> attendees,
-                                           OffsetDateTime startTime, OffsetDateTime endTime,
-                                           Long excludeScheduleId, ZoneId zone, OffsetDateTime now,
-                                           boolean computeAlternatives) {
-        String organizerIdText = String.valueOf(organizerId);
-        List<Participant> attendeeList = attendees == null ? List.of() : attendees;
-        LinkedHashSet<String> participantSet = new LinkedHashSet<>();
-        participantSet.add(organizerIdText);
-        for (Participant attendee : attendeeList) {
-            if (StringUtils.hasText(attendee.userId())) {
-                participantSet.add(attendee.userId());
-            }
-        }
-        List<String> participantIds = new ArrayList<>(participantSet);
+    private ConflictResult detectConflicts(ScheduleConflictContext context, OffsetDateTime startTime,
+                                           OffsetDateTime endTime, boolean computeAlternatives) {
+        String organizerIdText = context.organizerIdText();
+        List<Participant> attendeeList = context.attendees();
+        List<String> participantIds = context.participantIds();
 
         Map<String, List<BusyInterval>> busyMap = new HashMap<>();
         addFeishuBusy(busyMap, queryFeishuBusyQuietly(participantIds, startTime, endTime));
-        addInternalBusy(busyMap, tenantId, participantIds, excludeScheduleId, startTime, endTime);
+        addInternalBusy(busyMap, context, startTime, endTime);
 
         Map<String, List<BusyInterval>> mergedWindow = new HashMap<>();
         for (String participantId : participantIds) {
@@ -877,8 +878,7 @@ public class ScheduleServiceImpl implements ScheduleService {
 
         List<ScheduleAlternativeVO> alternatives = new ArrayList<>();
         if (computeAlternatives && !conflicts.isEmpty()) {
-            alternatives = buildAlternatives(tenantId, organizerIdText, attendeeList,
-                    startTime, endTime, excludeScheduleId, zone, now);
+            alternatives = buildAlternatives(context, startTime, endTime);
         }
         return new ConflictResult(conflicts, alternatives, busyUserIds);
     }
@@ -887,51 +887,42 @@ public class ScheduleServiceImpl implements ScheduleService {
      * 候选时间：有冲突时在请求时区工作时间（09:00~18:00）内按 30 分钟步长向后搜索 7 天，
      * 仅保留组织者空闲且不早于当前时间的时段（保持原时长），按可用人数降序、开始时间升序取前 3 个。
      */
-    private List<ScheduleAlternativeVO> buildAlternatives(long tenantId, String organizerId,
-                                                          List<Participant> attendees,
-                                                          OffsetDateTime startTime, OffsetDateTime endTime,
-                                                          Long excludeScheduleId, ZoneId zone,
-                                                          OffsetDateTime now) {
+    private List<ScheduleAlternativeVO> buildAlternatives(ScheduleConflictContext context,
+                                                          OffsetDateTime startTime, OffsetDateTime endTime) {
         List<ScheduleAlternativeVO> result = new ArrayList<>();
         long durationMinutes = Duration.between(startTime, endTime).toMinutes();
         if (durationMinutes <= 0 || durationMinutes > (WORKING_END_HOUR - WORKING_START_HOUR) * 60L) {
             return result;
         }
-        OffsetDateTime windowStart = now;
-        OffsetDateTime windowEnd = now.plusDays(ALTERNATIVE_SEARCH_DAYS);
+        OffsetDateTime windowStart = context.now();
+        OffsetDateTime windowEnd = context.now().plusDays(ALTERNATIVE_SEARCH_DAYS);
 
-        LinkedHashSet<String> participantSet = new LinkedHashSet<>();
-        participantSet.add(organizerId);
-        for (Participant attendee : attendees) {
-            if (StringUtils.hasText(attendee.userId())) {
-                participantSet.add(attendee.userId());
-            }
-        }
-        List<String> participantIds = new ArrayList<>(participantSet);
+        List<Participant> attendees = context.attendees();
+        List<String> participantIds = context.participantIds();
         Map<String, List<BusyInterval>> busyMap = new HashMap<>();
         addFeishuBusy(busyMap, queryFeishuBusyQuietly(participantIds, windowStart, windowEnd));
-        addInternalBusy(busyMap, tenantId, participantIds, excludeScheduleId, windowStart, windowEnd);
+        addInternalBusy(busyMap, context, windowStart, windowEnd);
         Map<String, List<BusyInterval>> mergedBusy = new HashMap<>();
         for (String participantId : participantIds) {
             mergedBusy.put(participantId, mergeClamped(busyMap.get(participantId), windowStart, windowEnd));
         }
 
         List<Candidate> candidates = new ArrayList<>();
-        LocalDate firstDay = windowStart.atZoneSameInstant(zone).toLocalDate();
+        LocalDate firstDay = windowStart.atZoneSameInstant(context.zone()).toLocalDate();
         int totalCount = attendees.size();
         for (int dayOffset = 0; dayOffset <= ALTERNATIVE_SEARCH_DAYS; dayOffset++) {
             LocalDate day = firstDay.plusDays(dayOffset);
             LocalDateTime cursor = LocalDateTime.of(day, LocalTime.of(WORKING_START_HOUR, 0));
             LocalDateTime workEnd = LocalDateTime.of(day, LocalTime.of(WORKING_END_HOUR, 0));
             while (!cursor.plusMinutes(durationMinutes).isAfter(workEnd)) {
-                OffsetDateTime slotStart = cursor.atZone(zone).toOffsetDateTime()
+                OffsetDateTime slotStart = cursor.atZone(context.zone()).toOffsetDateTime()
                         .withOffsetSameInstant(ZoneOffset.UTC);
                 OffsetDateTime slotEnd = slotStart.plusMinutes(durationMinutes);
                 cursor = cursor.plusMinutes(ALTERNATIVE_STEP_MINUTES);
                 if (slotStart.isBefore(windowStart)) {
                     continue;
                 }
-                if (!isFree(mergedBusy, organizerId, slotStart, slotEnd)) {
+                if (!isFree(mergedBusy, context.organizerIdText(), slotStart, slotEnd)) {
                     continue;
                 }
                 int availableCount = 0;
@@ -1048,23 +1039,18 @@ public class ScheduleServiceImpl implements ScheduleService {
     }
 
     /** 平台内部 schedule 占用：仅按数字 userId 查询（Mapper 以 BIGINT 比较 organizer_id）。 */
-    private void addInternalBusy(Map<String, List<BusyInterval>> busyMap, long tenantId,
-                                 List<String> participantIds, Long excludeScheduleId,
+    private void addInternalBusy(Map<String, List<BusyInterval>> busyMap, ScheduleConflictContext context,
                                  OffsetDateTime startTime, OffsetDateTime endTime) {
-        List<String> numericIds = new ArrayList<>();
-        for (String participantId : participantIds) {
-            if (parseLongOrNull(participantId) != null) {
-                numericIds.add(participantId);
-            }
-        }
+        List<String> numericIds = context.numericParticipantIds();
         if (numericIds.isEmpty()) {
             return;
         }
-        List<Schedule> overlaps = scheduleMapper.selectOverlappingForUsers(tenantId, numericIds,
-                excludeScheduleId, startTime, endTime);
+        List<Schedule> overlaps = scheduleMapper.selectOverlappingForUsers(new ScheduleOverlapQuery(
+                context.tenantId(), numericIds, context.excludeScheduleId(), startTime, endTime));
         if (overlaps == null) {
             return;
         }
+        List<String> participantIds = context.participantIds();
         for (Schedule schedule : overlaps) {
             if (schedule == null || schedule.getStartTime() == null || schedule.getEndTime() == null) {
                 continue;
@@ -1555,10 +1541,10 @@ public class ScheduleServiceImpl implements ScheduleService {
         return value == null ? null : value.atOffset(ZoneOffset.UTC);
     }
 
-    private void audit(UserPrincipal principal, String action, String resourceId, String result, String detail) {
+    private void audit(UserPrincipal principal, String action, String resourceId, AuditOutcome outcome) {
         try {
             auditPort.record(new AuditPort.AuditEvent(principal.tenantId(), principal.userId(),
-                    action, "SCHEDULE", resourceId, result, detail));
+                    action, "SCHEDULE", resourceId, outcome.result(), outcome.detail()));
         } catch (Exception e) {
             log.warn("failed to write audit log: action={}, resourceId={}, error={}", action, resourceId, e.getMessage());
         }
@@ -1586,6 +1572,42 @@ public class ScheduleServiceImpl implements ScheduleService {
     // =====================================================================
     // 内部数据结构
     // =====================================================================
+
+    /** 冲突检测上下文：租户、组织者、参会人、排除日程、时区与当前时间，供冲突检测与候选时间共用。 */
+    private record ScheduleConflictContext(long tenantId, long organizerId, List<Participant> attendees,
+                                           Long excludeScheduleId, ZoneId zone, OffsetDateTime now) {
+
+        ScheduleConflictContext {
+            attendees = attendees == null ? List.of() : attendees;
+        }
+
+        String organizerIdText() {
+            return String.valueOf(organizerId);
+        }
+
+        /** 组织者在前、参会人在后（去重、保持顺序）的全部参与者 userId。 */
+        List<String> participantIds() {
+            LinkedHashSet<String> ids = new LinkedHashSet<>();
+            ids.add(organizerIdText());
+            for (Participant attendee : attendees) {
+                if (StringUtils.hasText(attendee.userId())) {
+                    ids.add(attendee.userId());
+                }
+            }
+            return new ArrayList<>(ids);
+        }
+
+        /** 仅数字 userId 字符串（Mapper 以 BIGINT 比较 organizer_id）。 */
+        List<String> numericParticipantIds() {
+            List<String> numericIds = new ArrayList<>();
+            for (String participantId : participantIds()) {
+                if (parseLongOrNull(participantId) != null) {
+                    numericIds.add(participantId);
+                }
+            }
+            return numericIds;
+        }
+    }
 
     private record Participant(String userId, String name) {
     }

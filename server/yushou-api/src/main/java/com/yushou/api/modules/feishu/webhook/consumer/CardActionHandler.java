@@ -9,6 +9,7 @@ import com.yushou.api.framework.auth.AuthContext;
 import com.yushou.api.framework.auth.UserPrincipal;
 import com.yushou.api.modules.common.port.UserDirectoryPort;
 import com.yushou.api.modules.common.port.UserDirectoryPort.UserIdentity;
+import com.yushou.api.modules.common.support.AuditOutcome;
 import com.yushou.api.modules.feishu.webhook.FeishuWebhookResult;
 import com.yushou.common.api.ErrorCode;
 import com.yushou.common.exception.BizException;
@@ -92,31 +93,35 @@ public class CardActionHandler {
         String confirmationId = value.path("confirmationId").asText("");
         Integer version = parseInteger(value.path("version"));
 
+        CardAuditSubject subject = new CardAuditSubject(event, null, confirmationId, actionName);
         if (!StringUtils.hasText(actionName)) {
-            return businessFailure(event, null, confirmationId, actionName, TOAST_WARNING,
-                    MISSING_PARAM_TEXT, ErrorCode.PARAM_MISSING.getCode(), "action is missing");
+            return businessFailure(subject, TOAST_WARNING, MISSING_PARAM_TEXT,
+                    AuditOutcome.failure("rejected", ErrorCode.PARAM_MISSING.getCode(), "action is missing"));
         }
 
         Optional<UserIdentity> identityOpt = userDirectoryPort.findByFeishuIdentity(openId, feishuUserId);
         if (identityOpt.isEmpty() || !StringUtils.hasText(identityOpt.get().userId())) {
-            return businessFailure(event, null, confirmationId, actionName, TOAST_WARNING,
-                    UNPROVISIONED_TEXT, ErrorCode.SESSION_EXPIRED.getCode(), "operator not provisioned");
+            return businessFailure(subject, TOAST_WARNING, UNPROVISIONED_TEXT,
+                    AuditOutcome.failure("rejected", ErrorCode.SESSION_EXPIRED.getCode(),
+                            "operator not provisioned"));
         }
         UserIdentity identity = identityOpt.get();
+        subject = subject.withIdentity(identity);
 
         if (ACTION_OPEN.equals(actionName)) {
             String content = "请在御助手工作台查看确认详情：" + confirmationUrl(confirmationId);
-            audit(event, identity, confirmationId, actionName, "opened", true, "", "");
+            audit(subject, AuditOutcome.success("opened"));
             return new CardActionResult(FeishuWebhookResult.toast(TOAST_INFO, content), true, "opened confirmation");
         }
         if (!ACTION_APPROVE.equals(actionName) && !ACTION_REJECT.equals(actionName)) {
-            return businessFailure(event, identity, confirmationId, actionName, TOAST_WARNING,
-                    INVALID_ACTION_TEXT, ErrorCode.PARAM_INVALID.getCode(), "unsupported action: " + actionName);
+            return businessFailure(subject, TOAST_WARNING, INVALID_ACTION_TEXT,
+                    AuditOutcome.failure("rejected", ErrorCode.PARAM_INVALID.getCode(),
+                            "unsupported action: " + actionName));
         }
         if (!StringUtils.hasText(confirmationId) || version == null || version < 0) {
-            return businessFailure(event, identity, confirmationId, actionName, TOAST_WARNING,
-                    MISSING_PARAM_TEXT, ErrorCode.PARAM_MISSING.getCode(),
-                    "confirmationId or version is missing/invalid");
+            return businessFailure(subject, TOAST_WARNING, MISSING_PARAM_TEXT,
+                    AuditOutcome.failure("rejected", ErrorCode.PARAM_MISSING.getCode(),
+                            "confirmationId or version is missing/invalid"));
         }
 
         long tenantId;
@@ -125,14 +130,14 @@ public class CardActionHandler {
             tenantId = Long.parseLong(identity.tenantId());
             userId = Long.parseLong(identity.userId());
         } catch (NumberFormatException e) {
-            return businessFailure(event, identity, confirmationId, actionName, TOAST_ERROR,
-                    ACCOUNT_UNAVAILABLE_TEXT, ErrorCode.INTERNAL_ERROR.getCode(), "invalid identity ids");
+            return businessFailure(subject, TOAST_ERROR, ACCOUNT_UNAVAILABLE_TEXT,
+                    AuditOutcome.failure("rejected", ErrorCode.INTERNAL_ERROR.getCode(), "invalid identity ids"));
         }
         AppUser appUser = appUserMapper.selectById(userId);
         if (appUser == null || !"ACTIVE".equals(appUser.getStatus())
                 || appUser.getTenantId() == null || appUser.getTenantId() != tenantId) {
-            return businessFailure(event, identity, confirmationId, actionName, TOAST_ERROR,
-                    ACCOUNT_UNAVAILABLE_TEXT, ErrorCode.DATA_FORBIDDEN.getCode(), "user not active");
+            return businessFailure(subject, TOAST_ERROR, ACCOUNT_UNAVAILABLE_TEXT,
+                    AuditOutcome.failure("rejected", ErrorCode.DATA_FORBIDDEN.getCode(), "user not active"));
         }
 
         UserPrincipal principal = buildPrincipal(identity, appUser, tenantId, userId);
@@ -141,18 +146,17 @@ public class CardActionHandler {
             AuthContext.set(principal);
             confirmationService.decide(confirmationId, new DecisionRequest(decision, "", null, version));
             String content = ACTION_APPROVE.equals(actionName) ? APPROVED_TEXT : REJECTED_TEXT;
-            audit(event, identity, confirmationId, actionName, "decision=" + decision, true, "", "");
+            audit(subject, AuditOutcome.success("decision=" + decision));
             return new CardActionResult(FeishuWebhookResult.toast(TOAST_SUCCESS, content), true,
                     "decision " + decision + " accepted");
         } catch (BizException e) {
             String toastType = toastTypeOf(e.getErrorCode());
-            audit(event, identity, confirmationId, actionName, "decision=" + decision, false,
-                    e.getErrorCode(), e.getMessage());
+            audit(subject, AuditOutcome.failure("decision=" + decision, e.getErrorCode(), e.getMessage()));
             return new CardActionResult(FeishuWebhookResult.toast(toastType, e.getUserTip()), false,
                     e.getErrorCode() + ":" + e.getMessage());
         } catch (RuntimeException e) {
-            audit(event, identity, confirmationId, actionName, "decision=" + decision, false,
-                    ErrorCode.INTERNAL_ERROR.getCode(), e.getClass().getSimpleName());
+            audit(subject, AuditOutcome.failure("decision=" + decision, ErrorCode.INTERNAL_ERROR.getCode(),
+                    e.getClass().getSimpleName()));
             log.warn("feishu card action system error: eventId={}, action={}, error={}",
                     event.getEventId(), actionName, e.getClass().getSimpleName());
             throw e;
@@ -176,27 +180,36 @@ public class CardActionHandler {
                 sessionVersion);
     }
 
-    private CardActionResult businessFailure(WebhookEvent event, UserIdentity identity,
-                                             String confirmationId, String actionName, String toastType,
-                                             String content, String errorCode, String errorMessage) {
-        audit(event, identity, confirmationId, actionName, "rejected", false, errorCode, errorMessage);
+    private CardActionResult businessFailure(CardAuditSubject subject, String toastType, String content,
+                                             AuditOutcome outcome) {
+        audit(subject, outcome);
         return new CardActionResult(FeishuWebhookResult.toast(toastType, content), false,
-                errorCode + ":" + errorMessage);
+                outcome.errorCode() + ":" + outcome.errorMessage());
     }
 
-    private void audit(WebhookEvent event, UserIdentity identity, String confirmationId, String actionName,
-                       String detail, boolean success, String errorCode, String errorMessage) {
+    private void audit(CardAuditSubject subject, AuditOutcome outcome) {
         try {
+            UserIdentity identity = subject.identity();
             String tenantIdRaw = identity == null ? null : identity.tenantId();
             String userIdRaw = identity == null ? null : identity.userId();
             long tenantId = parseLong(tenantIdRaw);
             long userId = parseLong(userIdRaw);
-            String resourceId = StringUtils.hasText(confirmationId) ? confirmationId : event.getEventId();
+            String resourceId = StringUtils.hasText(subject.confirmationId())
+                    ? subject.confirmationId() : subject.event().getEventId();
             auditService.recordOutcome(null, tenantId, userId, "webhook.feishu.card_action", "CONFIRMATION",
-                    resourceId, "action=" + actionName + "," + detail, success, errorCode, errorMessage,
+                    resourceId, "action=" + subject.actionName() + "," + outcome.detail(),
+                    outcome.success(), outcome.errorCode(), outcome.errorMessage(),
                     null, null, null);
         } catch (RuntimeException e) {
             log.warn("card action audit failed: {}", e.getClass().getSimpleName());
+        }
+    }
+
+    /** 卡片回调审计主体：事件 + 操作人身份（未匹配时为空）+ 确认单 + 操作名。 */
+    private record CardAuditSubject(WebhookEvent event, UserIdentity identity,
+                                    String confirmationId, String actionName) {
+        CardAuditSubject withIdentity(UserIdentity identity) {
+            return new CardAuditSubject(event, identity, confirmationId, actionName);
         }
     }
 

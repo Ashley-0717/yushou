@@ -33,6 +33,7 @@ import com.yushou.common.exception.BizException;
 import com.yushou.mapper.ConversationMessageMapper;
 import com.yushou.mapper.WorkItemCommentMapper;
 import com.yushou.mapper.WorkItemMapper;
+import com.yushou.mapper.condition.WorkItemListCondition;
 import com.yushou.model.entity.ConversationMessage;
 import com.yushou.model.entity.WorkItem;
 import com.yushou.model.entity.WorkItemComment;
@@ -155,12 +156,9 @@ class WorkItemServiceImplTest {
         query.setDueBefore(LocalDateTime.of(2026, 12, 31, 10, 0));
         query.setKeyword("  100%_! ");
         OffsetDateTime dueBefore = OffsetDateTime.of(2026, 12, 31, 10, 0, 0, 0, ZoneOffset.UTC);
-        when(workItemMapper.countList(eq(TENANT_ID), eq("mine"), eq(USER_ID), isNull(),
-                eq(List.of("TODO", "DOING")), eq("HIGH"), eq(OTHER_ID), eq(dueBefore), eq("%100!%!_!!%")))
-                .thenReturn(2L);
-        when(workItemMapper.selectWorkItemList(eq(TENANT_ID), eq("mine"), eq(USER_ID), isNull(),
-                eq(List.of("TODO", "DOING")), eq("HIGH"), eq(OTHER_ID), eq(dueBefore), eq("%100!%!_!!%"),
-                eq("createdAt"), eq("DESC"), eq(20), eq(0L)))
+        ArgumentCaptor<WorkItemListCondition> countCaptor = ArgumentCaptor.forClass(WorkItemListCondition.class);
+        when(workItemMapper.countList(countCaptor.capture())).thenReturn(2L);
+        when(workItemMapper.selectWorkItemList(any()))
                 .thenReturn(List.of(item(ITEM_ID, "TODO"), item(ITEM2_ID, "DOING")));
 
         PageResult<WorkItemVO> result = service.list(query);
@@ -176,6 +174,26 @@ class WorkItemServiceImplTest {
         assertThat(first.getCreatedAt()).isEqualTo("2026-12-24 06:00:00");
         assertThat(first.getDueTime()).isEmpty();
         assertThat(first.getCommentCount()).isZero();
+
+        ArgumentCaptor<WorkItemListCondition> pageCaptor = ArgumentCaptor.forClass(WorkItemListCondition.class);
+        verify(workItemMapper).selectWorkItemList(pageCaptor.capture());
+        WorkItemListCondition countCondition = countCaptor.getValue();
+        assertThat(countCondition.tenantId()).isEqualTo(TENANT_ID);
+        assertThat(countCondition.view()).isEqualTo("mine");
+        assertThat(countCondition.userId()).isEqualTo(USER_ID);
+        assertThat(countCondition.deptId()).isNull();
+        assertThat(countCondition.statuses()).containsExactly("TODO", "DOING");
+        assertThat(countCondition.priority()).isEqualTo("HIGH");
+        assertThat(countCondition.ownerId()).isEqualTo(OTHER_ID);
+        assertThat(countCondition.dueBefore()).isEqualTo(dueBefore);
+        assertThat(countCondition.keyword()).isEqualTo("%100!%!_!!%");
+        WorkItemListCondition pageCondition = pageCaptor.getValue();
+        assertThat(pageCondition.tenantId()).isEqualTo(TENANT_ID);
+        assertThat(pageCondition.view()).isEqualTo("mine");
+        assertThat(pageCondition.sortBy()).isEqualTo("createdAt");
+        assertThat(pageCondition.sortOrder()).isEqualTo("DESC");
+        assertThat(pageCondition.limit()).isEqualTo(20);
+        assertThat(pageCondition.offset()).isEqualTo(0L);
     }
 
     @Test
@@ -185,32 +203,37 @@ class WorkItemServiceImplTest {
         query.setPageSize(10);
         query.setSortBy("dueTime");
         query.setSortOrder("ASC");
-        when(workItemMapper.countList(anyLong(), anyString(), anyLong(), any(), any(), any(), any(), any(), any()))
-                .thenReturn(25L);
-        when(workItemMapper.selectWorkItemList(anyLong(), anyString(), anyLong(), any(), any(), any(), any(), any(), any(),
-                eq("dueTime"), eq("ASC"), eq(10), eq(20L))).thenReturn(List.of(item(ITEM_ID, "TODO")));
+        when(workItemMapper.countList(any())).thenReturn(25L);
+        when(workItemMapper.selectWorkItemList(any())).thenReturn(List.of(item(ITEM_ID, "TODO")));
 
         PageResult<WorkItemVO> result = service.list(query);
 
         assertThat(result.getPageNum()).isEqualTo(3);
         assertThat(result.getTotal()).isEqualTo(25L);
         assertThat(result.getList()).hasSize(1);
-        verify(workItemMapper).selectWorkItemList(eq(TENANT_ID), eq("mine"), eq(USER_ID), isNull(), any(), isNull(),
-                isNull(), isNull(), isNull(), eq("dueTime"), eq("ASC"), eq(10), eq(20L));
+        ArgumentCaptor<WorkItemListCondition> pageCaptor = ArgumentCaptor.forClass(WorkItemListCondition.class);
+        verify(workItemMapper).selectWorkItemList(pageCaptor.capture());
+        WorkItemListCondition pageCondition = pageCaptor.getValue();
+        assertThat(pageCondition.tenantId()).isEqualTo(TENANT_ID);
+        assertThat(pageCondition.view()).isEqualTo("mine");
+        assertThat(pageCondition.userId()).isEqualTo(USER_ID);
+        assertThat(pageCondition.deptId()).isNull();
+        assertThat(pageCondition.sortBy()).isEqualTo("dueTime");
+        assertThat(pageCondition.sortOrder()).isEqualTo("ASC");
+        assertThat(pageCondition.limit()).isEqualTo(10);
+        assertThat(pageCondition.offset()).isEqualTo(20L);
     }
 
     @Test
     void listReturnsEmptyWhenTotalIsZero() {
         WorkItemListQuery query = new WorkItemListQuery();
-        when(workItemMapper.countList(anyLong(), anyString(), anyLong(), any(), any(), any(), any(), any(), any()))
-                .thenReturn(0L);
+        when(workItemMapper.countList(any())).thenReturn(0L);
 
         PageResult<WorkItemVO> result = service.list(query);
 
         assertThat(result.getTotal()).isZero();
         assertThat(result.getList()).isEmpty();
-        verify(workItemMapper, never()).selectWorkItemList(anyLong(), anyString(), anyLong(), any(), any(), any(), any(),
-                any(), any(), anyString(), anyString(), anyInt(), anyLong());
+        verify(workItemMapper, never()).selectWorkItemList(any());
     }
 
     @Test
@@ -226,14 +249,18 @@ class WorkItemServiceImplTest {
         loginAs(ADMIN, DEPT_A, "PLATFORM_ADMIN");
         WorkItemListQuery query = new WorkItemListQuery();
         query.setView("all");
-        when(workItemMapper.countList(anyLong(), anyString(), anyLong(), any(), any(), any(), any(), any(), any()))
-                .thenReturn(0L);
+        when(workItemMapper.countList(any())).thenReturn(0L);
 
         PageResult<WorkItemVO> result = service.list(query);
 
         assertThat(result.getTotal()).isZero();
-        verify(workItemMapper).countList(eq(TENANT_ID), eq("all"), eq(ADMIN_ID), isNull(), any(), isNull(),
-                isNull(), isNull(), isNull());
+        ArgumentCaptor<WorkItemListCondition> countCaptor = ArgumentCaptor.forClass(WorkItemListCondition.class);
+        verify(workItemMapper).countList(countCaptor.capture());
+        WorkItemListCondition condition = countCaptor.getValue();
+        assertThat(condition.tenantId()).isEqualTo(TENANT_ID);
+        assertThat(condition.view()).isEqualTo("all");
+        assertThat(condition.userId()).isEqualTo(ADMIN_ID);
+        assertThat(condition.deptId()).isNull();
     }
 
     @Test
@@ -241,13 +268,17 @@ class WorkItemServiceImplTest {
         loginAs(MGR, DEPT_A, "DEPT_MANAGER");
         WorkItemListQuery query = new WorkItemListQuery();
         query.setView("dept");
-        when(workItemMapper.countList(anyLong(), anyString(), anyLong(), any(), any(), any(), any(), any(), any()))
-                .thenReturn(0L);
+        when(workItemMapper.countList(any())).thenReturn(0L);
 
         service.list(query);
 
-        verify(workItemMapper).countList(eq(TENANT_ID), eq("dept"), eq(MGR_ID), eq(9001L), any(), isNull(),
-                isNull(), isNull(), isNull());
+        ArgumentCaptor<WorkItemListCondition> countCaptor = ArgumentCaptor.forClass(WorkItemListCondition.class);
+        verify(workItemMapper).countList(countCaptor.capture());
+        WorkItemListCondition condition = countCaptor.getValue();
+        assertThat(condition.tenantId()).isEqualTo(TENANT_ID);
+        assertThat(condition.view()).isEqualTo("dept");
+        assertThat(condition.userId()).isEqualTo(MGR_ID);
+        assertThat(condition.deptId()).isEqualTo(9001L);
     }
 
     @Test
@@ -273,14 +304,18 @@ class WorkItemServiceImplTest {
         assertBiz(() -> service.list(query), "A0302");
 
         loginAs(ADMIN, DEPT_A, "PLATFORM_ADMIN");
-        when(workItemMapper.countList(anyLong(), anyString(), anyLong(), any(), any(), any(), any(), any(), any()))
-                .thenReturn(0L);
+        when(workItemMapper.countList(any())).thenReturn(0L);
         WorkItemListQuery withDept = new WorkItemListQuery();
         withDept.setView("dept");
         withDept.setDeptId(DEPT_B);
         service.list(withDept);
-        verify(workItemMapper).countList(eq(TENANT_ID), eq("dept"), eq(ADMIN_ID), eq(9002L), any(), isNull(),
-                isNull(), isNull(), isNull());
+        ArgumentCaptor<WorkItemListCondition> countCaptor = ArgumentCaptor.forClass(WorkItemListCondition.class);
+        verify(workItemMapper).countList(countCaptor.capture());
+        WorkItemListCondition condition = countCaptor.getValue();
+        assertThat(condition.tenantId()).isEqualTo(TENANT_ID);
+        assertThat(condition.view()).isEqualTo("dept");
+        assertThat(condition.userId()).isEqualTo(ADMIN_ID);
+        assertThat(condition.deptId()).isEqualTo(9002L);
     }
 
     @Test
@@ -444,8 +479,7 @@ class WorkItemServiceImplTest {
         doneLongAgo.setCompletedAt(NOW.minusDays(10));
         WorkItem overdueToday = item(1938471029384755005L, "TODO");
         overdueToday.setDueTime(NOW.minusHours(1));
-        when(workItemMapper.selectBoardItems(TENANT_ID, "mine", USER_ID, null))
-                .thenReturn(List.of(dueToday, overdue, doneThisWeek, doneLongAgo, overdueToday));
+        when(workItemMapper.selectBoardItems(any())).thenReturn(List.of(dueToday, overdue, doneThisWeek, doneLongAgo, overdueToday));
 
         WorkItemBoardVO vo = service.board(new WorkItemBoardQuery());
 
@@ -465,25 +499,25 @@ class WorkItemServiceImplTest {
 
     @Test
     void boardDefaultsToMineWhenQueryIsNull() {
-        when(workItemMapper.selectBoardItems(anyLong(), anyString(), anyLong(), any())).thenReturn(List.of());
+        when(workItemMapper.selectBoardItems(any())).thenReturn(List.of());
 
         WorkItemBoardVO vo = service.board(null);
 
         assertThat(vo.getSummary().getTotal()).isZero();
         assertThat(vo.getColumns()).extracting(WorkItemBoardColumnVO::getCount).containsExactly(0, 0, 0);
-        verify(workItemMapper).selectBoardItems(TENANT_ID, "mine", USER_ID, null);
+        verify(workItemMapper).selectBoardItems(WorkItemListCondition.board(TENANT_ID, "mine", USER_ID, null));
     }
 
     @Test
     void boardDeptViewUsesManagerScope() {
         loginAs(MGR, DEPT_A, "DEPT_MANAGER");
-        when(workItemMapper.selectBoardItems(anyLong(), anyString(), anyLong(), any())).thenReturn(List.of());
+        when(workItemMapper.selectBoardItems(any())).thenReturn(List.of());
         WorkItemBoardQuery query = new WorkItemBoardQuery();
         query.setView("dept");
 
         service.board(query);
 
-        verify(workItemMapper).selectBoardItems(TENANT_ID, "dept", MGR_ID, 9001L);
+        verify(workItemMapper).selectBoardItems(WorkItemListCondition.board(TENANT_ID, "dept", MGR_ID, 9001L));
     }
 
     @Test

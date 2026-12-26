@@ -1,6 +1,7 @@
 package com.yushou.mapper;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
+import com.yushou.mapper.condition.WorkItemListCondition;
 import com.yushou.model.entity.WorkItem;
 import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Mapper;
@@ -28,15 +29,15 @@ public interface WorkItemMapper extends BaseMapper<WorkItem> {
             sync_status, completed_at, version, created_at, updated_at, deleted_at
             """;
 
-    /** 数据范围条件：配合 #{} 参数 view / userId / tenantId / deptId。 */
+    /** 数据范围条件：配合 q.view / q.userId / q.tenantId / q.deptId。 */
     String SCOPE_CONDITION = """
             <choose>
-              <when test="view == 'mine'"> AND (w.owner_id = #{userId} OR w.creator_id = #{userId})</when>
-              <when test="view == 'dept'"> AND (
+              <when test="q.view == 'mine'"> AND (w.owner_id = #{q.userId} OR w.creator_id = #{q.userId})</when>
+              <when test="q.view == 'dept'"> AND (
                 w.owner_id IN (SELECT u.id FROM app_user u
-                               WHERE u.tenant_id = #{tenantId} AND u.dept_id = #{deptId} AND u.deleted_at IS NULL)
+                               WHERE u.tenant_id = #{q.tenantId} AND u.dept_id = #{q.deptId} AND u.deleted_at IS NULL)
                 OR w.creator_id IN (SELECT u.id FROM app_user u
-                                    WHERE u.tenant_id = #{tenantId} AND u.dept_id = #{deptId} AND u.deleted_at IS NULL))
+                                    WHERE u.tenant_id = #{q.tenantId} AND u.dept_id = #{q.deptId} AND u.deleted_at IS NULL))
               </when>
               <otherwise></otherwise>
             </choose>
@@ -44,15 +45,15 @@ public interface WorkItemMapper extends BaseMapper<WorkItem> {
 
     /** 列表过滤条件：重复 status、priority、ownerId、dueBefore、keyword（ILIKE ESCAPE '!'）。 */
     String FILTER_CONDITION = """
-            <if test="statuses != null and statuses.size() > 0">
+            <if test="q.statuses != null and q.statuses.size() > 0">
               AND w.status IN
-              <foreach collection="statuses" item="st" open="(" separator="," close=")">#{st}</foreach>
+              <foreach collection="q.statuses" item="st" open="(" separator="," close=")">#{st}</foreach>
             </if>
-            <if test="priority != null and priority != ''"> AND w.priority = #{priority}</if>
-            <if test="ownerId != null"> AND w.owner_id = #{ownerId}</if>
-            <if test="dueBefore != null"> AND w.due_time IS NOT NULL AND w.due_time &lt; #{dueBefore}</if>
-            <if test="keyword != null and keyword != ''">
-              AND (w.title ILIKE #{keyword} ESCAPE '!' OR w.description ILIKE #{keyword} ESCAPE '!')
+            <if test="q.priority != null and q.priority != ''"> AND w.priority = #{q.priority}</if>
+            <if test="q.ownerId != null"> AND w.owner_id = #{q.ownerId}</if>
+            <if test="q.dueBefore != null"> AND w.due_time IS NOT NULL AND w.due_time &lt; #{q.dueBefore}</if>
+            <if test="q.keyword != null and q.keyword != ''">
+              AND (w.title ILIKE #{q.keyword} ESCAPE '!' OR w.description ILIKE #{q.keyword} ESCAPE '!')
             </if>
             """;
 
@@ -69,19 +70,11 @@ public interface WorkItemMapper extends BaseMapper<WorkItem> {
     @Select("""
             <script>
             SELECT COUNT(*) FROM work_item w
-            WHERE w.tenant_id = #{tenantId} AND w.deleted_at IS NULL
+            WHERE w.tenant_id = #{q.tenantId} AND w.deleted_at IS NULL
             """ + SCOPE_CONDITION + FILTER_CONDITION + """
             </script>
             """)
-    long countList(@Param("tenantId") long tenantId,
-                   @Param("view") String view,
-                   @Param("userId") long userId,
-                   @Param("deptId") Long deptId,
-                   @Param("statuses") List<String> statuses,
-                   @Param("priority") String priority,
-                   @Param("ownerId") Long ownerId,
-                   @Param("dueBefore") OffsetDateTime dueBefore,
-                   @Param("keyword") String keyword);
+    long countList(@Param("q") WorkItemListCondition condition);
 
     /** 12.1 列表分页（page 已按总数 clamp；sortBy 仅 dueTime / createdAt / updatedAt）。 */
     @Select("""
@@ -89,37 +82,25 @@ public interface WorkItemMapper extends BaseMapper<WorkItem> {
             SELECT
             """ + COLUMNS + """
              FROM work_item w
-            WHERE w.tenant_id = #{tenantId} AND w.deleted_at IS NULL
+            WHERE w.tenant_id = #{q.tenantId} AND w.deleted_at IS NULL
             """ + SCOPE_CONDITION + FILTER_CONDITION + """
             ORDER BY
             <choose>
-              <when test="sortBy == 'dueTime'">
-                w.due_time <choose><when test="sortOrder == 'ASC'">ASC</when><otherwise>DESC</otherwise></choose> NULLS LAST,
+              <when test="q.sortBy == 'dueTime'">
+                w.due_time <choose><when test="q.sortOrder == 'ASC'">ASC</when><otherwise>DESC</otherwise></choose> NULLS LAST,
               </when>
-              <when test="sortBy == 'updatedAt'">
-                w.updated_at <choose><when test="sortOrder == 'ASC'">ASC</when><otherwise>DESC</otherwise></choose>,
+              <when test="q.sortBy == 'updatedAt'">
+                w.updated_at <choose><when test="q.sortOrder == 'ASC'">ASC</when><otherwise>DESC</otherwise></choose>,
               </when>
               <otherwise>
-                w.created_at <choose><when test="sortOrder == 'ASC'">ASC</when><otherwise>DESC</otherwise></choose>,
+                w.created_at <choose><when test="q.sortOrder == 'ASC'">ASC</when><otherwise>DESC</otherwise></choose>,
               </otherwise>
             </choose>
             w.id DESC
-            LIMIT #{limit} OFFSET #{offset}
+            LIMIT #{q.limit} OFFSET #{q.offset}
             </script>
             """)
-    List<WorkItem> selectWorkItemList(@Param("tenantId") long tenantId,
-                              @Param("view") String view,
-                              @Param("userId") long userId,
-                              @Param("deptId") Long deptId,
-                              @Param("statuses") List<String> statuses,
-                              @Param("priority") String priority,
-                              @Param("ownerId") Long ownerId,
-                              @Param("dueBefore") OffsetDateTime dueBefore,
-                              @Param("keyword") String keyword,
-                              @Param("sortBy") String sortBy,
-                              @Param("sortOrder") String sortOrder,
-                              @Param("limit") int limit,
-                              @Param("offset") long offset);
+    List<WorkItem> selectWorkItemList(@Param("q") WorkItemListCondition condition);
 
     /** 12.3 看板：范围内未删除且状态为 TODO/DOING/DONE 的全部待办（按截止时间升序，空值靠后）。 */
     @Select("""
@@ -127,16 +108,13 @@ public interface WorkItemMapper extends BaseMapper<WorkItem> {
             SELECT
             """ + COLUMNS + """
              FROM work_item w
-            WHERE w.tenant_id = #{tenantId} AND w.deleted_at IS NULL
+            WHERE w.tenant_id = #{q.tenantId} AND w.deleted_at IS NULL
               AND w.status IN ('TODO', 'DOING', 'DONE')
             """ + SCOPE_CONDITION + """
             ORDER BY w.due_time ASC NULLS LAST, w.created_at DESC, w.id DESC
             </script>
             """)
-    List<WorkItem> selectBoardItems(@Param("tenantId") long tenantId,
-                                    @Param("view") String view,
-                                    @Param("userId") long userId,
-                                    @Param("deptId") Long deptId);
+    List<WorkItem> selectBoardItems(@Param("q") WorkItemListCondition condition);
 
     /** 12.2 创建待办（status=TODO、syncStatus=NOT_SYNCED、sourceType=MANUAL、version=0）。 */
     @Insert("""

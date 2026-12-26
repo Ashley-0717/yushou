@@ -3,6 +3,7 @@ package com.yushou.api.modules.feishu.webhook.consumer;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.yushou.api.audit.service.AuditService;
+import com.yushou.api.modules.common.support.AuditOutcome;
 import com.yushou.mapper.AppUserMapper;
 import com.yushou.mapper.UserIdentityMapper;
 import com.yushou.mapper.UserRoleMapper;
@@ -70,7 +71,7 @@ public class ContactChangeHandler {
         if (DEPARTMENT_EVENTS.contains(eventType)) {
             log.info("feishu department event ignored (no dept mapping in v1.0): eventId={}, eventType={}",
                     event.getEventId(), eventType);
-            audit(event, null, "department event ignored", true, "", "");
+            audit(event, null, AuditOutcome.success("department event ignored"));
             return WebhookHandleResult.ignored("department event ignored (no mapping table)");
         }
         JsonNode eventNode = root.path("event");
@@ -84,13 +85,13 @@ public class ContactChangeHandler {
 
         List<UserIdentity> identities = findIdentities(openId, unionId);
         if (identities.isEmpty()) {
-            audit(event, null, "identity not bound", true, "", "");
+            audit(event, null, AuditOutcome.success("identity not bound"));
             return WebhookHandleResult.ignored("identity not bound to platform user");
         }
 
         if (USER_CREATED_EVENTS.contains(eventType)) {
-            audit(event, identities.get(0), "user created event ignored (provisioning is admin-controlled)",
-                    true, "", "");
+            audit(event, identities.get(0),
+                    AuditOutcome.success("user created event ignored (provisioning is admin-controlled)"));
             return WebhookHandleResult.ignored("user created event ignored");
         }
 
@@ -129,7 +130,7 @@ public class ContactChangeHandler {
                 action = "name updated and session bumped";
             }
         }
-        audit(event, identities.get(0), action + ", affected=" + changed, true, "", "");
+        audit(event, identities.get(0), AuditOutcome.success(action + ", affected=" + changed));
         if (!applied && USER_UPDATED_EVENTS.contains(eventType)) {
             return WebhookHandleResult.ignored("contact event produced no change");
         }
@@ -175,14 +176,13 @@ public class ContactChangeHandler {
         return appUserMapper.updateStatusAndBumpSession(identity.getTenantId(), identity.getUserId(), "DISABLED");
     }
 
-    private void audit(WebhookEvent event, UserIdentity identity, String detail, boolean success,
-                       String errorCode, String errorMessage) {
+    private void audit(WebhookEvent event, UserIdentity identity, AuditOutcome outcome) {
         try {
             long tenantId = identity == null || identity.getTenantId() == null ? 0L : identity.getTenantId();
             long userId = identity == null || identity.getUserId() == null ? 0L : identity.getUserId();
             auditService.recordOutcome(null, tenantId, userId, "webhook.feishu." + event.getEventType(),
-                    "WEBHOOK_EVENT", event.getEventId(), detail, success, errorCode, errorMessage,
-                    null, null, null);
+                    "WEBHOOK_EVENT", event.getEventId(), outcome.detail(), outcome.success(),
+                    outcome.errorCode(), outcome.errorMessage(), null, null, null);
         } catch (RuntimeException e) {
             log.warn("contact event audit failed: {}", e.getClass().getSimpleName());
         }

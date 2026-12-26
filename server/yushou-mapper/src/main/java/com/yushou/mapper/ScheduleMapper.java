@@ -1,6 +1,8 @@
 package com.yushou.mapper;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
+import com.yushou.mapper.condition.ScheduleListCondition;
+import com.yushou.mapper.condition.ScheduleOverlapQuery;
 import com.yushou.model.entity.Schedule;
 import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Mapper;
@@ -9,7 +11,6 @@ import org.apache.ibatis.annotations.Select;
 import org.apache.ibatis.annotations.Update;
 
 import java.time.OffsetDateTime;
-import java.util.Collection;
 import java.util.List;
 
 /**
@@ -22,10 +23,10 @@ import java.util.List;
 @Mapper
 public interface ScheduleMapper extends BaseMapper<Schedule> {
 
-    /** 可见性条件：本人组织或本人参会（配合 #{} 参数 userId / userIdText）。 */
+    /** 可见性条件：本人组织或本人参会（配合 q.userId / q.userIdText）。 */
     String VISIBLE_CONDITION = """
-            (s.organizer_id = #{userId}
-             OR EXISTS (SELECT 1 FROM jsonb_array_elements(s.attendees) a WHERE a->>'userId' = #{userIdText}))
+            (s.organizer_id = #{q.userId}
+             OR EXISTS (SELECT 1 FROM jsonb_array_elements(s.attendees) a WHERE a->>'userId' = #{q.userIdText}))
             """;
 
     String COLUMNS = """
@@ -41,17 +42,13 @@ public interface ScheduleMapper extends BaseMapper<Schedule> {
     @Select("""
             <script>
             SELECT COUNT(*) FROM schedule s
-            WHERE s.tenant_id = #{tenantId}
+            WHERE s.tenant_id = #{q.tenantId}
               AND s.status = 'ACTIVE'
-              AND s.start_time &lt; #{rangeEnd} AND s.end_time &gt; #{rangeStart}
+              AND s.start_time &lt; #{q.rangeEnd} AND s.end_time &gt; #{q.rangeStart}
               AND """ + VISIBLE_CONDITION + """
             </script>
             """)
-    long countVisible(@Param("tenantId") long tenantId,
-                      @Param("userId") long userId,
-                      @Param("userIdText") String userIdText,
-                      @Param("rangeStart") OffsetDateTime rangeStart,
-                      @Param("rangeEnd") OffsetDateTime rangeEnd);
+    long countVisible(@Param("q") ScheduleListCondition condition);
 
     /** 11.4 列表分页（按 start_time 升/降序 + id 兜底稳定排序）。 */
     @Select("""
@@ -59,56 +56,42 @@ public interface ScheduleMapper extends BaseMapper<Schedule> {
             SELECT
             """ + COLUMNS + """
              FROM schedule s
-            WHERE s.tenant_id = #{tenantId}
+            WHERE s.tenant_id = #{q.tenantId}
               AND s.status = 'ACTIVE'
-              AND s.start_time &lt; #{rangeEnd} AND s.end_time &gt; #{rangeStart}
+              AND s.start_time &lt; #{q.rangeEnd} AND s.end_time &gt; #{q.rangeStart}
               AND """ + VISIBLE_CONDITION + """
             ORDER BY s.start_time
-              <choose><when test="asc">ASC</when><otherwise>DESC</otherwise></choose>,
+              <choose><when test="q.asc">ASC</when><otherwise>DESC</otherwise></choose>,
               s.id DESC
-            LIMIT #{limit} OFFSET #{offset}
+            LIMIT #{q.limit} OFFSET #{q.offset}
             </script>
             """)
-    List<Schedule> selectVisiblePage(@Param("tenantId") long tenantId,
-                                     @Param("userId") long userId,
-                                     @Param("userIdText") String userIdText,
-                                     @Param("rangeStart") OffsetDateTime rangeStart,
-                                     @Param("rangeEnd") OffsetDateTime rangeEnd,
-                                     @Param("asc") boolean asc,
-                                     @Param("limit") int limit,
-                                     @Param("offset") long offset);
+    List<Schedule> selectVisiblePage(@Param("q") ScheduleListCondition condition);
 
     /**
      * 冲突检测内部数据：指定用户在时间区间内已有 ACTIVE 日程（本人组织或参会）。
-     *
-     * @param userIds           仅数字 userId 字符串（调用方已过滤）
-     * @param excludeScheduleId 修改日程时排除自身，可空
      */
     @Select("""
             <script>
             SELECT
             """ + COLUMNS + """
              FROM schedule s
-            WHERE s.tenant_id = #{tenantId}
+            WHERE s.tenant_id = #{q.tenantId}
               AND s.status = 'ACTIVE'
-              AND s.start_time &lt; #{endTime} AND s.end_time &gt; #{startTime}
-              <if test="excludeScheduleId != null"> AND s.id &lt;&gt; #{excludeScheduleId}</if>
+              AND s.start_time &lt; #{q.endTime} AND s.end_time &gt; #{q.startTime}
+              <if test="q.excludeScheduleId != null"> AND s.id &lt;&gt; #{q.excludeScheduleId}</if>
               AND (
                 s.organizer_id IN
-                <foreach collection="userIds" item="uid" open="(" separator="," close=")">CAST(#{uid} AS BIGINT)</foreach>
+                <foreach collection="q.userIds" item="uid" open="(" separator="," close=")">CAST(#{uid} AS BIGINT)</foreach>
                 OR EXISTS (
                   SELECT 1 FROM jsonb_array_elements(s.attendees) a
                   WHERE a->>'userId' IN
-                  <foreach collection="userIds" item="uid" open="(" separator="," close=")">#{uid}</foreach>
+                  <foreach collection="q.userIds" item="uid" open="(" separator="," close=")">#{uid}</foreach>
                 )
               )
             </script>
             """)
-    List<Schedule> selectOverlappingForUsers(@Param("tenantId") long tenantId,
-                                             @Param("userIds") Collection<String> userIds,
-                                             @Param("excludeScheduleId") Long excludeScheduleId,
-                                             @Param("startTime") OffsetDateTime startTime,
-                                             @Param("endTime") OffsetDateTime endTime);
+    List<Schedule> selectOverlappingForUsers(@Param("q") ScheduleOverlapQuery query);
 
     /** 11.3 确认执行幂等：同一草稿已转为日程时返回既有行。 */
     @Select("SELECT " + COLUMNS + " FROM schedule WHERE tenant_id = #{tenantId} AND source_draft_id = #{draftId}"
