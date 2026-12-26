@@ -28,6 +28,7 @@ import org.springframework.web.bind.annotation.RestController;
 public class AdminTenantController {
 
     private final AdminTenantService service;
+    private final ReauthGuard reauthGuard;
 
     @GetMapping
     @RequirePermissions(AdminCodes.TENANT_READ)
@@ -46,7 +47,7 @@ public class AdminTenantController {
     public ApiResponse<AdminDtos.TenantVO> create(
             @RequestHeader(value = ReauthGuard.HEADER, required = false) String reauthToken,
             @RequestBody AdminRequests.TenantCreateRequest request) {
-        ReauthGuard.require(reauthToken);
+        reauthGuard.require(reauthToken);
         return ApiResponse.ok(service.create(request));
     }
 
@@ -58,7 +59,7 @@ public class AdminTenantController {
             @PathVariable String tenantId,
             @RequestHeader(value = ReauthGuard.HEADER, required = false) String reauthToken,
             @RequestBody AdminRequests.TenantUpdateRequest request) {
-        ReauthGuard.require(reauthToken);
+        reauthGuard.require(reauthToken);
         return ApiResponse.ok(service.update(tenantId, request));
     }
 }
