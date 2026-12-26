@@ -65,20 +65,22 @@ function roleIdOf(role: Role): string {
 }
 
 async function loadMeta() {
-  try {
-    const [depts, roleList] = await Promise.all([
-      api.get('/admin/departments'),
-      api.get('/admin/roles'),
-    ])
-    departments.value = depts || []
-    roles.value = roleList || []
+  // 部门与角色目录相互独立：任一接口失败（如部门 500）都不能把另一份数据一起丢掉，
+  // 否则「调整角色」弹窗会误报「未加载到角色目录」。
+  const [deptsRes, rolesRes] = await Promise.allSettled([
+    api.get('/admin/departments'),
+    api.get('/admin/roles'),
+  ])
+  if (deptsRes.status === 'fulfilled') {
+    departments.value = deptsRes.value || []
+  }
+  if (rolesRes.status === 'fulfilled') {
+    roles.value = rolesRes.value || []
     if (!form.value.roleIds.length) {
       // 后端 POST /api/admin/users 的 roleIds 要求数字角色 ID，缺省仅选 EMPLOYEE 对应的 roleId
       const employee = roles.value.find((r) => r.code === 'EMPLOYEE' && roleIdOf(r))
       form.value.roleIds = employee ? [roleIdOf(employee)] : []
     }
-  } catch {
-    /* 拦截器已提示权限不足 */
   }
 }
 

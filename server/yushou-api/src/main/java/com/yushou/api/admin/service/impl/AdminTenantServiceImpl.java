@@ -114,9 +114,10 @@ public class AdminTenantServiceImpl implements AdminTenantService {
         Map<Long, Integer> counts = new HashMap<>();
         List<AppUser> users = appUserMapper.selectList(
                 new com.baomidou.mybatisplus.core.conditions.query.QueryWrapper<AppUser>()
-                        .select("tenant_id"));
+                        .select("tenant_id").isNotNull("tenant_id"));
         for (AppUser u : users) {
-            if (u.getTenantId() != null) {
+            // 部分列查询在整行为空时会返回 null 元素，这里同样兜底
+            if (u != null && u.getTenantId() != null) {
                 counts.merge(u.getTenantId(), 1, Integer::sum);
             }
         }

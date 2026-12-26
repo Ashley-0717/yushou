@@ -251,4 +251,28 @@ class AdminUserProvisionTest {
                 .extracting("errorCode").isEqualTo("A0420");
         verify(appUserMapper, never()).insert(any(AppUser.class));
     }
+
+    /** 回归：部门成员计数在部分列查询遇到无部门用户（映射为 null 元素）时不得 NPE 500。 */
+    @Test
+    void departmentsTolerateNullRowFromPartialSelectWhenUserHasNoDept() {
+        long deptId = 1938471029384760100L;
+        Department dept = new Department();
+        dept.setId(deptId);
+        dept.setTenantId(TENANT_ID);
+        dept.setName("默认部门");
+        dept.setSortNo(10);
+        when(departmentMapper.selectList(any())).thenReturn(List.of(dept));
+
+        AppUser withDept = new AppUser();
+        withDept.setDeptId(deptId);
+        AppUser noDept = new AppUser();
+        noDept.setDeptId(null);
+        when(appUserMapper.selectList(any())).thenReturn(java.util.Arrays.asList(noDept, null, withDept));
+
+        List<AdminDtos.DepartmentVO> list = service.departments(null, null);
+
+        assertThat(list).hasSize(1);
+        assertThat(list.get(0).getDeptId()).isEqualTo(String.valueOf(deptId));
+        assertThat(list.get(0).getMemberCount()).isEqualTo(1);
+    }
 }
