@@ -181,8 +181,7 @@ public class MeetingServiceImpl implements MeetingService {
         MeetingListQuery q = query == null ? new MeetingListQuery() : query;
         int pageSize = q.resolvedPageSize();
         boolean asc = q.isAsc();
-        q.requireAllowedSortBy(MEETING_SORT_FIELDS);
-        String sortBy = StringUtils.hasText(q.getSortBy()) ? q.getSortBy().trim() : null;
+        String sortBy = q.requireAllowedSortBy(MEETING_SORT_FIELDS);
         String status = StringUtils.hasText(q.getStatus()) ? q.getStatus().trim() : null;
         String keywordPattern = likePattern(q.getKeyword());
         OffsetDateTime startFrom = toUtc(q.getStartTimeFrom());
