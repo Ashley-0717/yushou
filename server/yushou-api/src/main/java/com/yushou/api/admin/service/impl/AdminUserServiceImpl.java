@@ -432,6 +432,7 @@ public class AdminUserServiceImpl implements AdminUserService {
         }
         vo.setRoleCodes(codes);
         vo.setStatus(u.getStatus());
+        vo.setSessionVersion(u.getSessionVersion() == null ? 0 : u.getSessionVersion());
         vo.setCreatedAt(AdminTime.format(u.getCreatedAt()));
         return vo;
     }

@@ -10,6 +10,7 @@ import com.yushou.api.auth.dto.FeishuIdentity;
 import com.yushou.api.auth.dto.FeishuLoginRequest;
 import com.yushou.api.auth.dto.LoginResponse;
 import com.yushou.api.auth.dto.MeResponse;
+import com.yushou.api.auth.dto.ReauthAuthorizeResponse;
 import com.yushou.api.auth.dto.ReauthRequest;
 import com.yushou.api.auth.dto.ReauthResponse;
 import com.yushou.api.auth.dto.RefreshContext;
@@ -18,7 +19,9 @@ import com.yushou.api.auth.dto.SessionSnapshot;
 import com.yushou.api.auth.dto.TokenBundle;
 import com.yushou.api.auth.dto.TokenResponse;
 import com.yushou.api.auth.dto.UserProfile;
+import com.yushou.api.auth.service.FeishuAuthService;
 import com.yushou.api.auth.support.ProvisionRequestStore;
+import com.yushou.api.auth.support.ReauthFlow;
 import com.yushou.model.entity.Department;
 import com.yushou.model.entity.Tenant;
 import com.yushou.model.entity.UserIdentity;
@@ -35,6 +38,7 @@ import com.yushou.mapper.AppUserMapper;
 import com.yushou.api.util.SnowflakeIdGenerator;
 import com.yushou.api.util.TimeFormat;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
@@ -43,6 +47,7 @@ import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 
 /**
  * 第五章 认证与用户会话：5.1 登录、5.2 刷新、5.3 登出、5.4 当前用户、5.5 二次验证。
@@ -64,6 +69,8 @@ public class AuthServiceImpl implements AuthService {
     private final FeishuOAuthClient feishuOAuthClient;
     private final TokenService tokenService;
     private final AuthProperties props;
+    private final StringRedisTemplate redisTemplate;
+    private final FeishuAuthService feishuAuthService;
 
     public AuthServiceImpl(ProvisionRequestStore provisionRequestStore,
                        AppUserMapper appUserMapper,
@@ -73,7 +80,9 @@ public class AuthServiceImpl implements AuthService {
                        UserIdentityMapper identityMapper,
                        FeishuOAuthClient feishuOAuthClient,
                        TokenService tokenService,
-                       AuthProperties props) {
+                       AuthProperties props,
+                       StringRedisTemplate redisTemplate,
+                       FeishuAuthService feishuAuthService) {
         this.provisionRequestStore = provisionRequestStore;
         this.appUserMapper = appUserMapper;
         this.tenantMapper = tenantMapper;
@@ -83,6 +92,8 @@ public class AuthServiceImpl implements AuthService {
         this.feishuOAuthClient = feishuOAuthClient;
         this.tokenService = tokenService;
         this.props = props;
+        this.redisTemplate = redisTemplate;
+        this.feishuAuthService = feishuAuthService;
     }
 
     /** 5.1 飞书登录 */
@@ -235,8 +246,38 @@ public class AuthServiceImpl implements AuthService {
         UserPrincipal loginUser = requireUser();
         long tenantId = parseId(loginUser.tenantId(), "tenantId");
         long userId = parseId(loginUser.userId(), "userId");
+        return issueReauthForCode(tenantId, userId, request.code());
+    }
+
+    /**
+     * 5.5 二次验证授权入口：真实模式生成一次性 state 并返回飞书授权地址（弹窗打开），
+     * 授权回调校验身份后签发令牌；mock 模式跳过飞书直接签发令牌。
+     */
+    @Override
+    public ReauthAuthorizeResponse authorizeReauth() {
+        UserPrincipal loginUser = requireUser();
+        long tenantId = parseId(loginUser.tenantId(), "tenantId");
+        long userId = parseId(loginUser.userId(), "userId");
+        int ttlSeconds = (int) props.getReauthTokenTtlSeconds();
+        if (props.isMockEnabled()) {
+            return new ReauthAuthorizeResponse(null, tokenService.issueReauthToken(userId), ttlSeconds);
+        }
+        String state = UUID.randomUUID().toString().replace("-", "");
+        redisTemplate.opsForValue().set(ReauthFlow.STATE_PREFIX + state,
+                ReauthFlow.encode(tenantId, userId), ReauthFlow.STATE_TTL);
+        log.info("feishu reauth authorize issued: tenantId={}, userId={}", tenantId, userId);
+        return new ReauthAuthorizeResponse(feishuAuthService.buildAuthorizeUrl(state), null, ttlSeconds);
+    }
+
+    /** 5.5 弹窗授权回调：state 已绑定发起人，这里只校验授权码身份是否归属该用户并签发令牌。 */
+    @Override
+    public ReauthResponse confirmFeishuReauth(long tenantId, long userId, String code) {
+        return issueReauthForCode(tenantId, userId, code);
+    }
+
+    private ReauthResponse issueReauthForCode(long tenantId, long userId, String code) {
         if (!props.isMockEnabled()) {
-            FeishuIdentity identity = feishuOAuthClient.exchangeCode(request.code().trim(), props.getFeishu().getRedirectUri());
+            FeishuIdentity identity = feishuOAuthClient.exchangeCode(code.trim(), props.getFeishu().getRedirectUri());
             List<UserIdentity> identities = identityMapper.selectList(new LambdaQueryWrapper<UserIdentity>()
                     .eq(UserIdentity::getTenantId, tenantId)
                     .eq(UserIdentity::getUserId, userId)

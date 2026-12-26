@@ -30,6 +30,7 @@ import java.util.List;
 public class AdminUserController {
 
     private final AdminUserService service;
+    private final ReauthGuard reauthGuard;
 
     /** ⚠二次验证 + 幂等；受控开通成员并绑定飞书身份（接口设计文档 V1.1 15.2）。 */
     @PostMapping("/users")
@@ -38,7 +39,7 @@ public class AdminUserController {
     public ApiResponse<AdminDtos.AdminUserVO> provision(
             @RequestHeader(value = ReauthGuard.HEADER, required = false) String reauthToken,
             @RequestBody AdminRequests.UserProvisionRequest request) {
-        ReauthGuard.require(reauthToken);
+        reauthGuard.require(reauthToken);
         return ApiResponse.ok(service.provision(request));
     }
 
@@ -57,7 +58,7 @@ public class AdminUserController {
             @PathVariable String requestId,
             @RequestHeader(value = ReauthGuard.HEADER, required = false) String reauthToken,
             @RequestBody(required = false) AdminRequests.ApproveProvisionRequest request) {
-        ReauthGuard.require(reauthToken);
+        reauthGuard.require(reauthToken);
         return ApiResponse.ok(service.approveProvisionRequest(requestId, request));
     }
 
@@ -105,7 +106,7 @@ public class AdminUserController {
             @PathVariable String userId,
             @RequestHeader(value = ReauthGuard.HEADER, required = false) String reauthToken,
             @RequestBody AdminRequests.UserRolesRequest request) {
-        ReauthGuard.require(reauthToken);
+        reauthGuard.require(reauthToken);
         return ApiResponse.ok(service.updateRoles(userId, request));
     }
 

@@ -29,6 +29,7 @@ import java.util.List;
 public class AdminPromptController {
 
     private final AdminPromptService service;
+    private final ReauthGuard reauthGuard;
 
     @GetMapping
     @RequirePermissions(AdminCodes.PROMPT_MANAGE)
@@ -73,7 +74,7 @@ public class AdminPromptController {
             @PathVariable String version,
             @RequestHeader(value = ReauthGuard.HEADER, required = false) String reauthToken,
             @RequestBody AdminRequests.PromptPublishRequest request) {
-        ReauthGuard.require(reauthToken);
+        reauthGuard.require(reauthToken);
         return ApiResponse.ok(service.publish(promptId, version, request));
     }
 }

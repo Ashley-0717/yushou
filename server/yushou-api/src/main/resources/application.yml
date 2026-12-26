@@ -65,8 +65,8 @@ yushou:
     access-token-ttl-seconds: ${YUSHOU_ACCESS_TOKEN_TTL_SECONDS:7200}
     refresh-token-ttl-seconds: ${YUSHOU_REFRESH_TOKEN_TTL_SECONDS:604800}
     reauth-token-ttl-seconds: ${YUSHOU_REAUTH_TOKEN_TTL_SECONDS:300}
-    # true=本地 mock 登录（不访问飞书，使用下方 mock 身份）；生产环境务必设 AUTH_MOCK_ENABLED=false
-    mock-enabled: ${AUTH_MOCK_ENABLED:true}
+    # true=本地 mock 登录（不访问飞书，使用下方 mock 身份）；默认 false，本地联调需显式设 AUTH_MOCK_ENABLED=true
+    mock-enabled: ${AUTH_MOCK_ENABLED:false}
     feishu:
       app-id: ${FEISHU_APP_ID:}
       app-secret: ${FEISHU_APP_SECRET:}
