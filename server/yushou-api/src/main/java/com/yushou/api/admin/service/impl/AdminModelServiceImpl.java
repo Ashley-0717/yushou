@@ -14,6 +14,7 @@ import com.yushou.api.admin.support.AdminAuthSupport;
 import com.yushou.api.admin.support.AdminCodes;
 import com.yushou.api.admin.support.AdminIds;
 import com.yushou.api.admin.support.AdminJson;
+import com.yushou.api.admin.support.AdminSecretCipher;
 import com.yushou.api.admin.support.AdminTime;
 import com.yushou.api.admin.support.Masking;
 import com.yushou.common.api.ErrorCode;
@@ -24,10 +25,8 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
-import java.nio.charset.StandardCharsets;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
-import java.util.Base64;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -40,6 +39,7 @@ public class AdminModelServiceImpl implements AdminModelService {
 
     private final ModelConfigMapper modelMapper;
     private final ModelRouteMapper routeMapper;
+    private final AdminSecretCipher secretCipher;
     private final AdminAuditRecorder audit;
 
     @Override
@@ -67,7 +67,7 @@ public class AdminModelServiceImpl implements AdminModelService {
         model.setProvider(request.getProvider());
         model.setModelName(request.getModelName());
         model.setBaseUrl(request.getBaseUrl());
-        model.setApiKeyCipher(encodeKey(request.getApiKey()));
+        model.setApiKeyCipher(secretCipher.encrypt(request.getApiKey()));
         model.setCapabilities(AdminJson.stringify(request.getCapabilities()));
         model.setContextWindow(request.getContextWindow());
         model.setMaxOutputTokens(request.getMaxOutputTokens());
@@ -99,7 +99,7 @@ public class AdminModelServiceImpl implements AdminModelService {
             model.setBaseUrl(request.getBaseUrl());
         }
         if (request.getApiKey() != null && !request.getApiKey().isBlank()) {
-            model.setApiKeyCipher(encodeKey(request.getApiKey()));
+            model.setApiKeyCipher(secretCipher.encrypt(request.getApiKey()));
         }
         if (request.getCapabilities() != null) {
             model.setCapabilities(AdminJson.stringify(validateCapabilities(request.getCapabilities())));
@@ -134,12 +134,13 @@ public class AdminModelServiceImpl implements AdminModelService {
         result.setCheckedAt(AdminTime.now());
         String prompt = request == null || request.getPrompt() == null || request.getPrompt().isBlank()
                 ? "你好" : request.getPrompt();
+        String apiKey = secretCipher.decrypt(model.getApiKeyCipher());
         if (!Boolean.TRUE.equals(model.getEnabled())) {
             result.setSuccess(false);
             result.setErrorCode(ErrorCode.MODEL_UNAVAILABLE.getCode());
             result.setErrorMessage("model disabled");
             result.setLatencyMs(System.currentTimeMillis() - started);
-        } else if (decodeKey(model.getApiKeyCipher()).isBlank()) {
+        } else if (apiKey == null || apiKey.isBlank()) {
             result.setSuccess(false);
             result.setErrorCode(ErrorCode.MODEL_UNAVAILABLE.getCode());
             result.setErrorMessage("model credential not configured");
@@ -276,7 +277,7 @@ public class AdminModelServiceImpl implements AdminModelService {
         vo.setProvider(m.getProvider());
         vo.setModelName(m.getModelName());
         vo.setBaseUrl(m.getBaseUrl());
-        vo.setApiKeyMasked(Masking.secret(decodeKey(m.getApiKeyCipher())));
+        vo.setApiKeyMasked(Masking.secret(secretCipher.decrypt(m.getApiKeyCipher())));
         vo.setCapabilities(AdminJson.stringList(m.getCapabilities()));
         vo.setContextWindow(m.getContextWindow());
         vo.setMaxOutputTokens(m.getMaxOutputTokens());
@@ -305,24 +306,5 @@ public class AdminModelServiceImpl implements AdminModelService {
         vo.setEnabled(r.getEnabled());
         vo.setUpdatedAt(AdminTime.format(r.getUpdatedAt()));
         return vo;
-    }
-
-    /**
-     * V1 占位：apiKey 以编码隔离写入 api_key_cipher，避免明文落库；
-     * 正式版需接 KMS / 信封加密后替换这里，且永不从接口返回明文。
-     */
-    private static String encodeKey(String value) {
-        return value == null ? null : Base64.getEncoder().encodeToString(value.getBytes(StandardCharsets.UTF_8));
-    }
-
-    private static String decodeKey(String value) {
-        if (value == null || value.isBlank()) {
-            return "";
-        }
-        try {
-            return new String(Base64.getDecoder().decode(value), StandardCharsets.UTF_8);
-        } catch (IllegalArgumentException e) {
-            return "****";
-        }
     }
 }

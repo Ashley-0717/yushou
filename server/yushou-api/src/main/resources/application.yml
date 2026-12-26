@@ -82,6 +82,9 @@ yushou:
   cors:
     # 跨域来源白名单（逗号分隔，支持 * 端口通配）；新增生产域名时同步这里或 .env 的 CORS_ALLOWED_ORIGINS
     allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:*,http://127.0.0.1:*,https://yushou.yanlei.fun}
+  admin:
+    # 管理后台敏感字段（模型 apiKey / 连接器凭据）AES-256-GCM 加密主密钥，至少 16 位；未配置或过短启动失败
+    crypto-key: ${ADMIN_CRYPTO_KEY:}
   storage:
     # 存储适配器：local（本地文件，默认）/ minio（B 机 MinIO S3 API）；生产设置 STORAGE_TYPE=minio
     type: ${STORAGE_TYPE:local}
