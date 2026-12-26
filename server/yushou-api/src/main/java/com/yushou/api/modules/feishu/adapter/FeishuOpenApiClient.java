@@ -64,6 +64,60 @@ public class FeishuOpenApiClient {
         return execute("GET", path, query, null);
     }
 
+    /**
+     * 读取飞书以文本/二进制流返回的 GET 接口（如妙记转写导出 {@code transcript?file_format=txt}，响应为
+     * {@code text/plain} 而非 JSON 信封）：成功返回 UTF-8 响应体原文；失败响应仍是 {@code {code,msg}} 信封，
+     * 限流、令牌失效重试与错误码映射口径与 {@link #get} 一致。
+     */
+    public String getText(String path, Map<String, String> query) {
+        URI uri = buildUri(path, query);
+        for (int attempt = 0; ; attempt++) {
+            String token = tokenProvider.getTenantAccessToken();
+            HttpRequest request = HttpRequest.newBuilder(uri)
+                    .timeout(readTimeout)
+                    .header("Authorization", "Bearer " + token)
+                    .header("Accept", "text/plain, application/json; charset=utf-8")
+                    .GET()
+                    .build();
+            HttpResponse<String> response;
+            try {
+                response = httpClient.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new BizException(ErrorCode.FEISHU_API_ERROR, "feishu api interrupted: GET");
+            } catch (Exception e) {
+                log.warn("feishu api request error, method=GET, path={}, error={}",
+                        path, e.getClass().getSimpleName());
+                throw new BizException(ErrorCode.FEISHU_API_ERROR, "feishu api request failed: GET");
+            }
+            int httpStatus = response.statusCode();
+            String body = response.body() == null ? "" : response.body();
+            JsonNode envelope = parseBody(body);
+            boolean jsonEnvelope = envelope != null && envelope.has("code");
+            int code = jsonEnvelope ? envelope.path("code").asInt(-1)
+                    : (httpStatus >= 200 && httpStatus < 300 ? 0 : -1);
+            if (httpStatus == 429 || code == RATE_LIMIT_CODE) {
+                throw new BizException(ErrorCode.FEISHU_RATE_LIMITED, "feishu api rate limited: GET " + path);
+            }
+            if (attempt == 0 && (TOKEN_INVALID_CODES.contains(code) || httpStatus == 401)) {
+                tokenProvider.invalidate();
+                continue;
+            }
+            if (httpStatus >= 400 || (jsonEnvelope && code != 0)) {
+                String msg = jsonEnvelope ? envelope.path("msg").asText("") : "";
+                if (msg.length() > 120) {
+                    msg = msg.substring(0, 120);
+                }
+                log.warn("feishu api failed, method=GET, path={}, httpStatus={}, feishuCode={}",
+                        path, httpStatus, code);
+                throw new BizException(ErrorCode.FEISHU_API_ERROR,
+                        "feishu api error: GET " + path
+                                + " (http=" + httpStatus + ", code=" + code + ", msg=" + msg + ")");
+            }
+            return body;
+        }
+    }
+
     public JsonNode post(String path, Map<String, String> query, Object body) {
         return execute("POST", path, query, body);
     }
