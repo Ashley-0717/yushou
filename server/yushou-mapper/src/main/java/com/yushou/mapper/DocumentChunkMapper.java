@@ -40,6 +40,14 @@ public interface DocumentChunkMapper extends BaseMapper<DocumentChunk> {
     @Delete("DELETE FROM document_chunk WHERE tenant_id = #{tenantId} AND kb_id = #{kbId}")
     int deleteByKb(@Param("tenantId") long tenantId, @Param("kbId") long kbId);
 
+    /** 重建执行前清理目标版本的残留切片（上一次失败回滚/重试留下的残渣），保证重建可重入 */
+    @Delete("""
+            DELETE FROM document_chunk
+            WHERE tenant_id = #{tenantId} AND kb_id = #{kbId} AND index_version = #{indexVersion}
+            """)
+    int deleteByKbVersion(@Param("tenantId") long tenantId, @Param("kbId") long kbId,
+                          @Param("indexVersion") int indexVersion);
+
     /** 重建索引切换后清理旧版本切片，避免 HNSW 索引容量持续膨胀 */
     @Delete("""
             DELETE FROM document_chunk

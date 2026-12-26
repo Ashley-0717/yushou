@@ -136,6 +136,11 @@ yushou:
       write-timeout-ms: ${FEISHU_TOOL_WRITE_TIMEOUT_MS:10000}
       max-read-attempts: ${FEISHU_TOOL_MAX_READ_ATTEMPTS:3}
       retry-backoff-ms: ${FEISHU_TOOL_RETRY_BACKOFF_MS:40}
+  kb:
+    reindex:
+      # 7.9 重建索引异步任务：接口创建 PENDING 任务后由 worker 轮询认领执行；测试/无库环境可设 false 关闭
+      enabled: ${KB_REINDEX_ENABLED:true}
+      poll-interval-ms: ${KB_REINDEX_POLL_INTERVAL_MS:1000}
   qwen:
     api-key: ${QWEN_API_KEY:}
     base-url: ${QWEN_BASE_URL:https://dashscope.aliyuncs.com/compatible-mode/v1}

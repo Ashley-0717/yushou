@@ -37,6 +37,7 @@ public class Role {
     @TableField(typeHandler = JsonbStringTypeHandler.class)
     private String permissionCodes;
 
+    @TableField(typeHandler = JsonbStringTypeHandler.class)
     private String deptIds;
 
     @Version
