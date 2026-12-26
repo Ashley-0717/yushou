@@ -315,6 +315,7 @@ public class AdminUserServiceImpl implements AdminUserService {
 
     /** 15.2 启用/禁用/离职：同步递增 sessionVersion 使旧 JWT 立即失效。 */
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public AdminDtos.AdminUserVO updateStatus(String userId, AdminRequests.UserStatusRequest request) {
         String status = request == null ? null : request.getStatus();
         if (!AdminCodes.USER_STATUS.contains(status)) {
@@ -334,6 +335,7 @@ public class AdminUserServiceImpl implements AdminUserService {
 
     /** 15.2 全量覆盖角色并递增 sessionVersion（⚠二次验证在 Controller 校验）。 */
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public AdminDtos.UserRoleResult updateRoles(String userId, AdminRequests.UserRolesRequest request) {
         if (request == null || request.getRoleIds() == null) {
             throw BizException.paramMissing("roleIds is required");

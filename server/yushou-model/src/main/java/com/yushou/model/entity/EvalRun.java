@@ -41,6 +41,7 @@ public class EvalRun {
     @TableField(typeHandler = JsonbStringTypeHandler.class)
     private String metrics;
 
+    @TableField(typeHandler = JsonbStringTypeHandler.class)
     private String failureSamples;
 
     private String note;
