@@ -14,7 +14,7 @@
 # 说明：
 # - 要求 APP_DIR/docker-compose.yml 已是镜像模式（api/web 的 image 引用 IMAGE_TAG）。
 # - 镜像来源由 .env 的 API_IMAGE / WEB_IMAGE 决定：缺省为 ghcr.io/ashley-0717/...，
-#   切到阿里云 ACR 时在 .env 写入这两项（如 registry-vpc.cn-hangzhou.aliyuncs.com/<ns>/yushou-api）。
+#   切到阿里云 ACR 时在 .env 写入这两项（如 crpi-<实例ID>-vpc.cn-hangzhou.personal.cr.aliyuncs.com/<ns>/yushou-api）。
 #   使用私有仓库前需在 A 机执行一次 `docker login <registry>`。
 # - 本脚本不输出 .env 内容；日志写入 APP_DIR/deploy.log。
 # - nginx 的 `proxy_pass http://api:8080` 在启动时解析一次 api 容器 IP，api 重建后 IP 会变，
