@@ -445,10 +445,12 @@ public class AdminUserServiceImpl implements AdminUserService {
 
     private Map<Long, Integer> memberCounts(long tenantId) {
         Map<Long, Integer> counts = new HashMap<>();
+        // 仅取 dept_id 做计数：无部门的用户（dept_id IS NULL）在部分列查询下整行为空，
+        // 会被 MyBatis 映射成 null 元素，必须过滤并在循环内兜底，否则 15.2 部门列表 NPE 500。
         for (AppUser u : appUserMapper.selectList(
                 new com.baomidou.mybatisplus.core.conditions.query.QueryWrapper<AppUser>()
-                        .select("dept_id").eq("tenant_id", tenantId))) {
-            if (u.getDeptId() != null) {
+                        .select("dept_id").eq("tenant_id", tenantId).isNotNull("dept_id"))) {
+            if (u != null && u.getDeptId() != null) {
                 counts.merge(u.getDeptId(), 1, Integer::sum);
             }
         }
