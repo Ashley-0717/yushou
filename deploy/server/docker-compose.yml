@@ -3,8 +3,8 @@
 # 镜像模式：镜像由 GitHub Actions 构建并推送（ghcr.io 默认 + 阿里云 ACR 可选），tag 为 git 提交 SHA。
 # 日常发布请使用 deploy.sh（刷新 IMAGE_TAG、重建容器、健康检查、失败回滚），不要手工改 IMAGE_TAG 后裸跑 up。
 # 镜像命名缺省 ghcr.io/ashley-0717/yushou-api|yushou-web；切 ACR 时在 .env 设置：
-#   API_IMAGE=registry-vpc.cn-hangzhou.aliyuncs.com/<命名空间>/yushou-api
-#   WEB_IMAGE=registry-vpc.cn-hangzhou.aliyuncs.com/<命名空间>/yushou-web
+#   API_IMAGE=crpi-<实例ID>-vpc.cn-hangzhou.personal.cr.aliyuncs.com/<命名空间>/yushou-api
+#   WEB_IMAGE=crpi-<实例ID>-vpc.cn-hangzhou.personal.cr.aliyuncs.com/<命名空间>/yushou-web
 # （A 机先 docker login 对应域名，详见 docs/CI_CD_与镜像部署说明.md）
 services:
   api:

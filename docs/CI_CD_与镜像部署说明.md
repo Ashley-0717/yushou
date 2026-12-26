@@ -32,15 +32,17 @@ A 机：bash /opt/yushou/deploy.sh <git-sha>   （拉镜像 → 切 api → 健�
 2. 个人实例 → **访问凭证**：设置**固定密码**；记下登录名（个人版为阿里云账号全名）。
 3. 创建命名空间（如 `yushou`）。
 4. 命名空间下创建两个仓库：`yushou-api`、`yushou-web`，仓库类型选**私有**。
-5. 记下访问地址：
-   - 公网：`registry.cn-hangzhou.aliyuncs.com`（**GitHub Actions 推送用这个**）
-   - VPC：`registry-vpc.cn-hangzhou.aliyuncs.com`（**A 机同地域拉取用这个**）
+5. 记下访问地址（**个人版新实例为实例专属域名**，在控制台「访问凭证」页或仓库详情「操作指南」里可直接复制）：
+   - 公网：`crpi-<实例ID>.cn-hangzhou.personal.cr.aliyuncs.com`（**GitHub Actions 推送用这个**）
+   - VPC：`crpi-<实例ID>-vpc.cn-hangzhou.personal.cr.aliyuncs.com`（**A 机同地域拉取用这个**）
+
+   > 注意：老文档里的通配域名 `registry.cn-hangzhou.aliyuncs.com` / `registry-vpc.cn-hangzhou.aliyuncs.com` 不适用于新建的个人版实例，照抄会登录失败。本项目当前实例地址为 `crpi-rztza6b71qtlkkq5.cn-hangzhou.personal.cr.aliyuncs.com`（公网）与 `crpi-rztza6b71qtlkkq5-vpc.cn-hangzhou.personal.cr.aliyuncs.com`（VPC）。
 
 ### 2.2 配置 GitHub Secrets（仓库 Settings → Secrets and variables → Actions）
 
 | Secret | 值 | 说明 |
 |---|---|---|
-| `ACR_REGISTRY` | `registry.cn-hangzhou.aliyuncs.com` | 公网域名，不带命名空间、不带协议 |
+| `ACR_REGISTRY` | `crpi-<实例ID>.cn-hangzhou.personal.cr.aliyuncs.com` | 个人版**公网**域名，不带命名空间、不带协议 |
 | `ACR_NAMESPACE` | `<命名空间>` | 控制台创建的命名空间 |
 | `ACR_USERNAME` | `<ACR 登录名>` | 个人版访问凭证里的登录名 |
 | `ACR_PASSWORD` | `<固定密码>` | 个人版访问凭证里的固定密码 |
@@ -51,14 +53,14 @@ A 机：bash /opt/yushou/deploy.sh <git-sha>   （拉镜像 → 切 api → 健�
 
 ```bash
 # 1) 登录 VPC 域名（凭据存 /root/.docker/config.json，600）
-docker login registry-vpc.cn-hangzhou.aliyuncs.com -u <ACR 登录名>
+docker login crpi-<实例ID>-vpc.cn-hangzhou.personal.cr.aliyuncs.com -u <ACR 登录名>
 # 交互输入固定密码；不要写进脚本/仓库
 
 # 2) 备份 .env 并写入 API_IMAGE / WEB_IMAGE（用编辑器修改，别整文件覆盖）
 cp -a /opt/yushou/.env /opt/yushou/.env.bak.acr-$(date +%Y%m%d-%H%M%S)
 # 在 /opt/yushou/.env 中加入：
-#   API_IMAGE=registry-vpc.cn-hangzhou.aliyuncs.com/<命名空间>/yushou-api
-#   WEB_IMAGE=registry-vpc.cn-hangzhou.aliyuncs.com/<命名空间>/yushou-web
+#   API_IMAGE=crpi-<实例ID>-vpc.cn-hangzhou.personal.cr.aliyuncs.com/<命名空间>/yushou-api
+#   WEB_IMAGE=crpi-<实例ID>-vpc.cn-hangzhou.personal.cr.aliyuncs.com/<命名空间>/yushou-web
 
 # 3) 用已有镜像发布验证（同 docker load / 同 tag）
 bash /opt/yushou/deploy.sh <master-git-sha>
@@ -67,7 +69,7 @@ docker inspect yushou-api --format '{{.Config.Image}}'   # 应显示 ACR 地址
 ```
 
 注意：
-- **docker login 的域名必须与 `API_IMAGE` 前缀完全一致**（VPC 域名与公网域名凭据分开存）。A 机与 ACR 同地域用 VPC 域名；若 VPC 域名不可达（非杭州 ECS / 网络不符），改用公网域名并相应 `docker login registry.cn-hangzhou.aliyuncs.com`。
+- **docker login 的域名必须与 `API_IMAGE` 前缀完全一致**（VPC 域名与公网域名凭据分开存）。A 机与 ACR 同地域用 VPC 域名；若 VPC 域名不可达（非杭州 ECS / 网络不符），改用公网域名并相应 `docker login crpi-<实例ID>.cn-hangzhou.personal.cr.aliyuncs.com`。
 - 回切 ghcr：注释/删除 `.env` 的 `API_IMAGE`、`WEB_IMAGE` 两行，再 `bash /opt/yushou/deploy.sh <sha>`，即按 ghcr 镜像重建。
 
 ## 3. A 机一次性迁移（从 jar/静态目录模式切到镜像模式）
@@ -79,7 +81,7 @@ docker inspect yushou-api --format '{{.Config.Image}}'   # 应显示 ACR 地址
 ```bash
 # 0) 在 A 机登录镜像仓库（凭据不要写进脚本/仓库）
 docker login ghcr.io -u <github-username>                          # 用 ghcr 时
-# docker login registry-vpc.cn-hangzhou.aliyuncs.com -u <登录名>   # 用 ACR 时
+# docker login crpi-<实例ID>-vpc.cn-hangzhou.personal.cr.aliyuncs.com -u <登录名>   # 用 ACR 时
 
 # 1) 备份现网（compose / nginx / web / app.jar 保留原位也可作回退）
 cd /opt/yushou
@@ -159,7 +161,7 @@ curl -s http://127.0.0.1/api/health
 | 现象 | 排查 |
 |---|---|
 | `docker compose pull` 报 `unauthorized` / `denied` | 对应仓库域名未登录或凭据失效：ghcr 检查 `docker login ghcr.io` 与 PAT 的 `read:packages`；ACR 检查 `docker login` 域名是否与 `API_IMAGE` 前缀一致、固定密码是否已重置 |
-| ACR 拉取超时 / connection refused | VPC 域名仅与 ACR 同地域的阿里云 ECS 内网可达；确认 ACR 实例在华东1（杭州），或改用公网域名 `registry.cn-hangzhou.aliyuncs.com` 并 `docker login` 同域名 |
+| ACR 拉取超时 / connection refused | VPC 域名仅与 ACR 同地域的阿里云 ECS 内网可达；确认 ACR 实例在华东1（杭州），或改用公网域名 `crpi-<实例ID>.cn-hangzhou.personal.cr.aliyuncs.com` 并 `docker login` 同域名 |
 | ACR 推送 403 / denied（Actions 日志） | 检查四个 Secrets 是否齐全且值正确（`ACR_REGISTRY` 不带命名空间、不带协议）；核对 ACR 登录名与固定密码；确认仓库 `yushou-api`/`yushou-web` 已建在对应命名空间下 |
 | Actions `images` job 推送 ghcr 403 | 仓库 Settings → Actions 是否允许 `GITHUB_TOKEN` 写 packages；workflow 已有 `packages: write` |
 | 发布时 api 健康检查超时 | `docker logs yushou-api --since 5m`；常见为 `.env` 配置缺失或启动报错；脚本已自动回滚旧 tag |
