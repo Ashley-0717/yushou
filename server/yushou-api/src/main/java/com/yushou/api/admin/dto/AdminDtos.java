@@ -38,6 +38,8 @@ public final class AdminDtos {
         private String deptName;
         private List<String> roleCodes;
         private String status;
+        /** 会话版本号：PUT /api/admin/users/{userId}/roles 需回传，角色/状态变更后递增使旧 JWT 失效 */
+        private Integer sessionVersion;
         private String createdAt;
     }
 

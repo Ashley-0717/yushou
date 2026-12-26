@@ -28,6 +28,7 @@ import java.util.List;
 public class AdminConnectorController {
 
     private final AdminConnectorService service;
+    private final ReauthGuard reauthGuard;
 
     @GetMapping("/connectors")
     @RequirePermissions(AdminCodes.CONNECTOR_MANAGE)
@@ -43,7 +44,7 @@ public class AdminConnectorController {
             @PathVariable String connectorId,
             @RequestHeader(value = ReauthGuard.HEADER, required = false) String reauthToken,
             @RequestBody AdminRequests.ConnectorUpdateRequest request) {
-        ReauthGuard.require(reauthToken);
+        reauthGuard.require(reauthToken);
         return ApiResponse.ok(service.update(connectorId, request));
     }
 
@@ -53,7 +54,7 @@ public class AdminConnectorController {
     public ApiResponse<AdminDtos.ConnectorTestResult> testConnector(
             @PathVariable String connectorId,
             @RequestHeader(value = ReauthGuard.HEADER, required = false) String reauthToken) {
-        ReauthGuard.require(reauthToken);
+        reauthGuard.require(reauthToken);
         return ApiResponse.ok(service.test(connectorId));
     }
 

@@ -30,6 +30,7 @@ import java.util.Map;
 public class AdminRoleController {
 
     private final AdminRoleService service;
+    private final ReauthGuard reauthGuard;
 
     @GetMapping
     @RequirePermissions(AdminCodes.ROLE_MANAGE)
@@ -45,7 +46,7 @@ public class AdminRoleController {
     public ApiResponse<AdminDtos.RoleVO> create(
             @RequestHeader(value = ReauthGuard.HEADER, required = false) String reauthToken,
             @RequestBody AdminRequests.RoleUpsertRequest request) {
-        ReauthGuard.require(reauthToken);
+        reauthGuard.require(reauthToken);
         return ApiResponse.ok(service.create(request));
     }
 
@@ -57,7 +58,7 @@ public class AdminRoleController {
             @PathVariable String roleId,
             @RequestHeader(value = ReauthGuard.HEADER, required = false) String reauthToken,
             @RequestBody AdminRequests.RoleUpsertRequest request) {
-        ReauthGuard.require(reauthToken);
+        reauthGuard.require(reauthToken);
         return ApiResponse.ok(service.update(roleId, request));
     }
 
@@ -68,7 +69,7 @@ public class AdminRoleController {
     public ApiResponse<Map<String, Object>> delete(
             @PathVariable String roleId,
             @RequestHeader(value = ReauthGuard.HEADER, required = false) String reauthToken) {
-        ReauthGuard.require(reauthToken);
+        reauthGuard.require(reauthToken);
         service.delete(roleId);
         return ApiResponse.ok(Map.of());
     }
