@@ -10,8 +10,8 @@ import java.util.List;
 /**
  * 文件存储与上传参数（yushou.storage.*）。
  *
- * <p>当前默认使用本地文件存储适配器（仅适合本地/单机演示）；接入 MinIO/OSS 时新增
- * {@code FileStorageService} 实现即可，Controller/Service 不感知存储介质。</p>
+ * <p>当前默认使用本地文件存储适配器（仅适合本地/单机演示）；MinIO 实现已在仓库，
+ * 切换只需设置 STORAGE_TYPE=minio 与 MINIO_SECRET_KEY，Controller/Service 不感知存储介质。</p>
  */
 @Component
 @ConfigurationProperties(prefix = "yushou.storage")
@@ -43,8 +43,8 @@ public class StorageProperties {
     /** 下载链接的前缀；为空时使用相对路径 /api/files。 */
     private String downloadBaseUrl = "";
 
-    /** 本地下载链接签名密钥；生产必须通过环境变量覆盖。 */
-    private String signSecret = "dev-only-storage-sign-secret-change-me";
+    /** 本地下载链接签名密钥；必须通过环境变量注入，未配置时由本地适配器进程内随机生成（重启后旧链接失效）。 */
+    private String signSecret = "";
 
     /** 单文件大小上限，默认 200MB（接口设计文档 2.11）。 */
     private long maxUploadBytes = 200L * 1024 * 1024;

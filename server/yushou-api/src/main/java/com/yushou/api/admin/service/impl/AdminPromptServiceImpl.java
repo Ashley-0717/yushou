@@ -27,6 +27,7 @@ import com.yushou.model.entity.Prompt;
 import com.yushou.model.entity.PromptVersion;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
@@ -61,6 +62,7 @@ public class AdminPromptServiceImpl implements AdminPromptService {
 
     /** 创建 Prompt 及 v1（DRAFT），code 全局唯一。 */
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public AdminDtos.PromptVO create(AdminRequests.PromptCreateRequest request) {
         if (request == null || request.getName() == null || request.getName().isBlank()) {
             throw BizException.paramMissing("name is required");
@@ -129,6 +131,7 @@ public class AdminPromptServiceImpl implements AdminPromptService {
 
     /** 创建新 DRAFT 版本，不影响线上。 */
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public AdminDtos.PromptVersionVO createVersion(String promptId, AdminRequests.PromptVersionCreateRequest request) {
         if (request == null || request.getContent() == null || request.getContent().isBlank()) {
             throw BizException.paramMissing("content is required");
@@ -170,6 +173,7 @@ public class AdminPromptServiceImpl implements AdminPromptService {
      * 否则 A0430；发布后原 PUBLISHED 转 ARCHIVED，可重新发布旧版本实现回滚（NFR-17）。
      */
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public AdminDtos.PublicationResult publish(String promptId, String versionValue,
                                                 AdminRequests.PromptPublishRequest request) {
         if (request == null || request.getEvalRunId() == null || request.getEvalRunId().isBlank()) {
