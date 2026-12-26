@@ -67,6 +67,12 @@ class FeishuOpenApiClientTest {
                 respond(exchange, 500, "boom");
             } else if (path.contains("err=1")) {
                 respond(exchange, 400, "{\"code\":99992402,\"msg\":\"field validation failed\"}");
+            } else if (path.contains("text429=1")) {
+                respond(exchange, 429, "{\"code\":99991400,\"msg\":\"too many request\"}");
+            } else if (path.contains("textbad=1")) {
+                respond(exchange, 200, "{\"code\":99991679,\"msg\":\"permission denied\"}");
+            } else if (path.contains("text=1")) {
+                respondText(exchange, 200, "说话人 1 00:00:01.5\nhello");
             } else {
                 respond(exchange, 200, "{\"code\":0,\"msg\":\"ok\",\"data\":{\"value\":\"pong\",\"path\":\""
                         + exchange.getRequestURI().getPath() + "\"}}");
@@ -86,6 +92,14 @@ class FeishuOpenApiClientTest {
     private void respond(HttpExchange exchange, int status, String body) throws IOException {
         byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
         exchange.getResponseHeaders().add("Content-Type", "application/json; charset=utf-8");
+        exchange.sendResponseHeaders(status, bytes.length);
+        exchange.getResponseBody().write(bytes);
+        exchange.close();
+    }
+
+    private void respondText(HttpExchange exchange, int status, String body) throws IOException {
+        byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
+        exchange.getResponseHeaders().add("Content-Type", "text/plain; charset=utf-8");
         exchange.sendResponseHeaders(status, bytes.length);
         exchange.getResponseBody().write(bytes);
         exchange.close();
@@ -149,6 +163,21 @@ class FeishuOpenApiClientTest {
                 .isInstanceOf(BizException.class)
                 .hasMessageContaining("code=99992402")
                 .extracting("errorCode").isEqualTo(ErrorCode.FEISHU_API_ERROR.getCode());
+    }
+
+    @Test
+    void getTextReturnsPlainBodyAndStillMapsJsonEnvelopeErrors() {
+        FeishuOpenApiClient client = newClient("unused");
+
+        assertThat(client.getText("/open-apis/ping", Map.of("text", "1")))
+                .isEqualTo("说话人 1 00:00:01.5\nhello");
+        assertThatThrownBy(() -> client.getText("/open-apis/ping", Map.of("textbad", "1")))
+                .isInstanceOf(BizException.class)
+                .hasMessageContaining("code=99991679")
+                .extracting("errorCode").isEqualTo(ErrorCode.FEISHU_API_ERROR.getCode());
+        assertThatThrownBy(() -> client.getText("/open-apis/ping", Map.of("text429", "1")))
+                .isInstanceOf(BizException.class)
+                .extracting("errorCode").isEqualTo(ErrorCode.FEISHU_RATE_LIMITED.getCode());
     }
 
     @Test
