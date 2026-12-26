@@ -7,6 +7,14 @@
 - 前端构建：`cd web && npm.cmd run build`（vue-tsc 类型检查 + vite build；PowerShell 用 `npm.cmd` 不用 `npm`）
 - 本地依赖：`cd deploy && docker compose up -d`（PG:5432 / Redis:6379，密码均为 `yushou`）
 
+## CI 与发布（ghcr.io 镜像 + 半自动部署）
+
+- CI：`.github/workflows/ci.yml`（PR 到 dev/master 跑 `mvn test` + `npm run build` 并验证镜像构建；合并 master 后推送 `ghcr.io/ashley-0717/yushou-api|yushou-web:<git-sha>`，用内置 `GITHUB_TOKEN`，无需额外 Secrets）
+- 镜像文件：`server/Dockerfile`、`web/Dockerfile`（构建上下文为仓库根目录，`.dockerignore` 已排除 `target/`、`node_modules/`、`.env`）
+- A 机发布：`bash /opt/yushou/deploy.sh <master-git-sha>`（拉镜像 → 重建 api → 健康检查 → 重建 web；失败自动回滚旧 tag）；`deploy.sh rollback` / `deploy.sh status`
+- A 机 compose（镜像模式）：`deploy/server/docker-compose.yml`，`.env` 中 `IMAGE_TAG` 由 `deploy.sh` 维护
+- 详细迁移、回滚、故障排查见 `docs/CI_CD_与镜像部署说明.md`
+
 ## 数据库约定（唯一基线）
 
 - 结构唯一基线：`server/yushou-api/src/main/resources/db/migration/V1__init_schema.sql`（47 张表 / 120 个索引 / 61 个 CHECK；无物理外键、无自定义 enum，关联完整性由应用层保证）。B 机 `yushou` 库按该脚本建立，文档、脚本、B 机三者一致。
