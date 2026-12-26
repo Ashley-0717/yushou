@@ -18,7 +18,7 @@ A 机：bash /opt/yushou/deploy.sh <git-sha>   （拉镜像 → 切 api → 健�
 ```
 
 - 工作流文件：`.github/workflows/ci.yml`
-- 构建文件：`server/Dockerfile`（maven → eclipse-temurin:21-jre，内置 jar）、`web/Dockerfile`（node:22 → nginx:1.27-alpine，内置 dist 与 `deploy/server/nginx.conf`），构建上下文均为仓库根目录（见 `.dockerignore`）。
+- 构建文件：`server/Dockerfile`（maven → eclipse-temurin:21-jre，内置 jar）、`web/Dockerfile`（node:22 → nginx:1.27-alpine，内置 dist 与 `deploy/server/nginx.conf`；**nginx 配置以镜像内置为唯一来源，compose 不挂载宿主机 `nginx.conf`**，见 4.2），构建上下文均为仓库根目录（见 `.dockerignore`）。
 - 权限：ghcr 推送用 workflow 内置 `GITHUB_TOKEN`（`permissions: packages: write`），无需额外 Secrets；ACR 推送用仓库 Secrets（见第 2 节），未配置时自动跳过。
 - 触发限制：只有 `refs/heads/master` 的非 PR 运行才 `push` 镜像；PR 运行只做构建校验（不推送）。
 - A 机镜像来源由 `.env` 的 `API_IMAGE` / `WEB_IMAGE` 决定：缺省 ghcr；写 ACR 地址即从 ACR 拉取。`deploy.sh` 与 compose 不变。
@@ -89,8 +89,8 @@ cd /opt/yushou
 TS=$(date +%Y%m%d-%H%M%S)
 mkdir -p backup-ci-$TS && cp -a docker-compose.yml .env nginx.conf backup-ci-$TS/
 
-# 2) 替换为镜像模式 compose（来源：仓库 deploy/server/docker-compose.yml，与现网环境变量一致，仅改为镜像 + 去掉 jar/web 挂载）
-#    并同步 nginx.conf（仓库 deploy/server/nginx.conf 已对齐 A 机现网版本）
+# 2) 替换为镜像模式 compose（来源：仓库 deploy/server/docker-compose.yml，与现网环境变量一致，仅改为镜像 + 去掉 jar/web 挂载；
+#    2026-12-26 起 compose 也不再挂载 nginx.conf，配置随镜像内置，见 4.2）
 # 3) 安装发布脚本 deploy.sh（chmod 700；APP_DIR 默认 /opt/yushou）
 # 4) .env 增加 IMAGE_TAG（deploy.sh 首次发布会自动写入，也可手动填当前 master sha）；
 #    走 ACR 时同时写 API_IMAGE / WEB_IMAGE（见 2.3）
@@ -163,7 +163,21 @@ install -m 700 deploy/server/deploy_hook.sh /opt/yushou/deploy_hook.sh
 - **并发**：deploy job 设 `concurrency: a-machine-deploy`（不取消进行中的部署）；A 机侧 `deploy.sh` 的 `flock` 再兜一层，与手动发布互斥。
 - **失败可见**：`deploy.sh` 自动回滚旧 tag 并返回非 0 → Actions 该 job 标红；完整日志在 Actions 页面与 `/opt/yushou/deploy.log`。
 - **手动兜底不变**：管理员密钥不受 hook 限制，可正常 `deploy.sh <sha>` / `rollback` / `status`。
-- **只更新 A 机**：自动部署会更新 A 机 api + web 容器；**公网静态仍由 HK 提供**，前端有改动时仍需同步 HK（见 `交付物/19_HK公网前端同步正式版_发给小鱼.md`）。
+- **只更新 A 机，公网自动生效**：自动部署更新 A 机 api + web 容器；2026-12-26 13:58 起 HK 静态已收口（HK nginx `/` 与 `/api/` 均反代 A 机 `114.55.73.253`），**前端/后端发版都不再需要 HK 操作**，HK 本地 `/opt/yushou/web` 与 `web.bak.*` 仅作回滚材料保留（见 `交付物/20_HK静态收口反代A机_发给小鱼.md`）。
+
+### 4.2 前端静态缓存与 nginx 配置来源
+
+- **nginx 配置单一来源**：`deploy/server/nginx.conf` 由 `web/Dockerfile` 打进镜像；A 机 compose **不挂载**宿主机 `nginx.conf`（2026-12-26 起移除，宿主机旧 `/opt/yushou/nginx.conf` 仅留作备份）。改 nginx 配置 = 改仓库文件 → 合并 master → 镜像重建 → 自动部署生效，不再需要在 A 机手工改配置（此前宿主机挂载会静默覆盖镜像内配置）。
+- **缓存策略**（`deploy/server/nginx.conf`）：
+
+| 路径 | 响应头 | 原因 |
+|---|---|---|
+| `/index.html`、SPA 深链回落 | `Cache-Control: no-cache, no-store, must-revalidate` | 入口不缓存，发版后首次访问即拿到新入口（引用新 hash 资源） |
+| `/assets/*`（Vite 带内容哈希） | `Cache-Control: public, max-age=31536000, immutable` | 内容变则 URL 变，可一年强缓存 |
+| `/favicon.svg`、`/icons.svg`、图片/字体 | `Cache-Control: public, max-age=86400` | 无 hash 的小文件缓存 1 天 |
+| 文本资源 | `gzip on`（html/css/js/json/svg） | 入口 JS 约 1MB，压缩后约 1/3 |
+
+- 公网入口（HK nginx）直接透传 A 机返回的缓存头；HK `/` 反代后，公网与 A 机返回字节级一致。
 
 ## 5. 回退到旧 jar 模式（应急）
 
@@ -194,7 +208,7 @@ curl -s http://127.0.0.1/api/health
 ## 7. 后续可选项
 
 - ~~A 机自动部署~~：已由 4.1 的 `deploy` job（受限 SSH + hook）实现；systemd timer 方案不再需要。
-- **HK 静态前端收敛**：当前公网静态仍由 HK `yushou-web` 提供，每次前端更新需 HK、A 同步；后续可让 HK nginx 只反代到 A（静态由 A 提供），或把 `web` 镜像化后 HK 侧 `docker pull`。
+- ~~HK 静态前端收敛~~：✅ 已完成（2026-12-26 13:58）：HK nginx `location /` 反代 A 机，公网与 A 机直连 sha256 字节级一致（`b42e8d21…`），HK 不再保存前端文件；回滚：恢复 HK `nginx.conf.bak.20261226-135810` 并 reload。
 - **B 机镜像/数据库变更**：Flyway 迁移仍按数据库约定走 `V*` 脚本 + 提交仓库，不随镜像自动执行。
 
 ## 8. 故障排查

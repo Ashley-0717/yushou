@@ -11,7 +11,7 @@
 
 - CI：`.github/workflows/ci.yml`（PR 到 dev/master 跑 `mvn test` + `npm run build` 并验证镜像构建；合并 master 后推送 `ghcr.io/ashley-0717/yushou-api|yushou-web:<git-sha>`，用内置 `GITHUB_TOKEN`，无需额外 Secrets；若配置了 `ACR_REGISTRY` / `ACR_NAMESPACE` / `ACR_USERNAME` / `ACR_PASSWORD` 四个 Secrets 则同时推阿里云 ACR，未配置自动跳过）
 - 镜像文件：`server/Dockerfile`、`web/Dockerfile`（构建上下文为仓库根目录，`.dockerignore` 已排除 `target/`、`node_modules/`、`.env`）
-- A 机发布：**推送 master 后由 CI `deploy` job 自动执行**（`images` 双推成功后，用 `A_DEPLOY_SSH_KEY` 受限 SSH 触发 A 机 `/opt/yushou/deploy_hook.sh` → `deploy.sh <sha>`；仓库 Variable `A_DEPLOY_ENABLED=false` 可停用；Secrets：`A_DEPLOY_SSH_KEY`/`A_DEPLOY_HOST`/`A_DEPLOY_USER`/`A_DEPLOY_KNOWN_HOSTS`）；手动兜底：`bash /opt/yushou/deploy.sh <master-git-sha>`（拉镜像 → 重建 api → 健康检查 → 重建 web；失败自动回滚旧 tag）、`deploy.sh rollback` / `deploy.sh status`；自动部署只更新 A 机，公网静态在 HK，前端有改动仍需同步 HK
+- A 机发布：**推送 master 后由 CI `deploy` job 自动执行**（`images` 双推成功后，用 `A_DEPLOY_SSH_KEY` 受限 SSH 触发 A 机 `/opt/yushou/deploy_hook.sh` → `deploy.sh <sha>`；仓库 Variable `A_DEPLOY_ENABLED=false` 可停用；Secrets：`A_DEPLOY_SSH_KEY`/`A_DEPLOY_HOST`/`A_DEPLOY_USER`/`A_DEPLOY_KNOWN_HOSTS`）；手动兜底：`bash /opt/yushou/deploy.sh <master-git-sha>`（拉镜像 → 重建 api → 健康检查 → 重建 web；失败自动回滚旧 tag）、`deploy.sh rollback` / `deploy.sh status`；公网经 HK nginx 反代到 A 机（2026-12-26 13:58 静态收口，HK 不再保存前端文件），发版只跟 A 机自动部署；web nginx 配置以 `deploy/server/nginx.conf` 打进镜像为唯一来源（compose 不再挂载宿主机 nginx.conf）
 - A 机 compose（镜像模式）：`deploy/server/docker-compose.yml`，`.env` 中 `IMAGE_TAG` 由 `deploy.sh` 维护；镜像来源由 `.env` 的 `API_IMAGE` / `WEB_IMAGE` 决定（缺省 ghcr，可切 ACR）
 - 详细迁移、自动部署（4.1）、回滚、故障排查见 `docs/CI_CD_与镜像部署说明.md`；自动部署 hook 脚本：`deploy/server/deploy_hook.sh`
 

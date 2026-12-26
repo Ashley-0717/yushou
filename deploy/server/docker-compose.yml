@@ -63,8 +63,7 @@ services:
     restart: unless-stopped
     ports:
       - "80:80"
-    volumes:
-      # 镜像已内置同款 nginx 配置与 dist；保留挂载便于在 A 机临时调整配置而不必重建镜像
-      - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    # 不再挂载宿主机 nginx.conf：镜像内置 deploy/server/nginx.conf 为唯一来源，
+    # 改 nginx 配置随镜像构建 + 自动部署生效，避免宿主机旧文件静默覆盖镜像新配置
     depends_on:
       - api
