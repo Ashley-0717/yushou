@@ -44,8 +44,10 @@ public class AppUser {
     @TableField(typeHandler = JsonbStringTypeHandler.class)
     private String notificationChannels;
 
+    @TableField(typeHandler = JsonbStringTypeHandler.class)
     private String quietHours;
 
+    @TableField(typeHandler = JsonbStringTypeHandler.class)
     private String defaultTemplateIds;
 
     private OffsetDateTime lastLoginAt;

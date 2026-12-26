@@ -275,4 +275,50 @@ class AdminUserProvisionTest {
         assertThat(list.get(0).getDeptId()).isEqualTo(String.valueOf(deptId));
         assertThat(list.get(0).getMemberCount()).isEqualTo(1);
     }
+
+    /**
+     * 回归：调整角色需持久化角色并递增会话版本。
+     * 线上曾因 AppUser 的 quiet_hours / default_template_ids 缺少 JSONB TypeHandler，
+     * updateById 以 varchar 写 jsonb 报 500，角色已写入但 sessionVersion 未递增。
+     */
+    @Test
+    void updateRolesReplacesRolesAndBumpsSessionVersion() {
+        long userId = 2136433688833871873L;
+        long kbAdminRoleId = 1938471029384762005L;
+        AppUser user = new AppUser();
+        user.setId(userId);
+        user.setTenantId(TENANT_ID);
+        user.setName("seren");
+        user.setSessionVersion(0);
+        user.setQuietHours("{\"enabled\":false,\"start\":\"22:00\",\"end\":\"08:00\"}");
+        when(appUserMapper.selectById(userId)).thenReturn(user);
+
+        Role employee = employeeRole();
+        Role kbAdmin = new Role();
+        kbAdmin.setId(kbAdminRoleId);
+        kbAdmin.setTenantId(TENANT_ID);
+        kbAdmin.setCode("KB_ADMIN");
+        when(roleMapper.selectList(any())).thenReturn(List.of(employee, kbAdmin));
+
+        AdminRequests.UserRolesRequest request = new AdminRequests.UserRolesRequest();
+        request.setRoleIds(List.of(String.valueOf(EMPLOYEE_ROLE_ID), String.valueOf(kbAdminRoleId)));
+        request.setVersion(0);
+
+        AdminDtos.UserRoleResult result = service.updateRoles(String.valueOf(userId), request);
+
+        verify(userRoleMapper).delete(any());
+        ArgumentCaptor<UserRole> roleCaptor = ArgumentCaptor.forClass(UserRole.class);
+        verify(userRoleMapper, org.mockito.Mockito.times(2)).insert(roleCaptor.capture());
+        assertThat(roleCaptor.getAllValues()).extracting(UserRole::getRoleId)
+                .containsExactly(EMPLOYEE_ROLE_ID, kbAdminRoleId);
+
+        ArgumentCaptor<AppUser> userCaptor = ArgumentCaptor.forClass(AppUser.class);
+        verify(appUserMapper).updateById(userCaptor.capture());
+        assertThat(userCaptor.getValue().getSessionVersion()).isEqualTo(1);
+        assertThat(userCaptor.getValue().getQuietHours()).isNotBlank();
+
+        assertThat(result.getSessionVersion()).isEqualTo(1);
+        assertThat(result.getRoleCodes()).containsExactly("EMPLOYEE", "KB_ADMIN");
+        verify(audit).record("USER_ROLE_UPDATE", "app_user", String.valueOf(userId));
+    }
 }
