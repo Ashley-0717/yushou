@@ -1,0 +1,12 @@
+# 镜像构建上下文排除项（最外层 . 作为 context）
+.git
+.github
+.gitignore
+**/node_modules
+**/target
+**/dist
+**/*.log
+.env
+.env.*
+!.env.example
+deploy/server/*.bak*

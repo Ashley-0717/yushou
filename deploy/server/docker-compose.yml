@@ -1,11 +1,13 @@
 # A 应用服务器：只跑 api + web，PG/Redis 在 B 数据服务器（121.196.226.27）
+#
+# 镜像模式（ghcr.io）：镜像由 GitHub Actions 构建并推送，tag 为 git 提交 SHA。
+# 日常发布请使用 deploy.sh（刷新 IMAGE_TAG、重建容器、健康检查、失败回滚），不要手工改 IMAGE_TAG 后裸跑 up。
+# 镜像命名默认 ghcr.io/ashley-0717/yushou-api|yushou-web，可用环境变量 API_IMAGE / WEB_IMAGE 覆盖。
 services:
   api:
-    image: eclipse-temurin:21-jre
+    image: ${API_IMAGE:-ghcr.io/ashley-0717/yushou-api}:${IMAGE_TAG:-latest}
     container_name: yushou-api
     restart: unless-stopped
-    working_dir: /app
-    command: java -Xms512m -Xmx1536m -jar app.jar
     environment:
       DB_URL: jdbc:postgresql://${DB_HOST:-121.196.226.27}:5432/yushou
       DB_USERNAME: yushou
@@ -19,17 +21,20 @@ services:
       FEISHU_APP_SECRET: ${FEISHU_APP_SECRET}
       FEISHU_VERIFICATION_TOKEN: ${FEISHU_VERIFICATION_TOKEN:-}
       FEISHU_ENCRYPT_KEY: ${FEISHU_ENCRYPT_KEY:-}
-      FEISHU_REDIRECT_URI: ${FEISHU_REDIRECT_URI:-http://114.55.73.253/api/auth/feishu/callback}
-      # 6.1 飞书业务端口双模式：false/缺省=真实开放平台适配器，true=内存 Mock；FEISHU_CALENDAR_ID 为真实日历写操作所用日历（应用须为协作者）
+      # 6.1 飞书业务端口双模式：false/缺省=真实开放平台适配器，true=内存 Mock；FEISHU_CALENDAR_ID 为真实日历写操作所用日历
       FEISHU_MOCK_ENABLED: ${FEISHU_MOCK_ENABLED:-false}
       FEISHU_CALENDAR_ID: ${FEISHU_CALENDAR_ID:-}
       # 16.1 群聊授权群白名单（逗号分隔 oc_xxx，留空不处理群聊）与机器人 open_id（群 @ 判定）
       FEISHU_AUTHORIZED_GROUP_IDS: ${FEISHU_AUTHORIZED_GROUP_IDS:-}
       FEISHU_BOT_OPEN_ID: ${FEISHU_BOT_OPEN_ID:-}
-      WEB_BASE_URL: ${WEB_BASE_URL:-http://114.55.73.253}
+      # 16.1 Webhook 消费组（Redis Streams）：全局只允许一个实例为 true，避免抢消费
+      FEISHU_WEBHOOK_CONSUMER_ENABLED: ${FEISHU_WEBHOOK_CONSUMER_ENABLED:-false}
+      FEISHU_REDIRECT_URI: ${FEISHU_REDIRECT_URI:-https://yushou.yanlei.fun/api/auth/feishu/callback}
+      WEB_BASE_URL: ${WEB_BASE_URL:-https://yushou.yanlei.fun}
       # 认证开关：生产必须 AUTH_MOCK_ENABLED=false 走真实飞书 OAuth；AUTH_ENFORCE 默认 false 过渡兼容
       AUTH_MOCK_ENABLED: ${AUTH_MOCK_ENABLED:-false}
       AUTH_ENFORCE: ${AUTH_ENFORCE:-false}
+      API_REQUIRE_VERSION: ${API_REQUIRE_VERSION:-false}
       JWT_SECRET: ${JWT_SECRET}
       QWEN_API_KEY: ${QWEN_API_KEY}
       QWEN_BASE_URL: ${QWEN_BASE_URL:-https://dashscope.aliyuncs.com/compatible-mode/v1}
@@ -37,7 +42,7 @@ services:
       # 向量模型（09_数据库设计文档：text-embedding-v4 / 1024 维）
       EMBEDDING_MODEL: ${EMBEDDING_MODEL:-text-embedding-v4}
       EMBEDDING_DIM: ${EMBEDDING_DIM:-1024}
-      # 对象存储：local（默认，兼容未配置 MinIO 的环境）/ minio（B 机 9000，仅白名单机器可访问）
+      # 对象存储：local（默认，落 ./data/files）/ minio（B 机 9000，仅白名单机器可访问）
       STORAGE_TYPE: ${STORAGE_TYPE:-local}
       MINIO_ENDPOINT: ${MINIO_ENDPOINT:-http://121.196.226.27:9000}
       MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY:-yushou-app}
@@ -46,16 +51,17 @@ services:
       MINIO_REGION: ${MINIO_REGION:-us-east-1}
       STORAGE_SIGN_SECRET: ${STORAGE_SIGN_SECRET:-}
     volumes:
-      - ./app.jar:/app/app.jar:ro
+      # local 存储回退目录（STORAGE_TYPE=minio 时不用，保留挂载以兼容回退）
+      - ./data/files:/app/data/files
 
   web:
-    image: nginx:1.27-alpine
+    image: ${WEB_IMAGE:-ghcr.io/ashley-0717/yushou-web}:${IMAGE_TAG:-latest}
     container_name: yushou-web
     restart: unless-stopped
     ports:
       - "80:80"
     volumes:
-      - ./web:/usr/share/nginx/html:ro
+      # 镜像已内置同款 nginx 配置与 dist；保留挂载便于在 A 机临时调整配置而不必重建镜像
       - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro
     depends_on:
       - api
