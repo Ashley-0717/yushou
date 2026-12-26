@@ -40,7 +40,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         "spring.flyway.enabled=false",
         "yushou.feishu.encrypt-key=test-encrypt-key",
         "yushou.feishu.verification-token=test-verification-token",
-        "yushou.feishu.webhook-consumer.enabled=false"})
+        "yushou.feishu.webhook-consumer.enabled=false",
+        "yushou.kb.reindex.enabled=false"})
 @AutoConfigureMockMvc
 class ModuleRoutingSmokeTest {
 

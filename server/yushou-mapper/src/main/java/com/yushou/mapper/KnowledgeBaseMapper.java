@@ -23,6 +23,14 @@ public interface KnowledgeBaseMapper extends BaseMapper<KnowledgeBase> {
             """)
     KnowledgeBase selectActive(@Param("id") long id, @Param("tenantId") long tenantId);
 
+    /** 7.9 重建索引：事务内对知识库行加锁，串行化同一知识库的并发重建请求（防重复创建任务）。 */
+    @Select("""
+            SELECT * FROM knowledge_base
+            WHERE id = #{id} AND tenant_id = #{tenantId} AND deleted_at IS NULL
+            FOR UPDATE
+            """)
+    KnowledgeBase lockActive(@Param("id") long id, @Param("tenantId") long tenantId);
+
     @Select("""
             <script>
             SELECT kb.*
