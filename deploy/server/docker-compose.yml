@@ -1,8 +1,11 @@
 # A 应用服务器：只跑 api + web，PG/Redis 在 B 数据服务器（121.196.226.27）
 #
-# 镜像模式（ghcr.io）：镜像由 GitHub Actions 构建并推送，tag 为 git 提交 SHA。
+# 镜像模式：镜像由 GitHub Actions 构建并推送（ghcr.io 默认 + 阿里云 ACR 可选），tag 为 git 提交 SHA。
 # 日常发布请使用 deploy.sh（刷新 IMAGE_TAG、重建容器、健康检查、失败回滚），不要手工改 IMAGE_TAG 后裸跑 up。
-# 镜像命名默认 ghcr.io/ashley-0717/yushou-api|yushou-web，可用环境变量 API_IMAGE / WEB_IMAGE 覆盖。
+# 镜像命名缺省 ghcr.io/ashley-0717/yushou-api|yushou-web；切 ACR 时在 .env 设置：
+#   API_IMAGE=registry-vpc.cn-hangzhou.aliyuncs.com/<命名空间>/yushou-api
+#   WEB_IMAGE=registry-vpc.cn-hangzhou.aliyuncs.com/<命名空间>/yushou-web
+# （A 机先 docker login 对应域名，详见 docs/CI_CD_与镜像部署说明.md）
 services:
   api:
     image: ${API_IMAGE:-ghcr.io/ashley-0717/yushou-api}:${IMAGE_TAG:-latest}
