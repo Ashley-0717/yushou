@@ -14,4 +14,6 @@ public class MinutesBriefVO {
     /** GENERATING / DRAFT / CONFIRMED */
     private String status;
     private Integer version;
+    /** 生成进度 0~100（GENERATING 状态有效） */
+    private Integer progress;
 }

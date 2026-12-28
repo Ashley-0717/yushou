@@ -20,7 +20,7 @@ import java.time.OffsetDateTime;
 public interface MeetingMinuteMapper extends BaseMapper<MeetingMinute> {
 
     String COLUMNS = """
-            id, tenant_id, meeting_id, status, version, template_id, summary,
+            id, tenant_id, meeting_id, status, version, progress, template_id, summary,
             key_points::text AS key_points, resolutions::text AS resolutions, action_items::text AS action_items,
             confirmed_by, confirmed_by_name, confirmed_at, last_generated_at, created_at, updated_at
             """;
@@ -33,10 +33,11 @@ public interface MeetingMinuteMapper extends BaseMapper<MeetingMinute> {
 
     @Insert("""
             INSERT INTO meeting_minute
-              (id, tenant_id, meeting_id, status, version, template_id, summary, key_points,
+              (id, tenant_id, meeting_id, status, version, progress, template_id, summary, key_points,
                resolutions, action_items, confirmed_by_name, created_at, updated_at)
             VALUES
-              (#{id}, #{tenantId}, #{meetingId}, #{status}, #{version}, #{templateId,jdbcType=BIGINT}, #{summary},
+              (#{id}, #{tenantId}, #{meetingId}, #{status}, #{version}, COALESCE(#{progress,jdbcType=INTEGER}, 0),
+               #{templateId,jdbcType=BIGINT}, #{summary},
                CAST(#{keyPoints} AS jsonb), CAST(#{resolutions} AS jsonb), CAST(#{actionItems} AS jsonb),
                '', now(), now())
             """)
@@ -46,12 +47,22 @@ public interface MeetingMinuteMapper extends BaseMapper<MeetingMinute> {
     @Update("""
             UPDATE meeting_minute
                SET status = 'GENERATING',
+                   progress = 10,
                    template_id = COALESCE(#{templateId,jdbcType=BIGINT}, template_id),
                    updated_at = now()
              WHERE id = #{id} AND tenant_id = #{tenantId}
             """)
     int markGenerating(@Param("id") long id, @Param("tenantId") long tenantId,
                        @Param("templateId") Long templateId);
+
+    /** 10.7 生成中进度回写（仅 GENERATING 状态生效，避免覆盖人工编辑）。 */
+    @Update("""
+            UPDATE meeting_minute
+               SET progress = #{progress}, updated_at = now()
+             WHERE id = #{id} AND tenant_id = #{tenantId} AND status = 'GENERATING'
+            """)
+    int markProgress(@Param("id") long id, @Param("tenantId") long tenantId,
+                     @Param("progress") int progress);
 
     /**
      * 10.7 异步生成完成：写入结构化纪要并 version+1、状态回到 DRAFT（保留原确认信息清空）。
@@ -64,6 +75,7 @@ public interface MeetingMinuteMapper extends BaseMapper<MeetingMinute> {
                    resolutions = CAST(#{resolutions} AS jsonb),
                    action_items = CAST(#{actionItems} AS jsonb),
                    status = 'DRAFT',
+                   progress = 100,
                    confirmed_by = NULL,
                    confirmed_by_name = '',
                    confirmed_at = NULL,
@@ -83,7 +95,7 @@ public interface MeetingMinuteMapper extends BaseMapper<MeetingMinute> {
     /** 10.7 异步生成失败：GENERATING 回退为 DRAFT，允许重新发起生成。 */
     @Update("""
             UPDATE meeting_minute
-               SET status = 'DRAFT', updated_at = now()
+               SET status = 'DRAFT', progress = 0, updated_at = now()
              WHERE id = #{id} AND tenant_id = #{tenantId} AND status = 'GENERATING'
             """)
     int resetGenerating(@Param("id") long id, @Param("tenantId") long tenantId);
@@ -113,6 +125,7 @@ public interface MeetingMinuteMapper extends BaseMapper<MeetingMinute> {
                    resolutions = CAST(#{resolutions} AS jsonb),
                    action_items = CAST(#{actionItems} AS jsonb),
                    status = #{status},
+                   progress = 100,
                    confirmed_by = #{confirmedBy,jdbcType=BIGINT},
                    confirmed_by_name = #{confirmedByName},
                    confirmed_at = #{confirmedAt,jdbcType=TIMESTAMP},

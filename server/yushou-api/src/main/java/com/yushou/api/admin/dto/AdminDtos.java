@@ -24,6 +24,8 @@ public final class AdminDtos {
         private String status;
         private String feishuTenantKey;
         private Integer userCount;
+        /** 乐观锁版本：更新租户（PUT /api/admin/tenants/{tenantId}）时原样回传 */
+        private Integer version;
         private String createdAt;
     }
 

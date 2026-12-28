@@ -2,9 +2,11 @@ package com.yushou.api.modules.meeting.service.impl;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.yushou.api.llm.asr.QwenAsrClient;
 import com.yushou.api.modules.feishu.port.FeishuMinutesPort;
 import com.yushou.api.modules.feishu.port.FeishuMinutesPort.Paragraph;
 import com.yushou.api.modules.feishu.port.FeishuMinutesPort.Transcript;
+import com.yushou.api.storage.service.FileService;
 import com.yushou.api.task.service.TaskSceneHandler;
 import com.yushou.common.api.ErrorCode;
 import com.yushou.common.exception.BizException;
@@ -21,10 +23,13 @@ import org.mockito.ArgumentCaptor;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.IntConsumer;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
@@ -49,6 +54,8 @@ class MeetingTranscriptionHandlerTest {
     private TranscriptSegmentMapper segmentMapper;
     private ObjectMapper objectMapper;
     private FeishuMinutesPort feishuMinutesPort;
+    private QwenAsrClient qwenAsrClient;
+    private FileService fileService;
     private MeetingTranscriptionHandler handler;
 
     @BeforeEach
@@ -58,8 +65,10 @@ class MeetingTranscriptionHandlerTest {
         segmentMapper = mock(TranscriptSegmentMapper.class);
         objectMapper = new ObjectMapper();
         feishuMinutesPort = mock(FeishuMinutesPort.class);
+        qwenAsrClient = mock(QwenAsrClient.class);
+        fileService = mock(FileService.class);
         handler = new MeetingTranscriptionHandler(meetingMapper, transcriptionMapper, segmentMapper,
-                objectMapper, feishuMinutesPort);
+                objectMapper, feishuMinutesPort, qwenAsrClient, fileService);
     }
 
     private TaskSceneHandler.Context context(String source) {
@@ -108,9 +117,57 @@ class MeetingTranscriptionHandlerTest {
     }
 
     @Test
-    void uploadSourceFailsWithC0301AndWritesFailedReason() throws Exception {
+    void uploadSourceTranscribesThroughAsrAndPersistsSegments() throws Exception {
         when(meetingMapper.selectActive(MEETING_ID, TENANT_ID)).thenReturn(meeting());
-        when(transcriptionMapper.selectById(TRANSCRIPTION_ID)).thenReturn(transcription("UPLOAD", "PENDING"));
+        MeetingTranscription tr = transcription("UPLOAD", "PENDING");
+        tr.setFileId(5001L);
+        when(transcriptionMapper.selectById(TRANSCRIPTION_ID)).thenReturn(tr);
+        when(fileService.createTaskDownloadUrl(TENANT_ID, 5001L)).thenReturn("https://cdn.example.com/a.m4a");
+        when(qwenAsrClient.transcribe(eq("https://cdn.example.com/a.m4a"), eq("auto"), anyList(), any()))
+                .thenAnswer(invocation -> {
+                    IntConsumer callback = invocation.getArgument(3);
+                    callback.accept(30);
+                    callback.accept(60);
+                    return new QwenAsrClient.AsrTranscript("大家好。开始评审。", List.of(
+                            new QwenAsrClient.AsrSentence(0L, 1500L, "大家好。", "0"),
+                            new QwenAsrClient.AsrSentence(1500L, 3200L, "开始评审。", "1")), 3200L);
+                });
+
+        TaskSceneHandler.Result result = handler.handle(context("UPLOAD"));
+
+        verify(qwenAsrClient).transcribe(eq("https://cdn.example.com/a.m4a"), eq("auto"), eq(List.of("发布窗口", "验收标准")), any());
+        verify(transcriptionMapper).markProcessing(TRANSCRIPTION_ID, TENANT_ID, 10);
+        verify(transcriptionMapper).markProcessing(TRANSCRIPTION_ID, TENANT_ID, 30);
+        verify(transcriptionMapper).markProcessing(TRANSCRIPTION_ID, TENANT_ID, 60);
+        ArgumentCaptor<TranscriptSegment> captor = ArgumentCaptor.forClass(TranscriptSegment.class);
+        verify(segmentMapper, times(2)).insertSegment(captor.capture());
+        List<TranscriptSegment> segments = captor.getAllValues();
+        assertThat(segments).extracting(TranscriptSegment::getSeq).containsExactly(1, 2);
+        assertThat(segments.get(0)).extracting(TranscriptSegment::getSpeakerId, TranscriptSegment::getSpeakerName,
+                        TranscriptSegment::getStartMs, TranscriptSegment::getEndMs, TranscriptSegment::getText)
+                .containsExactly("speaker_1", "说话人 1", 0L, 1500L, "大家好。");
+        assertThat(segments.get(1)).extracting(TranscriptSegment::getSpeakerId, TranscriptSegment::getSpeakerName,
+                        TranscriptSegment::getStartMs, TranscriptSegment::getEndMs, TranscriptSegment::getText)
+                .containsExactly("speaker_2", "说话人 2", 1500L, 3200L, "开始评审。");
+        ArgumentCaptor<String> speakersCaptor = ArgumentCaptor.forClass(String.class);
+        verify(transcriptionMapper).markCompleted(eq(TRANSCRIPTION_ID), eq(TENANT_ID), eq("zh"),
+                eq(3200L), speakersCaptor.capture());
+        assertThat(speakersCaptor.getValue()).contains("说话人 1").contains("说话人 2");
+        verify(meetingMapper).updateStatus(MEETING_ID, TENANT_ID, "TRANSCRIBED", "{}");
+        assertThat(result.summary()).contains("录音上传");
+        assertThat(result.outputRefs()).containsEntry("segmentCount", 2).containsEntry("durationMs", 3200L);
+        verify(feishuMinutesPort, never()).getTranscript(anyString());
+    }
+
+    @Test
+    void uploadSourceAsrFailureMarksFailedWithC0301() throws Exception {
+        when(meetingMapper.selectActive(MEETING_ID, TENANT_ID)).thenReturn(meeting());
+        MeetingTranscription tr = transcription("UPLOAD", "PENDING");
+        tr.setFileId(5001L);
+        when(transcriptionMapper.selectById(TRANSCRIPTION_ID)).thenReturn(tr);
+        when(fileService.createTaskDownloadUrl(TENANT_ID, 5001L)).thenReturn("https://cdn.example.com/a.m4a");
+        when(qwenAsrClient.transcribe(anyString(), anyString(), anyList(), any()))
+                .thenThrow(new BizException(ErrorCode.ASR_FAILED, "dashscope asr task FAILED: audio decode error"));
 
         assertThatThrownBy(() -> handler.handle(context("UPLOAD")))
                 .isInstanceOfSatisfying(BizException.class, e -> {
@@ -118,15 +175,13 @@ class MeetingTranscriptionHandlerTest {
                     assertThat(e.getUserTip()).isEqualTo(ErrorCode.ASR_FAILED.getUserTip());
                 });
 
-        verify(transcriptionMapper).markProcessing(TRANSCRIPTION_ID, TENANT_ID, 30);
-        verify(feishuMinutesPort, never()).getTranscript(anyString());
         verify(segmentMapper, never()).insertSegment(any());
         verify(transcriptionMapper, never()).markCompleted(anyLong(), anyLong(), anyString(), anyLong(), anyString());
         ArgumentCaptor<String> failedCaptor = ArgumentCaptor.forClass(String.class);
         verify(transcriptionMapper).markFailed(eq(TRANSCRIPTION_ID), eq(TENANT_ID), failedCaptor.capture());
         JsonNode failed = objectMapper.readTree(failedCaptor.getValue());
         assertThat(failed.path("errorCode").asText()).isEqualTo("C0301");
-        assertThat(failed.path("errorMessage").asText()).contains("ASR");
+        assertThat(failed.path("errorMessage").asText().toLowerCase()).contains("asr").contains("audio decode error");
         assertThat(failed.path("userTip").asText()).isEqualTo(ErrorCode.ASR_FAILED.getUserTip());
         verify(meetingMapper).updateStatus(eq(MEETING_ID), eq(TENANT_ID), eq("FAILED"), anyString());
     }

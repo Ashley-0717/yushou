@@ -29,19 +29,53 @@ const meetingId = ref('')
 const meetingList = ref<any[]>([])
 const selectedMeetingId = ref('')
 const audioFileId = ref('')
+const audioFileName = ref('')
+const uploadingAudio = ref(false)
+const uploadPercent = ref(0)
 const showGuide = ref(false)
 const transcript = ref<any>(null)
+const transcriptProgress = ref(0)
 const minutes = ref<any>(null)
+const minutesGenerating = ref(false)
+const minutesProgress = ref(0)
 const versions = ref<any[]>([])
 const currentUserId = ref('')
 const currentUserName = ref('')
 const participants = ref<any[]>([])
 
+const MAX_AUDIO_BYTES = 200 * 1024 * 1024
+let transcriptTimer: number | null = null
+let minutesTimer: number | null = null
+
+/** 正在语音转写（轮询进度条） */
+const transcribing = computed(() => {
+  const st = transcript.value?.status
+  return st === 'PENDING' || st === 'PROCESSING'
+})
+const transcriptPercent = computed(() =>
+  transcribing.value ? Math.max(5, Math.min(99, transcriptProgress.value || 0)) : 100,
+)
+const transcribeFailed = computed(() => transcript.value?.status === 'FAILED')
+const transcribeError = computed(() => {
+  const reason = transcript.value?.failedReason
+  return reason?.userTip || reason?.errorMessage || ''
+})
+const minutesPercent = computed(() =>
+  minutesGenerating.value ? Math.max(8, Math.min(99, minutesProgress.value || 0)) : 100,
+)
+
 const transcripts = ref<Array<{ time: string; speaker: string; color: string; text: string }>>([])
 const todos = ref<Array<{ item: string; owner: string; due: string }>>([])
 const summaryText = ref('')
-const keyPoints = ref<string[]>([])
+const keyPointsText = ref('')
+const keyPoints = computed(() =>
+  keyPointsText.value
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean),
+)
 const minutesLoaded = ref(false)
+const savingMinutes = ref(false)
 
 const recipientIds = computed(() => {
   const ids = participants.value
@@ -93,10 +127,106 @@ async function loadMeetings() {
   }
 }
 
+function stopTranscriptPolling() {
+  if (transcriptTimer !== null) {
+    window.clearInterval(transcriptTimer)
+    transcriptTimer = null
+  }
+}
+
+function startTranscriptPolling() {
+  if (transcriptTimer !== null) return
+  transcriptTimer = window.setInterval(async () => {
+    if (!meetingId.value) {
+      stopTranscriptPolling()
+      return
+    }
+    await loadTranscript(true)
+    if (!transcribing.value) stopTranscriptPolling()
+  }, 2000)
+}
+
+function stopMinutesPolling() {
+  if (minutesTimer !== null) {
+    window.clearInterval(minutesTimer)
+    minutesTimer = null
+  }
+}
+
+function startMinutesPolling() {
+  if (minutesTimer !== null) return
+  minutesTimer = window.setInterval(async () => {
+    if (!meetingId.value) {
+      stopMinutesPolling()
+      return
+    }
+    await loadMinutes()
+    if (!minutesGenerating.value) stopMinutesPolling()
+  }, 2000)
+}
+
+/** 选择录音文件后立即上传（POST /api/files, bizType=MEETING_AUDIO），拿到 fileId */
+async function onAudioChange(e: Event) {
+  const input = e.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (!file) return
+  const name = (file.name || '').toLowerCase()
+  const supportedExt = /\.(m4a|mp3|wav)$/.test(name)
+  const supportedMime = String(file.type || '').toLowerCase().startsWith('audio/')
+  if (!supportedExt && !supportedMime) {
+    toast(t('mt.audioUnsupported'))
+    return
+  }
+  if (file.size > MAX_AUDIO_BYTES) {
+    toast(t('mt.audioTooLarge'))
+    return
+  }
+  await uploadAudio(file)
+}
+
+async function uploadAudio(file: File): Promise<boolean> {
+  audioFileName.value = file.name || ''
+  audioFileId.value = ''
+  uploadingAudio.value = true
+  uploadPercent.value = 0
+  try {
+    const form = new FormData()
+    form.append('file', file)
+    form.append('bizType', 'MEETING_AUDIO')
+    const meta = await api.upload('/files', form, true, (percent) => {
+      uploadPercent.value = percent
+    })
+    const fileId = String(meta?.fileId || '')
+    if (!fileId) {
+      toast(t('mt.audioUploadFailed'))
+      audioFileName.value = ''
+      return false
+    }
+    audioFileId.value = fileId
+    uploadPercent.value = 100
+    return true
+  } catch {
+    audioFileName.value = ''
+    return false
+  } finally {
+    uploadingAudio.value = false
+  }
+}
+
+function clearAudio() {
+  if (uploadingAudio.value) return
+  audioFileName.value = ''
+  audioFileId.value = ''
+  uploadPercent.value = 0
+}
+
 /** 会议详情 */
 async function loadDetail(id?: string) {
   const target = id || selectedMeetingId.value || meetingId.value
   if (!target) return toast(t('mt.selectMeetingFirst'))
+  stopTranscriptPolling()
+  stopMinutesPolling()
   try {
     const d = await api.get(`/meetings/${target}`)
     meetingId.value = String(d.meetingId || target)
@@ -105,11 +235,14 @@ async function loadDetail(id?: string) {
     form.value.remark = d.agenda || ''
     participants.value = Array.isArray(d.participants) ? d.participants : []
     transcript.value = null
+    transcriptProgress.value = 0
     transcripts.value = []
     minutes.value = null
+    minutesGenerating.value = false
+    minutesProgress.value = 0
     minutesLoaded.value = false
     summaryText.value = ''
-    keyPoints.value = []
+    keyPointsText.value = ''
     todos.value = []
     toast(t('mt.detailLoaded', { title: d.title || target }))
     await loadTranscript()
@@ -118,9 +251,10 @@ async function loadDetail(id?: string) {
   }
 }
 
-/** 创建会议，填写录音文件 ID 时同时发起转写 */
+/** 创建会议，已选择录音文件时同时发起转写 */
 async function startFlow() {
   if (loading.value) return
+  if (uploadingAudio.value) return toast(t('mt.audioUploading', { percent: uploadPercent.value }))
   if (!form.value.title.trim()) return toast(t('mt.titleRequired'))
   if (!form.value.time) return toast(t('mt.timeRequired'))
   loading.value = true
@@ -148,21 +282,26 @@ async function startFlow() {
       )
       const trId = tr?.taskId || tr?.transcriptionId
       toast(t('mt.transcriptionAccepted', { suffix: trId ? t('common.withId', { id: trId }) : '' }))
+      transcript.value = { status: 'PENDING', progress: 5 }
+      transcriptProgress.value = 5
+      startTranscriptPolling()
     }
   } catch {
     /* 转写发起失败不阻断进入下一步，错误提示由拦截器给出 */
   }
   await loadTranscript()
+  if (transcribing.value) startTranscriptPolling()
   go(2)
   loading.value = false
 }
 
-/** 查询转写结果 */
-async function loadTranscript() {
+/** 查询转写结果（silent=true 时用于轮询，不覆盖已有结果） */
+async function loadTranscript(silent = false) {
   if (!meetingId.value) return
   try {
     const d = await api.get(`/meetings/${meetingId.value}/transcript`)
     transcript.value = d
+    transcriptProgress.value = Number(d?.progress || 0)
     const segs = d?.segments || []
     if (segs.length) {
       const palette = ['#2563eb', '#16a34a', '#d97706', '#7c3aed']
@@ -175,9 +314,16 @@ async function loadTranscript() {
     } else {
       transcripts.value = []
     }
+    if (d?.status === 'PENDING' || d?.status === 'PROCESSING') {
+      startTranscriptPolling()
+    } else {
+      stopTranscriptPolling()
+    }
   } catch {
+    if (silent) return
     transcript.value = null
     transcripts.value = []
+    stopTranscriptPolling()
   }
 }
 
@@ -200,10 +346,25 @@ async function correctSpeakers() {
   }
 }
 
-/** 生成纪要 */
+/** 下一步：转写完成则触发生成纪要；暂不可生成时仍可进入手动填写纪要 */
+async function goMinutesStep() {
+  if (!meetingId.value) return toast(t('mt.createOrSelect'))
+  if (canGenerateMinutes.value) {
+    await generateMinutes()
+    return
+  }
+  await loadMinutes()
+  go(3)
+}
+
+/** 生成纪要（异步任务 + 进度条轮询） */
 async function generateMinutes() {
   if (!meetingId.value) return toast(t('mt.createOrSelect'))
   if (!canGenerateMinutes.value) return toast(t('mt.transcriptNotComplete'))
+  if (minutesGenerating.value) {
+    go(3)
+    return
+  }
   try {
     const task = await api.post(`/meetings/${meetingId.value}/minutes`, { instruction: '生成结构化纪要' }, true)
     toast(t('mt.minutesAccepted', { suffix: task?.taskId ? t('common.withId', { id: task.taskId }) : '' }))
@@ -211,61 +372,99 @@ async function generateMinutes() {
     /* 未完成转写时后端返回 409/A0430（带明确 userTip），拦截器已提示；失败不跳步（BUG-R17-001） */
     return
   }
-  await loadMinutes()
+  minutesGenerating.value = true
+  minutesProgress.value = 10
   go(3)
+  startMinutesPolling()
 }
 
-/** 查询当前纪要 */
+function applyMinutes(d: any) {
+  minutes.value = d
+  summaryText.value = d?.summary || ''
+  keyPointsText.value = Array.isArray(d?.keyPoints) ? d.keyPoints.join('\n') : ''
+  todos.value = Array.isArray(d?.actionItems)
+    ? d.actionItems.map((it: any) => ({
+      item: it.title || t('mt.unnamedTodo'),
+      owner: it.ownerName || t('mt.unassigned'),
+      due: it.dueTime || t('cal.tbd'),
+    }))
+    : []
+  minutesLoaded.value = Boolean(
+    summaryText.value || keyPoints.value.length || todos.value.length || Number(d?.version || 0) > 0,
+  )
+}
+
+/** 查询当前纪要（GENERATING 时刷新进度并继续轮询） */
 async function loadMinutes() {
   if (!meetingId.value) return
   try {
     const d = await api.get(`/meetings/${meetingId.value}/minutes`)
-    minutes.value = d
     if (!d || d?.status === 'NONE') {
+      minutes.value = d || null
+      minutesGenerating.value = false
+      minutesProgress.value = 0
       summaryText.value = ''
-      keyPoints.value = []
+      keyPointsText.value = ''
       todos.value = []
       minutesLoaded.value = false
+      stopMinutesPolling()
       return
     }
-    summaryText.value = d.summary || ''
-    keyPoints.value = Array.isArray(d.keyPoints) ? d.keyPoints.map((k: string, i: number) => `${i + 1}. ${k}`) : []
-    todos.value = Array.isArray(d.actionItems)
-      ? d.actionItems.map((it: any) => ({
-        item: it.title || t('mt.unnamedTodo'),
-        owner: it.ownerName || t('mt.unassigned'),
-        due: it.dueTime || t('cal.tbd'),
-      }))
-      : []
-    minutesLoaded.value = Boolean(summaryText.value || keyPoints.value.length || todos.value.length)
+    if (d?.status === 'GENERATING') {
+      minutes.value = d
+      minutesGenerating.value = true
+      minutesProgress.value = Number(d?.progress || 0)
+      startMinutesPolling()
+      return
+    }
+    const wasGenerating = minutesGenerating.value
+    minutesGenerating.value = false
+    minutesProgress.value = 100
+    stopMinutesPolling()
+    applyMinutes(d)
+    if (wasGenerating && (d?.summary || (d?.keyPoints?.length ?? 0) > 0)) {
+      toast(t('mt.minutesGenerateDone'))
+    }
   } catch {
     /* 错误提示由请求拦截器统一给出 */
   }
 }
 
-/** 保存纪要修改 */
-async function saveMinutes() {
-  if (!meetingId.value) return toast(t('mt.createOrSelect'))
-  await loadMinutes()
-  if (!minutes.value?.version) return toast(t('mt.noMinutesToSave'))
+/** 保存纪要修改；尚无纪要时由后端创建第一版，支持手动填写后直接分发 */
+async function saveMinutes(silent = false): Promise<boolean> {
+  if (!meetingId.value) {
+    if (!silent) toast(t('mt.createOrSelect'))
+    return false
+  }
+  if (savingMinutes.value) return false
+  savingMinutes.value = true
   try {
+    const hasMinute = minutes.value && minutes.value.status && minutes.value.status !== 'NONE'
+    const version = hasMinute ? Number(minutes.value.version || 0) : 0
     const d = await api.put(
       `/meetings/${meetingId.value}/minutes`,
-      { version: minutes.value.version, summary: summaryText.value },
+      { version, summary: summaryText.value, keyPoints: keyPoints.value },
       true,
     )
-    minutes.value = d
-    toast(t('mt.minutesSaved', { version: d?.version ?? minutes.value.version }))
+    applyMinutes(d)
+    minutesLoaded.value = true
+    if (!silent) toast(t('mt.minutesSaved', { version: d?.version ?? version + 1 }))
+    return true
   } catch {
     /* 错误提示由请求拦截器统一给出 */
+    return false
+  } finally {
+    savingMinutes.value = false
   }
 }
 
-/** 查询纪要版本记录并进入分发步骤 */
+/** 查询纪要版本记录并进入分发步骤；尚无纪要时先自动保存当前手动填写内容 */
 async function loadVersions() {
   if (!meetingId.value) return toast(t('mt.createOrSelect'))
-  await loadMinutes()
-  // BUG-R12-001：无纪要版本时不得进入分发步骤
+  if (!minutes.value?.version) {
+    const ok = await saveMinutes(true)
+    if (!ok) return
+  }
   if (!minutes.value?.version) return toast(t('mt.noMinutesToSend'))
   try {
     const d = await api.get(`/meetings/${meetingId.value}/minutes/versions`, { pageSize: 20 })
@@ -329,7 +528,7 @@ function fillExample() {
   form.value.title = t('mt.sampleTitle')
   form.value.time = tomorrowAt14()
   form.value.remark = t('mt.sampleRemark')
-  audioFileId.value = ''
+  clearAudio()
   step.value = 1
   showGuide.value = false
   toast(t('mt.sampleFilled'))
@@ -349,7 +548,11 @@ onMounted(async () => {
   }
 })
 
-onBeforeUnmount(() => window.removeEventListener('keydown', onGuideKey))
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', onGuideKey)
+  stopTranscriptPolling()
+  stopMinutesPolling()
+})
 </script>
 
 <template>
@@ -375,11 +578,22 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onGuideKey))
         </div>
         <div class="form-item">
           <div class="label-line">
-            <label>{{ t('mt.audioFileId') }}</label>
+            <label>{{ t('mt.audioFile') }}</label>
             <button type="button" class="link-inline" @click="showGuide = true">{{ t('mt.howToGet') }}</button>
           </div>
-          <input v-model="audioFileId" :placeholder="t('mt.audioPh')" />
-          <div class="field-hint">{{ t('mt.audioHint') }}</div>
+          <input type="file" accept=".m4a,.mp3,.wav,audio/*" :disabled="uploadingAudio" @change="onAudioChange" />
+          <div v-if="uploadingAudio" class="prog-box" style="margin-top: 8px">
+            <div class="progress">
+              <div class="progress-fill" :style="{ width: uploadPercent + '%' }"></div>
+            </div>
+            <div class="prog-text">{{ t('mt.audioUploading', { percent: uploadPercent }) }}</div>
+          </div>
+          <div v-else-if="audioFileName" class="audio-picked">
+            <span>🎵 {{ audioFileName }}</span>
+            <span v-if="audioFileId" class="audio-ready">✓ {{ t('mt.audioReady') }}</span>
+            <button type="button" class="link-inline" @click="clearAudio">{{ t('mt.removeAudio') }}</button>
+          </div>
+          <div class="field-hint">{{ t('mt.uploadHint') }}</div>
         </div>
       </div>
 
@@ -389,7 +603,6 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onGuideKey))
           :key="s.n"
           class="wiz-step"
           :class="stepClass(s.n)"
-          @click="go(s.n)"
         >
           <div class="lbl">{{ t(s.labelKey) }}</div>
         </div>
@@ -412,7 +625,11 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onGuideKey))
           <input v-model="form.remark" :placeholder="t('mt.agendaPh')" />
         </div>
         <div v-if="canManage" style="display: flex; justify-content: flex-end; margin-top: 18px">
-          <button class="btn btn-primary" :disabled="loading" @click="startFlow">
+          <button
+            class="btn btn-primary"
+            :disabled="loading || uploadingAudio"
+            @click="startFlow"
+          >
             {{ loading ? t('common.creating') : audioFileId.trim() ? t('mt.createAndTranscribe') : t('mt.createMeetingGo') }}
           </button>
         </div>
@@ -426,16 +643,29 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onGuideKey))
             {{ t('mt.segmentCount', { count: transcripts.length }) }}
           </span>
           <div style="flex: 1"></div>
-          <button class="btn btn-ghost btn-sm" @click="loadTranscript">{{ t('mt.refreshTranscript') }}</button>
+          <button class="btn btn-ghost btn-sm" @click="loadTranscript()">{{ t('mt.refreshTranscript') }}</button>
           <button v-if="canManage" class="btn btn-ghost btn-sm" @click="correctSpeakers">{{ t('mt.correctSpeakers') }}</button>
         </div>
-        <div v-if="!transcripts.length" class="empty-hint" style="padding: 28px 0; text-align: center">
+        <div v-if="transcribing" class="gen-progress">
+          <div class="prog-head">
+            <span>{{ t('mt.transcribing') }}</span>
+            <b>{{ transcriptPercent }}%</b>
+          </div>
+          <div class="progress">
+            <div class="progress-fill" :style="{ width: transcriptPercent + '%' }"></div>
+          </div>
+          <div class="prog-hint">{{ t('mt.transcribingHint') }}</div>
+        </div>
+        <div v-else-if="transcribeFailed" class="gen-error">
+          {{ t('mt.transcribeFailed', { reason: transcribeError || '—' }) }}
+        </div>
+        <div v-if="!transcripts.length && !transcribing && !transcribeFailed" class="empty-hint" style="padding: 28px 0; text-align: center">
           {{ t('mt.noTranscript') }}
           <div style="margin-top: 8px">
             <button type="button" class="link-inline" @click="showGuide = true">{{ t('mt.viewGuide') }}</button>
           </div>
         </div>
-        <div v-else class="card" style="padding: 6px 16px; max-height: 280px; overflow-y: auto">
+        <div v-if="transcripts.length" class="card" style="padding: 6px 16px; max-height: 280px; overflow-y: auto">
           <div v-for="seg in transcripts" :key="`${seg.time}-${seg.speaker}-${seg.text.slice(0, 8)}`" class="seg">
             <div class="seg-time">{{ seg.time }}</div>
             <div class="seg-speaker" :style="{ color: seg.color }">{{ seg.speaker }}</div>
@@ -444,27 +674,44 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onGuideKey))
         </div>
         <div style="display: flex; justify-content: flex-end; margin-top: 16px; gap: 8px">
           <button class="btn btn-ghost" @click="go(1)">{{ t('mt.prevStep') }}</button>
-          <span v-if="!canGenerateMinutes" style="font-size:calc(12px * var(--fs, 1)); color: var(--text-3); align-self: center">{{ t('mt.transcriptIncompleteHint') }}</span>
-          <button v-if="canManage" class="btn btn-primary" :disabled="!canGenerateMinutes" @click="generateMinutes">{{ t('mt.generateGo') }}</button>
+          <span v-if="!canGenerateMinutes && !transcribing" style="font-size:calc(12px * var(--fs, 1)); color: var(--text-3); align-self: center">{{ t('mt.transcriptIncompleteHint') }}</span>
+          <button v-if="canManage" class="btn btn-primary" @click="goMinutesStep">{{ canGenerateMinutes ? t('mt.generateGo') : t('mt.nextStep') }}</button>
         </div>
       </div>
 
       <!-- Step 3 -->
       <div v-else-if="step === 3">
-        <div v-if="!minutesLoaded" class="empty-hint" style="padding: 28px 0; text-align: center">
-          {{ t('mt.noMinutes') }}
+        <div v-if="minutesGenerating" class="gen-progress" style="margin: 6px 0 16px">
+          <div class="prog-head">
+            <span>{{ t('mt.minutesGenerating') }}</span>
+            <b>{{ minutesPercent }}%</b>
+          </div>
+          <div class="progress">
+            <div class="progress-fill" :style="{ width: minutesPercent + '%' }"></div>
+          </div>
+          <div class="prog-hint">{{ t('mt.minutesGeneratingHint') }}</div>
         </div>
         <template v-else>
+          <div v-if="!minutesLoaded" class="empty-hint" style="padding: 6px 0 14px; text-align: left">
+            {{ t('mt.noMinutesManual') }}
+          </div>
           <div class="minutes-section">
             <h4>{{ t('mt.summaryTitle') }}</h4>
-            <div class="minutes-text">{{ summaryText || t('mt.noSummary') }}</div>
+            <textarea
+              v-model="summaryText"
+              class="chat-input"
+              style="width: 100%; min-height: 84px; padding: 8px 10px"
+              :placeholder="t('mt.summaryPh')"
+            ></textarea>
           </div>
           <div class="minutes-section">
             <h4>{{ t('mt.keyPointsTitle') }}</h4>
-            <div v-if="!keyPoints.length" class="empty-hint">{{ t('mt.noKeyPoints') }}</div>
-            <div class="minutes-text">
-              <div v-for="(k, i) in keyPoints" :key="i">{{ k }}</div>
-            </div>
+            <textarea
+              v-model="keyPointsText"
+              class="chat-input"
+              style="width: 100%; min-height: 82px; padding: 8px 10px"
+              :placeholder="t('mt.keyPointsPh')"
+            ></textarea>
           </div>
           <div class="minutes-section">
             <h4>{{ t('mt.actionItemsTitle') }}</h4>
@@ -488,10 +735,13 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onGuideKey))
           </div>
         </template>
         <div style="display: flex; justify-content: flex-end; margin-top: 16px; gap: 8px">
-          <button class="btn btn-ghost btn-sm" @click="loadMinutes">{{ t('mt.refreshMinutes') }}</button>
-          <button v-if="canManage" class="btn btn-ghost btn-sm" @click="saveMinutes">{{ t('mt.saveMinutes') }}</button>
-          <button class="btn btn-ghost" @click="go(2)">{{ t('mt.prevStep') }}</button>
-          <button v-if="canManage" class="btn btn-primary" :disabled="!minutes?.version" @click="loadVersions">{{ t('mt.confirmDistributeGo') }}</button>
+          <template v-if="!minutesGenerating">
+            <button class="btn btn-ghost btn-sm" @click="loadMinutes()">{{ t('mt.refreshMinutes') }}</button>
+            <button v-if="canManage" class="btn btn-ghost btn-sm" :disabled="savingMinutes" @click="saveMinutes(false)">{{ savingMinutes ? t('common.saving') : t('mt.saveMinutes') }}</button>
+            <button class="btn btn-ghost" @click="go(2)">{{ t('mt.prevStep') }}</button>
+            <button v-if="canManage" class="btn btn-primary" :disabled="savingMinutes" @click="loadVersions">{{ t('mt.confirmDistributeGo') }}</button>
+          </template>
+          <button v-else class="btn btn-ghost" @click="go(2)">{{ t('mt.prevStep') }}</button>
         </div>
       </div>
 
@@ -567,23 +817,12 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onGuideKey))
 
           <section class="guide-sec">
             <h4>{{ t('mt.guideSec3') }}</h4>
-            <p v-html="t('mt.guideFileIdHtml')"></p>
-            <pre class="guide-code">POST /api/files
-Authorization: Bearer &lt;{{ t('mt.guideCodeToken') }}&gt;
-Idempotency-Key: &lt;随机UUID&gt;
-Content-Type: multipart/form-data
-
-file=@{{ t('mt.guideCodeFile') }}
-bizType=MEETING_AUDIO</pre>
-            <p v-html="t('mt.guideValidateHtml')"></p>
-            <div class="guide-warn">
-              <div class="warn-title">{{ t('mt.warnTitle') }}</div>
-              <ul>
-                <li v-html="t('mt.warn1Html')"></li>
-                <li v-html="t('mt.warn2Html')"></li>
-                <li v-html="t('mt.warn3Html')"></li>
-              </ul>
-            </div>
+            <p>{{ t('mt.guideUploadText') }}</p>
+            <ul class="guide-bullets">
+              <li v-html="t('mt.guideUpload1')"></li>
+              <li v-html="t('mt.guideUpload2')"></li>
+              <li v-html="t('mt.guideUpload3')"></li>
+            </ul>
           </section>
         </div>
         <div class="guide-actions">
@@ -605,6 +844,17 @@ bizType=MEETING_AUDIO</pre>
 .link-inline{border:0;background:none;padding:0;color:var(--primary);font-size:calc(12px * var(--fs, 1));cursor:pointer;font-family:inherit}
 .link-inline:hover{text-decoration:underline}
 .field-hint{font-size:calc(11.5px * var(--fs, 1));color:var(--text-3);line-height:calc(1.5 * var(--lh, 1));margin-top:5px}
+.progress{height:8px;border-radius:999px;background:var(--bg);border:1px solid var(--border);overflow:hidden}
+.progress-fill{height:100%;border-radius:999px;background:linear-gradient(90deg,var(--primary),#60a5fa);transition:width .45s ease}
+.prog-box{width:100%}
+.prog-text{font-size:calc(12px * var(--fs, 1));color:var(--text-3);margin-top:6px}
+.gen-progress{background:var(--bg);border:1px solid var(--border);border-radius:10px;padding:14px 16px;margin-bottom:14px}
+.prog-head{display:flex;justify-content:space-between;align-items:center;gap:12px;font-size:calc(13px * var(--fs, 1));color:var(--text);margin-bottom:10px}
+.prog-hint{font-size:calc(12px * var(--fs, 1));color:var(--text-3);margin-top:8px;line-height:calc(1.6 * var(--lh, 1))}
+.gen-error{background:var(--orange-bg);border:1px solid #fde68a;color:var(--text-2);border-radius:8px;padding:10px 12px;font-size:calc(12.5px * var(--fs, 1));margin-bottom:12px}
+.audio-picked{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:6px;font-size:calc(12.5px * var(--fs, 1));color:var(--text-2)}
+.audio-ready{color:var(--primary);font-size:calc(12px * var(--fs, 1))}
+.guide-bullets{margin:0;padding-left:18px;font-size:calc(12.5px * var(--fs, 1));color:var(--text-2);line-height:calc(1.8 * var(--lh, 1))}
 .modal-mask{position:fixed;inset:0;background:rgba(15,23,42,.45);display:flex;align-items:center;justify-content:center;z-index:2000;padding:20px}
 .guide-card{width:700px;max-width:100%;max-height:86vh;display:flex;flex-direction:column;padding:0;overflow:hidden}
 .guide-head{display:flex;align-items:center;padding:16px 20px;border-bottom:1px solid var(--border);flex-shrink:0}

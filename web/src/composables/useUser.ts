@@ -52,11 +52,6 @@ export function useUser() {
   const userName = computed(() => state.user?.name || localStorage.getItem('yushou_user') || '')
   const avatarChar = computed(() => (userName.value ? userName.value.slice(0, 1) : '?'))
   const avatarUrl = computed(() => state.user?.avatarUrl || '')
-  const canManageUsers = computed(() => {
-    const roles = state.user?.roles || []
-    const permissions = state.user?.permissions || []
-    return roles.includes('PLATFORM_ADMIN') || permissions.includes('admin:user:write')
-  })
   const permissions = computed<string[]>(() => state.user?.permissions || [])
 
   /** 功能权限判断：无权限的按钮/菜单直接不渲染（服务端仍独立鉴权） */
@@ -120,7 +115,6 @@ export function useUser() {
     userName,
     avatarChar,
     avatarUrl,
-    canManageUsers,
     permissions,
     hasPermission,
     hasAnyPermission,
