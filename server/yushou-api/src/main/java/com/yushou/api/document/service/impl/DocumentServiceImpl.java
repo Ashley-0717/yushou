@@ -2,6 +2,7 @@ package com.yushou.api.document.service.impl;
 
 import com.yushou.api.document.service.DocAccessService;
 import com.yushou.api.document.support.DocAuditSupport;
+import com.yushou.api.document.support.SensitivityMasker;
 import com.yushou.api.document.service.DocumentParseService;
 import com.yushou.api.document.service.DocumentService;
 
@@ -389,6 +390,11 @@ public class DocumentServiceImpl implements DocumentService {
             throw new BizException(ErrorCode.NOT_FOUND, "document not found: " + documentId);
         }
         docAccess.requireReadable(doc, user);
+        if (!docAccess.canManage(doc, user)) {
+            // 共享知识库读者可查看/下载文档，但删除等管理操作仅限文档所有者或租户级管理员
+            throw new BizException(ErrorCode.DATA_FORBIDDEN,
+                    "document is not manageable by current user: " + documentId);
+        }
         if (doc.getDeletedAt() != null) {
             // 重复删除已删除文档返回成功
             return new DocumentDeleteOutcome(false, null, null, null, String.valueOf(documentId), true);
@@ -468,6 +474,18 @@ public class DocumentServiceImpl implements DocumentService {
                 continue;
             }
             filtered.add(block);
+        }
+        // 共享知识库访问 L3 敏感文档时按密级脱敏（所有者与租户级管理员除外）
+        if (docAccess.requiresSensitivityMask(doc, user)) {
+            filtered = new ArrayList<>(SensitivityMasker.maskBlocks(filtered, true));
+            List<ParseWarning> maskedWarnings = new ArrayList<>(warnings.size());
+            for (ParseWarning warning : warnings) {
+                if (warning == null) {
+                    continue;
+                }
+                maskedWarnings.add(new ParseWarning(warning.pageNo(), SensitivityMasker.mask(warning.message())));
+            }
+            warnings = maskedWarnings;
         }
         return new ParseResultResponse(String.valueOf(documentId), status, pageCount, ocrUsed,
                 parserVersion, filtered, warnings, elapsedMs);

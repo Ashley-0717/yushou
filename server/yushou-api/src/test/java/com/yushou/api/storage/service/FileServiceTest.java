@@ -6,6 +6,7 @@ import com.yushou.api.storage.config.StorageProperties;
 import com.yushou.api.storage.security.FileSecurityScanner;
 import com.yushou.api.storage.service.impl.FileServiceImpl;
 import com.yushou.api.storage.support.FileAccessChecker;
+import com.yushou.api.storage.support.FileContentSanitizer;
 import com.yushou.api.storage.dto.DownloadUrlResponse;
 import com.yushou.api.storage.dto.FileMetaResponse;
 import com.yushou.model.entity.FileObject;
@@ -49,6 +50,8 @@ class FileServiceTest {
     private StorageProperties properties;
     @SuppressWarnings("unchecked")
     private ObjectProvider<FileAccessChecker> accessCheckerProvider;
+    @SuppressWarnings("unchecked")
+    private ObjectProvider<FileContentSanitizer> contentSanitizerProvider;
     private FileService service;
 
     @BeforeEach
@@ -58,10 +61,12 @@ class FileServiceTest {
         storage = mock(FileStorageService.class);
         scanner = mock(FileSecurityScanner.class);
         accessCheckerProvider = mock(ObjectProvider.class);
+        contentSanitizerProvider = mock(ObjectProvider.class);
         properties = new StorageProperties();
         properties.setMaxUploadBytes(1024);
         properties.setDownloadUrlTtlSeconds(600);
-        service = new FileServiceImpl(mapper, storage, scanner, properties, accessCheckerProvider);
+        service = new FileServiceImpl(mapper, storage, scanner, properties, accessCheckerProvider,
+                contentSanitizerProvider);
         AuthContext.set(new UserPrincipal(USER, TENANT, "d-1", "林晓彤", "a@example.com",
                 Set.of("EMPLOYEE"), Set.of(), 0));
     }
@@ -203,6 +208,35 @@ class FileServiceTest {
         when(storage.verifyDownloadUrl(file.getId(), file.getObjectKey(), 123L, "sig")).thenReturn(false);
         assertThatThrownBy(() -> service.verifySignedAccess(file.getId(), 123L, "sig"))
                 .isInstanceOf(BizException.class).extracting("errorCode").isEqualTo("A0302");
+    }
+
+    @Test
+    void sensitiveDownloadIssuesMaskedLinkAndServesMaskedContent() {
+        FileObject file = storedFile(USER, TENANT);
+        when(mapper.selectById(file.getId())).thenReturn(file);
+        FileContentSanitizer sanitizer = mock(FileContentSanitizer.class);
+        when(sanitizer.requiresMasking(any(), eq(file))).thenReturn(true);
+        when(sanitizer.maskedFileName(file.getName())).thenReturn("产品评审会录音-脱敏.txt");
+        when(sanitizer.buildMasked(file)).thenReturn(new FileContentSanitizer.SanitizedDownload(
+                "产品评审会录音-脱敏.txt", "text/plain;charset=UTF-8",
+                "手机号 138****1234".getBytes(StandardCharsets.UTF_8)));
+        when(contentSanitizerProvider.getIfAvailable()).thenReturn(sanitizer);
+
+        DownloadUrlResponse response = service.getDownloadUrl(file.getId());
+        assertThat(response.name()).isEqualTo("产品评审会录音-脱敏.txt");
+        assertThat(response.downloadUrl()).contains("/api/files/" + file.getId() + "/masked_content?expires=");
+
+        String query = response.downloadUrl().substring(response.downloadUrl().indexOf('?') + 1);
+        String[] params = query.split("&");
+        long expires = Long.parseLong(params[0].substring("expires=".length()));
+        String signature = params[1].substring("signature=".length());
+        FileService.MaskedDownload masked = service.openMaskedDownload(file.getId(), expires, signature);
+        assertThat(masked.fileName()).isEqualTo("产品评审会录音-脱敏.txt");
+        assertThat(new String(masked.content(), StandardCharsets.UTF_8)).isEqualTo("手机号 138****1234");
+
+        assertThatThrownBy(() -> service.openMaskedDownload(file.getId(), expires, "bad-signature"))
+                .isInstanceOf(BizException.class).extracting("errorCode").isEqualTo("A0302");
+        verify(storage, never()).createDownloadUrl(anyLong(), anyString(), anyString(), any());
     }
 
     // ===== B1-1：bizType=AVATAR 上传规则 =====

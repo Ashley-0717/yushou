@@ -21,6 +21,7 @@ import com.yushou.mapper.DocumentMapper;
 import com.yushou.mapper.ExportTaskMapper;
 import com.yushou.mapper.FileObjectMapper;
 import com.yushou.mapper.KnowledgeBaseDocumentMapper;
+import com.yushou.model.entity.Document;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -167,5 +168,46 @@ class DocumentPermissionTest {
                 .isInstanceOf(BizException.class)
                 .extracting("errorCode").isEqualTo("A0420");
         verify(docAccess).requirePermission(user, "document:read");
+    }
+
+    @Test
+    void parseResultMasksL3ContentForSharedKnowledgeBaseViewer() {
+        Document doc = new Document();
+        doc.setId(123L);
+        doc.setTenantId(100L);
+        doc.setOwnerId(999L);
+        doc.setSensitivityLevel("L3");
+        doc.setParseStatus("PARSED");
+        doc.setParseBlocks("[{\"blockId\":\"b1\",\"blockType\":\"PARAGRAPH\",\"pageNo\":1,"
+                + "\"sectionPath\":\"联系人\",\"text\":\"手机号 13812345678，邮箱 alice@example.com，"
+                + "身份证 110101199001011234\"}]");
+        when(docAccess.parseId("123", "documentId")).thenReturn(123L);
+        when(documentMapper.selectActive(123L, 100L)).thenReturn(doc);
+        when(docAccess.requiresSensitivityMask(doc, user)).thenReturn(true);
+
+        var result = documentService.parseResult("123", null, null);
+
+        String text = result.blocks().get(0).text();
+        org.assertj.core.api.Assertions.assertThat(text)
+                .contains("138****5678")
+                .contains("a***@example.com")
+                .doesNotContain("13812345678")
+                .doesNotContain("alice@example.com")
+                .doesNotContain("110101199001011234");
+    }
+
+    @Test
+    void deleteRejectsSharedKnowledgeBaseReaderWhoIsNotOwnerOrAdmin() {
+        Document doc = new Document();
+        doc.setId(123L);
+        doc.setTenantId(100L);
+        doc.setOwnerId(999L);
+        when(docAccess.parseId("123", "documentId")).thenReturn(123L);
+        when(documentMapper.selectAny(123L, 100L)).thenReturn(doc);
+        when(docAccess.canManage(doc, user)).thenReturn(false);
+
+        assertThatThrownBy(() -> documentService.delete("123"))
+                .isInstanceOf(BizException.class)
+                .extracting("errorCode").isEqualTo("A0302");
     }
 }

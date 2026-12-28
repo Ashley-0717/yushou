@@ -80,7 +80,7 @@ public interface KnowledgeBaseDocumentMapper {
 
     @Select("""
             <script>
-            SELECT d.id AS documentId, d.name, d.file_type AS fileType, d.size_bytes AS sizeBytes,
+            SELECT d.id AS documentId, d.name, d.file_id AS fileId, d.file_type AS fileType, d.size_bytes AS sizeBytes,
                    d.sensitivity_level AS sensitivityLevel, d.parse_status AS parseStatus,
                    kbd.index_status AS indexStatus, kbd.chunk_count AS chunkCount,
                    d.updated_at AS updatedAt, d.created_at AS createdAt

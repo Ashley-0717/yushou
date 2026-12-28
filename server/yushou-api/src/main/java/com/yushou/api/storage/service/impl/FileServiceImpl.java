@@ -8,6 +8,7 @@ import com.yushou.api.framework.auth.UserPrincipal;
 import com.yushou.api.storage.config.StorageProperties;
 import com.yushou.api.storage.security.FileSecurityScanner;
 import com.yushou.api.storage.support.FileAccessChecker;
+import com.yushou.api.storage.support.FileContentSanitizer;
 import com.yushou.api.storage.support.StorageAuthSupport;
 import com.yushou.api.storage.dto.DownloadUrlResponse;
 import com.yushou.api.storage.dto.FileMetaResponse;
@@ -15,16 +16,20 @@ import com.yushou.model.entity.FileObject;
 import com.yushou.mapper.FileObjectMapper;
 import com.yushou.common.api.ErrorCode;
 import com.yushou.common.exception.BizException;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
 
+import javax.crypto.Mac;
+import javax.crypto.spec.SecretKeySpec;
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.security.SecureRandom;
 import java.time.Duration;
+import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
@@ -38,7 +43,6 @@ import java.util.Set;
  */
 @Slf4j
 @Service
-@RequiredArgsConstructor
 public class FileServiceImpl implements FileService {
 
     private static final Set<String> BIZ_TYPES = Set.of("MEETING_AUDIO", "ATTACHMENT", "IMAGE", "DOCUMENT", "AVATAR");
@@ -53,6 +57,30 @@ public class FileServiceImpl implements FileService {
     private final FileSecurityScanner securityScanner;
     private final StorageProperties properties;
     private final ObjectProvider<FileAccessChecker> accessCheckerProvider;
+    private final ObjectProvider<FileContentSanitizer> contentSanitizerProvider;
+    private final byte[] maskedSignKey;
+
+    public FileServiceImpl(FileObjectMapper fileObjectMapper,
+                           FileStorageService storageService,
+                           FileSecurityScanner securityScanner,
+                           StorageProperties properties,
+                           ObjectProvider<FileAccessChecker> accessCheckerProvider,
+                           ObjectProvider<FileContentSanitizer> contentSanitizerProvider) {
+        this.fileObjectMapper = fileObjectMapper;
+        this.storageService = storageService;
+        this.securityScanner = securityScanner;
+        this.properties = properties;
+        this.accessCheckerProvider = accessCheckerProvider;
+        this.contentSanitizerProvider = contentSanitizerProvider;
+        String configured = properties.getSignSecret() == null ? "" : properties.getSignSecret().trim();
+        if (configured.isEmpty()) {
+            byte[] random = new byte[32];
+            new SecureRandom().nextBytes(random);
+            this.maskedSignKey = random;
+        } else {
+            this.maskedSignKey = configured.getBytes(StandardCharsets.UTF_8);
+        }
+    }
 
     /** 14.1 上传文件：校验类型/大小 → SHA-256 → 存储 → 安全扫描 → 落库 file_object。 */
     @Override
@@ -148,17 +176,55 @@ public class FileServiceImpl implements FileService {
         return toResponse(file);
     }
 
-    /** 14.3 获取短时下载链接；不记录链接本身到日志。 */
+    /** 14.3 获取短时下载链接；不记录链接本身到日志。L3 敏感文档对共享访问者签发脱敏副本链接。 */
     @Override
     public DownloadUrlResponse getDownloadUrl(Long fileId) {
         UserPrincipal principal = AuthContext.require();
         FileObject file = requireAccessible(fileId, principal);
         long ttlSeconds = properties.getDownloadUrlTtlSeconds();
+        FileContentSanitizer sanitizer = contentSanitizerProvider.getIfAvailable();
+        if (sanitizer != null && sanitizer.requiresMasking(principal, file)) {
+            long expires = Instant.now().plusSeconds(ttlSeconds).getEpochSecond();
+            String signature = signMasked(file.getId(), expires);
+            String url = downloadBase() + "/api/files/" + file.getId()
+                    + "/masked_content?expires=" + expires + "&signature=" + signature;
+            String maskedName = sanitizer.maskedFileName(file.getName());
+            log.info("masked file download url issued: tenantId={}, userId={}, fileId={}",
+                    file.getTenantId(), principal.userId(), file.getId());
+            return new DownloadUrlResponse(String.valueOf(file.getId()), maskedName, url, (int) ttlSeconds);
+        }
         String url = storageService.createDownloadUrl(file.getId(), file.getObjectKey(), file.getName(),
                 Duration.ofSeconds(ttlSeconds));
         log.info("file download url issued: tenantId={}, userId={}, fileId={}",
                 file.getTenantId(), principal.userId(), file.getId());
         return new DownloadUrlResponse(String.valueOf(file.getId()), file.getName(), url, (int) ttlSeconds);
+    }
+
+    /** 校验脱敏下载链接签名并生成脱敏副本内容；链接由 14.3 签发，浏览器直接打开无需携带 JWT。 */
+    @Override
+    public MaskedDownload openMaskedDownload(Long fileId, long expires, String signature) {
+        if (fileId == null) {
+            throw BizException.paramMissing("fileId is required");
+        }
+        if (expires < Instant.now().getEpochSecond() || signature == null || signature.isBlank()) {
+            throw BizException.dataForbidden("masked download link is invalid or expired");
+        }
+        String expected = signMasked(fileId, expires);
+        if (!MessageDigest.isEqual(expected.getBytes(StandardCharsets.UTF_8),
+                signature.getBytes(StandardCharsets.UTF_8))) {
+            throw BizException.dataForbidden("masked download link is invalid or expired");
+        }
+        FileObject file = requireFile(fileId);
+        FileContentSanitizer sanitizer = contentSanitizerProvider.getIfAvailable();
+        if (sanitizer == null) {
+            throw BizException.dataForbidden("masked download is not available");
+        }
+        FileContentSanitizer.SanitizedDownload masked = sanitizer.buildMasked(file);
+        if (masked == null) {
+            throw BizException.notFound("document not found for file: " + fileId);
+        }
+        log.info("masked file content served: tenantId={}, fileId={}", file.getTenantId(), file.getId());
+        return new MaskedDownload(masked.fileName(), masked.mimeType(), masked.content());
     }
 
     /** 本地存储适配器的签名链接校验；通过后交给 Controller 流式输出。 */
@@ -174,6 +240,25 @@ public class FileServiceImpl implements FileService {
     @Override
     public InputStream openContent(FileObject file) {
         return storageService.get(file.getObjectKey());
+    }
+
+    private String downloadBase() {
+        String base = properties.getDownloadBaseUrl() == null ? "" : properties.getDownloadBaseUrl().trim();
+        if (base.endsWith("/")) {
+            base = base.substring(0, base.length() - 1);
+        }
+        return base;
+    }
+
+    private String signMasked(Long fileId, long expires) {
+        try {
+            Mac mac = Mac.getInstance("HmacSHA256");
+            mac.init(new SecretKeySpec(maskedSignKey, "HmacSHA256"));
+            String payload = "masked:" + fileId + ":" + expires;
+            return HexFormat.of().formatHex(mac.doFinal(payload.getBytes(StandardCharsets.UTF_8)));
+        } catch (Exception e) {
+            throw new IllegalStateException("failed to sign masked download url", e);
+        }
     }
 
     /** 5.8 更新资料时校验头像文件归属与规格。 */

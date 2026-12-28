@@ -39,6 +39,15 @@ public interface DocumentMapper extends BaseMapper<Document> {
     @Select("SELECT * FROM document WHERE id = #{id} AND tenant_id = #{tenantId}")
     Document selectAny(@Param("id") long id, @Param("tenantId") long tenantId);
 
+    /** 按 file_object 反查未删除文档（文件下载鉴权/脱敏下载使用） */
+    @Select("""
+            SELECT * FROM document
+            WHERE tenant_id = #{tenantId} AND file_id = #{fileId} AND deleted_at IS NULL
+            ORDER BY id DESC
+            LIMIT 1
+            """)
+    Document selectByFileId(@Param("tenantId") long tenantId, @Param("fileId") long fileId);
+
     @Update("""
             UPDATE document
                SET parse_status = 'PARSED',

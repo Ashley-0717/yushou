@@ -57,6 +57,7 @@ interface KbDetail {
 interface KbDocRow {
   documentId: string
   name: string
+  fileId: string
   fileType: string
   sizeBytes: number
   sensitivityLevel: string
@@ -379,6 +380,7 @@ function toKbDoc(x: any): KbDocRow {
   return {
     documentId: String(x?.documentId || ''),
     name: x?.name || t('doc.unnamedDoc'),
+    fileId: String(x?.fileId || ''),
     fileType: x?.fileType || '—',
     sizeBytes: Number(x?.sizeBytes || 0),
     sensitivityLevel: x?.sensitivityLevel || 'L2',
@@ -648,6 +650,25 @@ function goDocPage(p: number) {
 function changeDocPageSize() {
   docPageNum.value = 1
   void loadKbDocs()
+}
+
+/** 知识库内文档下载：可见知识库内的文档均可下载；L3 敏感文档由后端返回脱敏副本 */
+async function downloadDoc(fileId: string) {
+  if (!fileId) {
+    toast(t('doc.noFile'))
+    return
+  }
+  try {
+    const r = await api.get(`/files/${encodeURIComponent(fileId)}/download_url`)
+    const url = String(r?.downloadUrl || '')
+    if (!url) {
+      toast(t('doc.noDownloadUrl'))
+      return
+    }
+    window.open(url, '_blank', 'noopener')
+  } catch {
+    /* 错误提示由请求拦截器统一给出 */
+  }
 }
 
 // ------------------------------------------------------------------ 7.4 编辑
@@ -1193,6 +1214,9 @@ onMounted(() => {
               <td>{{ d.chunkCount }}</td>
               <td>{{ d.updatedAt || '—' }}</td>
               <td>
+                <button class="btn btn-ghost btn-sm" :disabled="!d.fileId" @click="downloadDoc(d.fileId)">
+                  {{ t('kbmanage.downloadDoc') }}
+                </button>
                 <button
                   v-if="canManageDetail"
                   class="btn btn-ghost btn-sm kb-danger"
@@ -1201,7 +1225,6 @@ onMounted(() => {
                 >
                   {{ t('kb.remove') }}
                 </button>
-                <span v-else class="kb-sub">—</span>
               </td>
             </tr>
           </table>

@@ -4,6 +4,7 @@ import com.yushou.api.knowledge.service.KbAccessService;
 import com.yushou.api.knowledge.service.KbSearchService;
 import com.yushou.api.knowledge.service.LocalEmbeddingService;
 import com.yushou.api.knowledge.support.KbIds;
+import com.yushou.api.document.support.SensitivityMasker;
 
 import com.yushou.common.api.ErrorCode;
 import com.yushou.api.framework.auth.UserPrincipal;
@@ -31,7 +32,6 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
-import java.util.regex.Pattern;
 
 /**
  * 7.10 检索测试：租户 + 知识库 + ACL 过滤后，按 HYBRID / VECTOR / KEYWORD 召回切片（不生成答案、不调用大语言模型）。
@@ -49,10 +49,6 @@ public class KbSearchServiceImpl implements KbSearchService {
     private static final int MAX_QUERY_LENGTH = 500;
     private static final double VECTOR_WEIGHT = 0.65;
     private static final double KEYWORD_WEIGHT = 0.35;
-
-    private static final Pattern ID_CARD = Pattern.compile("(?<![0-9A-Za-z])(\\d{3})\\d{11}(\\d{2}[0-9Xx])(?![0-9A-Za-z])");
-    private static final Pattern MOBILE = Pattern.compile("(?<!\\d)(1[3-9]\\d)\\d{4}(\\d{4})(?!\\d)");
-    private static final Pattern EMAIL = Pattern.compile("([A-Za-z0-9._%+-])[A-Za-z0-9._%+-]*(@[A-Za-z0-9.-]+\\.[A-Za-z]{2,})");
 
     private final KbAccessService access;
     private final KnowledgeBaseMapper kbMapper;
@@ -100,8 +96,9 @@ public class KbSearchServiceImpl implements KbSearchService {
         }
 
         List<SearchChunk> chunks = new ArrayList<>(hits.size());
+        String kbSensitivity = kb.getSensitivityLevel();
         for (ChunkHit hit : hits) {
-            chunks.add(toChunk(hit));
+            chunks.add(toChunk(hit, kbSensitivity));
         }
         return new SearchResponse(chunks, elapsedMs(startNanos));
     }
@@ -123,8 +120,9 @@ public class KbSearchServiceImpl implements KbSearchService {
         int indexVersion = kb.getIndexVersion() == null ? 0 : kb.getIndexVersion();
         List<ChunkHit> hits = hybridSearch(kb.getTenantId(), kb.getId(), indexVersion, query.trim(), safeTopK);
         List<SearchChunk> chunks = new ArrayList<>(hits.size());
+        String kbSensitivity = kb.getSensitivityLevel();
         for (ChunkHit hit : hits) {
-            chunks.add(toChunk(hit));
+            chunks.add(toChunk(hit, kbSensitivity));
         }
         return chunks;
     }
@@ -182,12 +180,13 @@ public class KbSearchServiceImpl implements KbSearchService {
         return result;
     }
 
-    private SearchChunk toChunk(ChunkHit hit) {
+    private SearchChunk toChunk(ChunkHit hit, String kbSensitivity) {
         double score = clamp01(hit.getScore());
         String scoreText = BigDecimal.valueOf(score).setScale(4, RoundingMode.HALF_UP).toPlainString();
         LocalDate effectiveDate = hit.getEffectiveDate();
-        String sensitivity = hit.getSensitivityLevel() == null ? "L2" : hit.getSensitivityLevel();
-        String content = maskIfSensitive(hit.getContent(), sensitivity);
+        // 有效密级按 max(切片密级, 知识库密级) 判定，避免历史切片密级未及时同步时脱敏失效
+        String sensitivity = SensitivityMasker.maxLevel(hit.getSensitivityLevel(), kbSensitivity);
+        String content = SensitivityMasker.maskIfSensitive(hit.getContent(), sensitivity);
         return new SearchChunk(
                 String.valueOf(hit.getChunkId()),
                 String.valueOf(hit.getDocumentId()),
@@ -199,16 +198,6 @@ public class KbSearchServiceImpl implements KbSearchService {
                 effectiveDate == null ? "" : effectiveDate.toString(),
                 sensitivity,
                 TimeFormat.gmt(hit.getCreatedAt()));
-    }
-
-    private String maskIfSensitive(String content, String sensitivityLevel) {
-        if (content == null || !"L3".equals(sensitivityLevel)) {
-            return content;
-        }
-        String masked = ID_CARD.matcher(content).replaceAll("$1***********$2");
-        masked = MOBILE.matcher(masked).replaceAll("$1****$2");
-        masked = EMAIL.matcher(masked).replaceAll("$1***$2");
-        return masked;
     }
 
     private String validateQuery(SearchRequest request) {

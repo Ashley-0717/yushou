@@ -2,10 +2,13 @@ package com.yushou.api.knowledge;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.yushou.api.admin.support.ReauthGuard;
+import com.yushou.api.document.service.DocAccessService;
 import com.yushou.api.framework.auth.UserPrincipal;
+import com.yushou.api.knowledge.dto.AddDocumentsRequest;
 import com.yushou.api.knowledge.dto.DeleteKnowledgeBaseResponse;
 import com.yushou.api.knowledge.dto.ReindexRequest;
 import com.yushou.api.knowledge.dto.ReindexResponse;
+import com.yushou.api.knowledge.dto.UpdateKnowledgeBaseRequest;
 import com.yushou.api.knowledge.service.KbAccessService;
 import com.yushou.api.knowledge.service.KbIndexService;
 import com.yushou.api.knowledge.service.impl.KnowledgeBaseServiceImpl;
@@ -19,6 +22,7 @@ import com.yushou.mapper.KnowledgeBaseDocumentMapper;
 import com.yushou.mapper.KnowledgeBaseMapper;
 import com.yushou.mapper.KnowledgeBaseReindexJobMapper;
 import com.yushou.mapper.TaskMapper;
+import com.yushou.model.entity.Document;
 import com.yushou.model.entity.KnowledgeBase;
 import com.yushou.model.entity.KnowledgeBaseReindexJob;
 import org.junit.jupiter.api.BeforeEach;
@@ -30,6 +34,7 @@ import java.util.List;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
@@ -62,6 +67,7 @@ class KnowledgeBaseReindexAndDeleteTest {
     private AuditLogMapper auditRecordMapper;
     private KbIndexService indexService;
     private ReauthGuard reauthGuard;
+    private DocAccessService docAccess;
     private KnowledgeBaseServiceImpl service;
     private UserPrincipal user;
     private KnowledgeBase kb;
@@ -79,10 +85,11 @@ class KnowledgeBaseReindexAndDeleteTest {
         auditRecordMapper = mock(AuditLogMapper.class);
         indexService = mock(KbIndexService.class);
         reauthGuard = mock(ReauthGuard.class);
+        docAccess = mock(DocAccessService.class);
 
         service = new KnowledgeBaseServiceImpl(access, kbMapper, aclMapper, linkMapper, documentMapper,
                 chunkMapper, reindexJobMapper, taskRecordMapper, auditRecordMapper, indexService,
-                reauthGuard, new ObjectMapper());
+                reauthGuard, new ObjectMapper(), docAccess);
 
         user = new UserPrincipal(String.valueOf(USER_ID), String.valueOf(TENANT_ID), "",
                 "李艳雪", "", null, null, 1);
@@ -93,6 +100,54 @@ class KnowledgeBaseReindexAndDeleteTest {
 
         when(access.requireUser()).thenReturn(user);
         when(access.requireKb(TENANT_ID, KB_ID)).thenReturn(kb);
+    }
+
+    // ------------------------------------------------------------------ P0-1：7.7 加文档校验读权限
+
+    @Test
+    void addDocumentsRejectsDocumentOutsideCallerReadableScope() {
+        Document doc = new Document();
+        doc.setId(8001L);
+        doc.setTenantId(TENANT_ID);
+        doc.setOwnerId(9999L);
+        when(documentMapper.selectActiveByIds(TENANT_ID, List.of(8001L))).thenReturn(List.of(doc));
+        doThrow(new BizException(ErrorCode.DATA_FORBIDDEN, "document is not accessible to current user"))
+                .when(docAccess).requireReadable(eq(doc), eq(user));
+
+        assertThatThrownBy(() -> service.addDocuments(String.valueOf(KB_ID),
+                new AddDocumentsRequest(List.of("8001"))))
+                .isInstanceOf(BizException.class)
+                .extracting("errorCode").isEqualTo("A0302");
+        verify(docAccess).requireReadable(doc, user);
+        verify(linkMapper, never()).insertLink(anyLong(), anyLong(), anyLong(), anyLong());
+    }
+
+    // ------------------------------------------------------------------ P1-3：密级变更同步切片
+
+    @Test
+    void updateSensitivitySyncsExistingChunkSensitivity() {
+        kb.setSensitivityLevel("L2");
+        kb.setVersion(0);
+        when(kbMapper.updateWithVersion(any(KnowledgeBase.class), eq(0))).thenReturn(1);
+        when(kbMapper.selectActive(KB_ID, TENANT_ID)).thenReturn(kb);
+        when(aclMapper.selectByKb(TENANT_ID, KB_ID)).thenReturn(List.of());
+
+        service.update(String.valueOf(KB_ID), new UpdateKnowledgeBaseRequest(null, null, null, "L3", null, null, 0));
+
+        verify(chunkMapper).updateSensitivityByKb(TENANT_ID, KB_ID, "L3");
+    }
+
+    @Test
+    void updateWithoutSensitivityChangeDoesNotTouchChunks() {
+        kb.setSensitivityLevel("L2");
+        kb.setVersion(0);
+        when(kbMapper.updateWithVersion(any(KnowledgeBase.class), eq(0))).thenReturn(1);
+        when(kbMapper.selectActive(KB_ID, TENANT_ID)).thenReturn(kb);
+        when(aclMapper.selectByKb(TENANT_ID, KB_ID)).thenReturn(List.of());
+
+        service.update(String.valueOf(KB_ID), new UpdateKnowledgeBaseRequest("new name", null, null, null, null, null, 0));
+
+        verify(chunkMapper, never()).updateSensitivityByKb(anyLong(), anyLong(), anyString());
     }
 
     // ------------------------------------------------------------------ 缺陷二：7.9 重建索引

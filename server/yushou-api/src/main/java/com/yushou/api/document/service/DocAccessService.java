@@ -20,6 +20,15 @@ public interface DocAccessService {
 
     void requireReadable(Document doc, UserPrincipal user);
 
+    /** 是否可管理（删除等破坏性操作）该文档：仅文档所有者或租户级管理员；共享知识库读者不含 */
+    boolean canManage(Document doc, UserPrincipal user);
+
+    /**
+     * 当前用户读取该文档内容时是否需要脱敏：
+     * L3 敏感文档（或所在可见知识库密级为 L3），对所有非文档所有者的访问者生效（含管理员，与检索脱敏一致）。
+     */
+    boolean requiresSensitivityMask(Document doc, UserPrincipal user);
+
     /** 校验文档功能权限码（document:upload / document:read / document:process），缺失返回 A0301 */
     void requirePermission(UserPrincipal user, String permissionCode);
 
