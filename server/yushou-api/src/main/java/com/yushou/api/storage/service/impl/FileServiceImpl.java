@@ -41,8 +41,11 @@ import java.util.Set;
 @RequiredArgsConstructor
 public class FileServiceImpl implements FileService {
 
-    private static final Set<String> BIZ_TYPES = Set.of("MEETING_AUDIO", "ATTACHMENT", "IMAGE", "DOCUMENT");
+    private static final Set<String> BIZ_TYPES = Set.of("MEETING_AUDIO", "ATTACHMENT", "IMAGE", "DOCUMENT", "AVATAR");
+    private static final String BIZ_TYPE_AVATAR = "AVATAR";
     private static final String STATUS_AVAILABLE = "AVAILABLE";
+    private static final String TIP_AVATAR_TOO_LARGE = "头像不能超过 2MB";
+    private static final String TIP_AVATAR_UNSUPPORTED = "头像仅支持 PNG、JPG、WEBP 格式";
     private static final DateTimeFormatter MONTH_FORMATTER = DateTimeFormatter.ofPattern("yyyyMM");
 
     private final FileObjectMapper fileObjectMapper;
@@ -62,17 +65,37 @@ public class FileServiceImpl implements FileService {
             throw BizException.paramMissing("file is required");
         }
         String normalizedBizType = validateBizType(bizType);
+        boolean avatar = BIZ_TYPE_AVATAR.equals(normalizedBizType);
         long size = file.getSize();
-        if (size > properties.getMaxUploadBytes()) {
+        long maxBytes = avatar ? properties.getAvatarMaxUploadBytes() : properties.getMaxUploadBytes();
+        if (size > maxBytes) {
+            if (avatar) {
+                throw BizException.of(ErrorCode.PAYLOAD_TOO_LARGE,
+                        "avatar size exceeds limit: " + maxBytes + " bytes", TIP_AVATAR_TOO_LARGE);
+            }
             throw BizException.of(ErrorCode.PAYLOAD_TOO_LARGE,
-                    "file size exceeds limit: " + properties.getMaxUploadBytes() + " bytes");
+                    "file size exceeds limit: " + maxBytes + " bytes");
         }
         String originalName = sanitizeFileName(file.getOriginalFilename());
         String extension = extensionOf(originalName);
-        if (extension.isEmpty() || !properties.getAllowedExtensions().contains(extension)) {
+        if (avatar) {
+            // 头像单独校验：仅 png/jpg/jpeg/webp，拒绝 svg/gif 等
+            if (extension.isEmpty() || !properties.getAvatarAllowedExtensions().contains(extension)) {
+                throw BizException.of(ErrorCode.UNSUPPORTED_MEDIA,
+                        "unsupported avatar file type: " + extension, TIP_AVATAR_UNSUPPORTED);
+            }
+        } else if (extension.isEmpty() || !properties.getAllowedExtensions().contains(extension)) {
             throw BizException.of(ErrorCode.UNSUPPORTED_MEDIA, "unsupported file type: " + extension);
         }
         String mimeType = normalizeMimeType(file.getContentType());
+        if (avatar) {
+            String baseMime = baseMimeType(mimeType);
+            if (!properties.getAvatarAllowedMimeTypes().contains(baseMime)) {
+                throw BizException.of(ErrorCode.UNSUPPORTED_MEDIA,
+                        "unsupported avatar mime type: " + mimeType, TIP_AVATAR_UNSUPPORTED);
+            }
+            mimeType = baseMime;
+        }
         String sha256 = sha256(file);
 
         long fileId = IdWorker.getId();
@@ -153,6 +176,46 @@ public class FileServiceImpl implements FileService {
         return storageService.get(file.getObjectKey());
     }
 
+    /** 5.8 更新资料时校验头像文件归属与规格。 */
+    @Override
+    public FileObject requireAvatarFile(long tenantId, long uploaderId, long fileId) {
+        FileObject file = fileObjectMapper.selectById(fileId);
+        if (file == null || file.getDeletedAt() != null) {
+            throw BizException.notFound("file not found: " + fileId);
+        }
+        if (!Objects.equals(file.getTenantId(), tenantId) || !Objects.equals(file.getUploaderId(), uploaderId)) {
+            throw BizException.dataForbidden("avatar file does not belong to current user");
+        }
+        if (!STATUS_AVAILABLE.equals(file.getStatus())) {
+            throw BizException.paramInvalid("avatar file is not available: " + fileId);
+        }
+        if (!BIZ_TYPE_AVATAR.equals(file.getBizType())) {
+            throw BizException.paramInvalid("file bizType is not AVATAR: " + fileId);
+        }
+        long size = file.getSizeBytes() == null ? 0L : file.getSizeBytes();
+        if (size <= 0 || size > properties.getAvatarMaxUploadBytes()) {
+            throw BizException.paramInvalid("avatar file size out of allowed range: " + fileId);
+        }
+        String mime = baseMimeType(file.getMimeType());
+        if (!properties.getAvatarAllowedMimeTypes().contains(mime)) {
+            throw BizException.paramInvalid("avatar file mime type is not allowed: " + fileId);
+        }
+        return file;
+    }
+
+    /** 5.9 读取头像对象元数据（不做归属校验，由调用方核对是否当前头像）。 */
+    @Override
+    public FileObject findAvatarFile(long fileId) {
+        FileObject file = fileObjectMapper.selectById(fileId);
+        if (file == null || file.getDeletedAt() != null) {
+            return null;
+        }
+        if (!STATUS_AVAILABLE.equals(file.getStatus()) || !BIZ_TYPE_AVATAR.equals(file.getBizType())) {
+            return null;
+        }
+        return file;
+    }
+
     private FileObject requireAccessible(Long fileId, UserPrincipal principal) {
         long tenantId = StorageAuthSupport.tenantId(principal.tenantId());
         long userId = StorageAuthSupport.userId(principal.userId());
@@ -218,6 +281,19 @@ public class FileServiceImpl implements FileService {
 
     private static String normalizeMimeType(String contentType) {
         return contentType == null || contentType.isBlank() ? "application/octet-stream" : contentType;
+    }
+
+    /** 去掉 MIME 参数（如 charset）并转小写，用于白名单比对。 */
+    private static String baseMimeType(String contentType) {
+        if (contentType == null || contentType.isBlank()) {
+            return "";
+        }
+        String value = contentType.trim();
+        int semi = value.indexOf(';');
+        if (semi >= 0) {
+            value = value.substring(0, semi);
+        }
+        return value.trim().toLowerCase(Locale.ROOT);
     }
 
     private static String sha256(MultipartFile file) {
