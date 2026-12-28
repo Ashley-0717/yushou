@@ -30,6 +30,7 @@ const meetingId = ref('')
 const meetingList = ref<any[]>([])
 const selectedMeetingId = ref('')
 const audioFileId = ref('')
+const audioInput = ref<HTMLInputElement | null>(null)
 const audioFileName = ref('')
 const uploadingAudio = ref(false)
 const uploadPercent = ref(0)
@@ -447,6 +448,12 @@ function startMinutesPolling() {
     await loadMinutes()
     if (!minutesGenerating.value) stopMinutesPolling()
   }, 2000)
+}
+
+/** 触发隐藏的文件选择框（避免原生文件框显示「未选择文件」） */
+function chooseAudio() {
+  if (uploadingAudio.value) return
+  audioInput.value?.click()
 }
 
 /** 选择录音文件后立即上传（POST /api/files, bizType=MEETING_AUDIO），拿到 fileId */
@@ -1002,7 +1009,23 @@ onBeforeUnmount(() => {
             <label>{{ t('mt.audioFile') }}</label>
             <button type="button" class="link-inline" @click="showGuide = true">{{ t('mt.howToGet') }}</button>
           </div>
-          <input type="file" accept=".m4a,.mp3,.wav,audio/*" :disabled="uploadingAudio" @change="onAudioChange" />
+          <input
+            ref="audioInput"
+            type="file"
+            class="audio-file-hidden"
+            accept=".m4a,.mp3,.wav,audio/*"
+            :disabled="uploadingAudio"
+            @change="onAudioChange"
+          />
+          <div class="audio-pick-row">
+            <button
+              type="button"
+              class="btn btn-ghost btn-sm"
+              :disabled="uploadingAudio"
+              @click="chooseAudio"
+            >{{ audioFileName ? t('mt.reselectAudio') : t('mt.chooseAudio') }}</button>
+            <span v-if="!audioFileName && !uploadingAudio" class="audio-none">{{ t('mt.noAudioChosen') }}</span>
+          </div>
           <div v-if="uploadingAudio" class="prog-box" style="margin-top: 8px">
             <div class="progress">
               <div class="progress-fill" :style="{ width: uploadPercent + '%' }"></div>
@@ -1431,6 +1454,9 @@ onBeforeUnmount(() => {
 .prog-head{display:flex;justify-content:space-between;align-items:center;gap:12px;font-size:calc(13px * var(--fs, 1));color:var(--text);margin-bottom:10px}
 .prog-hint{font-size:calc(12px * var(--fs, 1));color:var(--text-3);margin-top:8px;line-height:calc(1.6 * var(--lh, 1))}
 .gen-error{background:var(--orange-bg);border:1px solid #fde68a;color:var(--text-2);border-radius:8px;padding:10px 12px;font-size:calc(12.5px * var(--fs, 1));margin-bottom:12px}
+.audio-file-hidden{display:none}
+.audio-pick-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:2px}
+.audio-none{font-size:calc(12px * var(--fs, 1));color:var(--text-3)}
 .audio-picked{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:6px;font-size:calc(12.5px * var(--fs, 1));color:var(--text-2)}
 .audio-ready{color:var(--primary);font-size:calc(12px * var(--fs, 1))}
 .guide-bullets{margin:0;padding-left:18px;font-size:calc(12.5px * var(--fs, 1));color:var(--text-2);line-height:calc(1.8 * var(--lh, 1))}
