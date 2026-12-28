@@ -275,7 +275,7 @@ class MeetingMinutesHandlerTest {
         TaskSceneHandler.Result result = handler.handle(context());
 
         assertThat(result.summary()).contains("本次会议围绕《产品评审会》展开")
-                .contains("形成 1 条要点、0 条决议、0 项待办")
+                .contains("形成 1 条要点、1 条决议、2 项待办")
                 .contains("补充要求：突出发布风险");
         assertThat(result.outputRefs()).containsEntry("generateMode", "QWEN");
     }
