@@ -6,6 +6,7 @@ import com.yushou.api.storage.service.FileStorageService;
 import com.baomidou.mybatisplus.core.toolkit.IdWorker;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.yushou.api.audit.service.AuditService;
 import com.yushou.api.framework.auth.AuthContext;
 import com.yushou.api.framework.auth.PermissionProvider;
 import com.yushou.api.framework.auth.UserPrincipal;
@@ -55,6 +56,7 @@ public class ExportServiceImpl implements ExportService {
     private final StorageProperties properties;
     private final ObjectMapper objectMapper;
     private final ObjectProvider<PermissionProvider> permissionProvider;
+    private final AuditService auditService;
 
     /** 14.4 创建导出任务：校验来源/格式/权限 → 落 PENDING 任务 → 异步执行 → 返回 202。 */
     @Override
@@ -114,6 +116,10 @@ public class ExportServiceImpl implements ExportService {
         task.setCreatedAt(now);
         task.setUpdatedAt(now);
         exportTaskMapper.insert(task);
+        if (sourceType == ExportSourceType.AUDIT_LOG) {
+            auditService.record(principal, tenantId, userId, "AUDIT_EXPORT", "audit_log",
+                    String.valueOf(task.getId()), optionsJson, task.getId());
+        }
 
         exportTaskService.processAsync(task.getId(), TraceContext.current());
         return new ExportCreateResponse(String.valueOf(task.getId()), task.getStatus());

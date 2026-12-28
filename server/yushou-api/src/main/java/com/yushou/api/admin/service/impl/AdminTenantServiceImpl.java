@@ -137,6 +137,7 @@ public class AdminTenantServiceImpl implements AdminTenantService {
         vo.setStatus(t.getStatus());
         vo.setFeishuTenantKey(t.getFeishuTenantKey());
         vo.setUserCount(userCount);
+        vo.setVersion(t.getVersion());
         vo.setCreatedAt(AdminTime.format(t.getCreatedAt()));
         return vo;
     }
