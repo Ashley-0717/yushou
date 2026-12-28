@@ -92,10 +92,11 @@ const pages = ref(0)
 
 const me = ref<{ userId: string; roles: string[]; permissions: string[] }>({ userId: '', roles: [], permissions: [] })
 const canManage = computed(() => me.value.permissions.includes('kb:manage'))
-const isAdmin = computed(() => me.value.roles.includes('PLATFORM_ADMIN'))
+const KB_DELETE_ROLES = ['KB_ADMIN', 'EXECUTIVE', 'PLATFORM_ADMIN']
+const isKbDeleteRole = computed(() => me.value.roles.some((r) => KB_DELETE_ROLES.includes(r)))
 
 function canDelete(row: KbRow): boolean {
-  return canManage.value && (isAdmin.value || row.ownerId === me.value.userId)
+  return row.ownerId === me.value.userId || canManage.value || isKbDeleteRole.value
 }
 
 // ------------------------------------------------------------------ 7.2 新建
@@ -874,7 +875,7 @@ function askDelete(row: KbRow) {
   deleteTarget.value = row
 }
 
-/** 7.5 删除知识库：DELETE /api/knowledge_bases/{kbId}（需 kb:manage + owner/admin + X-Reauth-Token） */
+/** 7.5 删除知识库：DELETE /api/knowledge_bases/{kbId}（需创建人本人/知识库管理员/管理者/平台管理员 + X-Reauth-Token） */
 async function confirmDelete() {
   const target = deleteTarget.value
   if (!target || deleting.value) return
