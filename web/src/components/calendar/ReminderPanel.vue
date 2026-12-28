@@ -308,7 +308,7 @@ onBeforeUnmount(() => {
           >
             {{ w.status === 'DONE' ? '✓' : '' }}
           </div>
-          <div class="rem-work-main">
+          <div class="rem-work-main rem-work-clickable" @click="activeWorkItemId = String(w.workItemId)">
             <div class="rem-work-title" :class="{ done: w.status === 'DONE' }">{{ w.title || t('cal.unnamedTodo') }}</div>
             <div class="rem-work-meta">
               <span class="tag" :class="sourceTypeClass(w.sourceType)">{{ sourceTypeLabel(w.sourceType) }}</span>

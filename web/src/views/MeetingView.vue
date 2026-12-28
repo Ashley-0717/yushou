@@ -41,8 +41,6 @@ const minutes = ref<any>(null)
 const minutesGenerating = ref(false)
 const minutesProgress = ref(0)
 const versions = ref<any[]>([])
-const currentUserId = ref('')
-const currentUserName = ref('')
 const participants = ref<any[]>([])
 
 const MAX_AUDIO_BYTES = 200 * 1024 * 1024
@@ -145,12 +143,7 @@ const keyPoints = computed(() =>
 )
 const minutesLoaded = ref(false)
 const savingMinutes = ref(false)
-
-const autoRecipientIds = computed(() => {
-  const ids = participants.value.filter((p: any) => p && p.userId).map((p: any) => String(p.userId))
-  if (ids.length) return ids
-  return currentUserId.value ? [currentUserId.value] : []
-})
+const distributing = ref(false)
 
 interface Recipient {
   userId: string
@@ -165,6 +158,8 @@ const deletingId = ref('')
 const refreshingMeetings = ref(false)
 const meetingSearchInput = ref('')
 const meetingSearchKeywords = ref<string[]>([])
+const meetingSearchOpen = ref(false)
+const meetingSearchWrap = ref<HTMLElement | null>(null)
 
 /* 待办责任人搜索选择（复用 /directory/users） */
 const ownerSearchIndex = ref(-1)
@@ -274,6 +269,35 @@ function removeMeetingKeyword(index: number) {
 function clearMeetingSearch() {
   meetingSearchKeywords.value = []
   meetingSearchInput.value = ''
+}
+
+/** 当前选中的已有会议标题 */
+const selectedMeetingTitle = computed(() => {
+  const hit = meetingList.value.find((m: any) => String(m.meetingId) === String(selectedMeetingId.value))
+  return hit?.title || selectedMeetingId.value
+})
+
+/** 选择已有会议并关闭搜索面板 */
+async function pickExistingMeeting(id: string) {
+  meetingSearchOpen.value = false
+  selectedMeetingId.value = id
+  await onExistingMeetingChange()
+}
+
+/** 切回新建会议（清除已有会议关联）并关闭搜索面板 */
+async function pickNewMeeting() {
+  meetingSearchOpen.value = false
+  selectedMeetingId.value = ''
+  await onExistingMeetingChange()
+}
+
+/** 点击搜索区域外时收起搜索面板（同浏览器搜索下拉） */
+function onMeetingSearchDocClick(e: MouseEvent) {
+  if (!meetingSearchOpen.value) return
+  const el = meetingSearchWrap.value
+  if (el && e.target instanceof Node && !el.contains(e.target)) {
+    meetingSearchOpen.value = false
+  }
 }
 
 /** 刷新会议列表：重新拉取列表、保留当前选中项（如已不存在则清空选中）并提示结果 */
@@ -400,6 +424,50 @@ function stepClass(n: number) {
 
 function go(n: number) {
   step.value = Math.min(4, Math.max(1, n))
+  persistActiveMeeting()
+}
+
+/* ===== 当前会议上下文持久化：切换页面/刷新后自动恢复，转写与纪要生成在后台继续 ===== */
+const ACTIVE_MEETING_KEY = 'yushou.meeting.active'
+
+/** 保存当前会议与步骤，离开页面再回来可恢复现场并继续轮询转写/纪要进度 */
+function persistActiveMeeting(stepOverride?: number) {
+  try {
+    if (!meetingId.value) {
+      sessionStorage.removeItem(ACTIVE_MEETING_KEY)
+      return
+    }
+    sessionStorage.setItem(ACTIVE_MEETING_KEY, JSON.stringify({
+      meetingId: meetingId.value,
+      step: stepOverride ?? step.value,
+    }))
+  } catch {
+    /* 忽略隐私模式等存储异常 */
+  }
+}
+
+/** 清除当前会议上下文（切回新建会议/解除已有会议关联时） */
+function clearActiveMeeting() {
+  try {
+    sessionStorage.removeItem(ACTIVE_MEETING_KEY)
+  } catch {
+    /* 忽略隐私模式等存储异常 */
+  }
+}
+
+function readActiveMeeting(): { meetingId: string; step: number } | null {
+  try {
+    const raw = sessionStorage.getItem(ACTIVE_MEETING_KEY)
+    if (!raw) return null
+    const parsed = JSON.parse(raw)
+    if (!parsed || !parsed.meetingId) return null
+    return {
+      meetingId: String(parsed.meetingId),
+      step: Math.min(4, Math.max(1, Number(parsed.step) || 1)),
+    }
+  } catch {
+    return null
+  }
 }
 
 /** 会议列表 */
@@ -517,6 +585,7 @@ function detachExistingIfEdited() {
   if (!selectedMeetingId.value) return
   selectedMeetingId.value = ''
   meetingId.value = ''
+  clearActiveMeeting()
   participants.value = []
   transcript.value = null
   transcriptProgress.value = 0
@@ -537,6 +606,7 @@ function detachExistingIfEdited() {
 /** 切回新建会议：清空已有会议带来的主题/时间/议程及转写纪要状态 */
 function resetForNewMeeting() {
   meetingId.value = ''
+  clearActiveMeeting()
   form.value = { title: '', time: '', remark: '' }
   participants.value = []
   transcript.value = null
@@ -573,6 +643,7 @@ async function loadDetail(id?: string) {
   try {
     const d = await api.get(`/meetings/${target}`)
     meetingId.value = String(d.meetingId || target)
+    persistActiveMeeting()
     form.value.title = d.title || ''
     form.value.time = d.startTime ? String(d.startTime).replace(' ', 'T').slice(0, 16) : ''
     form.value.remark = d.agenda || ''
@@ -632,6 +703,7 @@ async function startFlow() {
       true,
     )
     meetingId.value = String(d?.meetingId || '')
+    persistActiveMeeting(1)
     toast(t('mt.created', { suffix: meetingId.value ? t('common.withId', { id: meetingId.value }) : '' }))
     await loadMeetings()
   } catch {
@@ -881,40 +953,61 @@ async function loadVersions() {
   go(4)
 }
 
-/** 分发纪要（生成确认单，到日程管理「待我确认」确认） */
+/** 等待后端自动执行的分发结果（步骤4点击即分发，无需去日程管理二次确认） */
+async function waitDistributionResult(confirmationId: string) {
+  for (let i = 0; i < 30; i++) {
+    await new Promise((resolve) => window.setTimeout(resolve, 1500))
+    try {
+      const c = await api.get(`/confirmations/${encodeURIComponent(confirmationId)}`, undefined, { silent: true })
+      const status = String(c?.status || '')
+      if (status === 'EXECUTED') {
+        toast(t('mt.distributeDone'))
+        await loadMinutes()
+        void loadMeetings()
+        return
+      }
+      if (['FAILED', 'REJECTED', 'CANCELLED', 'EXPIRED'].includes(status)) {
+        toast(t('mt.distributeFailed'))
+        await loadMinutes()
+        void loadMeetings()
+        return
+      }
+    } catch {
+      /* 轮询期间网络异常忽略，继续重试 */
+    }
+  }
+  toast(t('mt.distributePendingSlow'))
+}
+
+/** 分发纪要：提交后后端自动审批执行，无需在日程管理/消息通知再确认 */
 async function confirmSend() {
   if (!meetingId.value) return toast(t('mt.createOrSelect'))
-  if (!currentUserId.value) await loadCurrentUser()
-  if (!autoRecipientIds.value.length) return toast(t('mt.chooseRecipient'))
+  if (distributing.value) return
   await loadMinutes()
   if (!minutes.value?.version) return toast(t('mt.noMinutesToSend'))
+  distributing.value = true
   try {
     const d = await api.post(
       `/meetings/${meetingId.value}/distributions`,
       {
         minutesVersion: minutes.value.version,
-        channels: ['FEISHU_IM'],
-        recipientUserIds: autoRecipientIds.value,
         message: form.value.remark || '',
         createWorkItems: true,
-        syncFeishuTasks: false,
       },
       true,
     )
-    toast(t('mt.distributeCreated', { suffix: d?.confirmationId ? t('common.withId', { id: d.confirmationId }) : '' }))
+    const confirmationId = String(d?.confirmationId || '')
+    if (confirmationId) {
+      await waitDistributionResult(confirmationId)
+    } else {
+      toast(t('mt.distributeCreated', { suffix: '' }))
+    }
     step.value = 1
+    persistActiveMeeting(1)
   } catch {
     /* 错误提示由请求拦截器统一给出 */
-  }
-}
-
-async function loadCurrentUser() {
-  try {
-    const d = await api.get('/auth/me')
-    currentUserId.value = String(d?.user?.userId || '')
-    currentUserName.value = String(d?.user?.name || '')
-  } catch {
-    /* 错误提示由请求拦截器统一给出 */
+  } finally {
+    distributing.value = false
   }
 }
 
@@ -943,8 +1036,8 @@ function fillExample() {
 
 onMounted(async () => {
   window.addEventListener('keydown', onGuideKey)
+  document.addEventListener('mousedown', onMeetingSearchDocClick)
   await loadMeetings()
-  loadCurrentUser()
   // 支持从日程浮窗「查看会议纪要」带 meetingId 跳转直达
   const qid = typeof route.query.meetingId === 'string' ? route.query.meetingId : ''
   if (qid) {
@@ -952,11 +1045,23 @@ onMounted(async () => {
     await loadDetail(qid)
     await loadMinutes()
     if (minutes.value && minutes.value.status && minutes.value.status !== 'NONE') go(3)
+    return
+  }
+  // 从其他页面返回：恢复上次会议与步骤，转写/纪要若仍在后台生成则自动继续轮询
+  const saved = readActiveMeeting()
+  if (saved) {
+    selectedMeetingId.value = saved.meetingId
+    await loadDetail(saved.meetingId)
+    if (meetingId.value === saved.meetingId) {
+      await loadMinutes()
+      if (saved.step >= 2 && saved.step <= 4) go(saved.step)
+    }
   }
 })
 
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onGuideKey)
+  document.removeEventListener('mousedown', onMeetingSearchDocClick)
   if (ownerTimer) clearTimeout(ownerTimer)
   stopTranscriptPolling()
   stopMinutesPolling()
@@ -979,29 +1084,71 @@ onBeforeUnmount(() => {
       <div v-if="step === 1" class="form-row" style="margin-bottom: 12px">
         <div class="form-item">
           <label>{{ t('mt.existingMeetings') }}</label>
-          <div class="meeting-search-bar">
-            <div v-if="meetingSearchKeywords.length || meetingSearchInput" class="search-chips">
-              <span v-for="(kw, ki) in meetingSearchKeywords" :key="kw" class="tag tag-blue">
-                {{ kw }}<span class="chip-x" @click="removeMeetingKeyword(ki)">✕</span>
-              </span>
-              <button type="button" class="link-inline" @click="clearMeetingSearch">{{ t('mt.clearAllSearch') }}</button>
-            </div>
-            <div style="display: flex; gap: 6px">
+          <div ref="meetingSearchWrap" class="meeting-search-bar">
+            <div class="ms-input-wrap">
               <input
                 v-model="meetingSearchInput"
+                class="ms-input"
                 :placeholder="t('mt.meetingSearchPh')"
-                style="flex: 1"
+                @focus="meetingSearchOpen = true"
                 @keyup.enter="addMeetingKeyword"
+                @keydown.esc="meetingSearchOpen = false"
               />
-              <button type="button" class="btn btn-ghost btn-sm" @click="addMeetingKeyword">{{ t('common.search') }}</button>
+              <button
+                v-if="meetingSearchInput"
+                type="button"
+                class="ms-input-x"
+                :title="t('mt.clearAllSearch')"
+                @click="meetingSearchInput = ''"
+              >✕</button>
+            </div>
+            <div v-if="selectedMeetingId" class="ms-selected-line">
+              <span class="tag tag-blue ms-selected-chip">
+                {{ selectedMeetingTitle }}
+                <span class="chip-x" @click="pickNewMeeting">✕</span>
+              </span>
+            </div>
+            <div v-if="meetingSearchOpen" class="ms-panel card">
+              <template v-if="meetingSearchKeywords.length">
+                <div class="ms-panel-label">{{ t('mt.recentSearches') }}</div>
+                <div v-for="(kw, ki) in meetingSearchKeywords" :key="kw" class="ms-history-row">
+                  <span class="ms-clock" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6">
+                      <circle cx="12" cy="12" r="9"></circle>
+                      <path d="M12 7v5l3.2 2"></path>
+                    </svg>
+                  </span>
+                  <span class="ms-kw">{{ kw }}</span>
+                  <button
+                    type="button"
+                    class="ms-row-x"
+                    :title="t('mt.removeKeyword')"
+                    @click.stop="removeMeetingKeyword(ki)"
+                  >✕</button>
+                </div>
+              </template>
+              <div class="ms-panel-label">{{ t('mt.matchedMeetings', { count: filteredMeetingList.length }) }}</div>
+              <div class="ms-meeting-row" :class="{ active: !selectedMeetingId }" @click="pickNewMeeting">
+                <span class="ms-mtitle">{{ t('mt.newMeetingOption') }}</span>
+                <span v-if="!selectedMeetingId" class="ms-check">✓</span>
+              </div>
+              <div
+                v-for="m in filteredMeetingList"
+                :key="m.meetingId"
+                class="ms-meeting-row"
+                :class="{ active: String(selectedMeetingId) === String(m.meetingId) }"
+                @click="pickExistingMeeting(String(m.meetingId))"
+              >
+                <span class="ms-mtitle">{{ m.title || m.meetingId }}</span>
+                <span class="ms-mstatus">{{ m.status || '—' }}</span>
+                <span v-if="String(selectedMeetingId) === String(m.meetingId)" class="ms-check">✓</span>
+              </div>
+              <div v-if="!filteredMeetingList.length" class="ms-empty">{{ t('mt.noMatchedMeetings') }}</div>
+              <div class="ms-panel-footer">
+                <button type="button" class="link-inline" @click="clearMeetingSearch">{{ t('mt.clearAllSearch') }}</button>
+              </div>
             </div>
           </div>
-          <select v-model="selectedMeetingId" @change="onExistingMeetingChange">
-            <option value="">{{ t('mt.selectExisting') }}</option>
-            <option v-for="m in filteredMeetingList" :key="m.meetingId" :value="m.meetingId">
-              {{ m.title || m.meetingId }}{{ t('mt.statusWrap', { status: m.status || '—' }) }}
-            </option>
-          </select>
           <div v-if="usingExisting" class="field-hint">{{ t('mt.existingSelectedHint') }}</div>
         </div>
         <div class="form-item">
@@ -1252,14 +1399,10 @@ onBeforeUnmount(() => {
             <label>{{ t('mt.postscriptOptional') }}</label>
             <input v-model="form.remark" :placeholder="t('mt.postscriptPh')" />
           </div>
-          <div class="form-item">
-            <label>{{ t('mt.channel') }}</label>
-            <div style="font-size:calc(13px * var(--fs, 1)); color: var(--text-2); padding-top: 6px">{{ t('mt.feishuCard') }}</div>
-          </div>
         </div>
         <div style="display: flex; justify-content: flex-end; margin-top: 8px; gap: 8px">
           <button class="btn btn-ghost" @click="go(3)">{{ t('mt.prevStep') }}</button>
-          <button v-if="canManage" class="btn btn-primary" :disabled="!minutes?.version" @click="confirmSend">{{ t('mt.confirmSend') }}</button>
+          <button v-if="canManage" class="btn btn-primary" :disabled="!minutes?.version || distributing" @click="confirmSend">{{ distributing ? t('mt.distributeSending') : t('mt.confirmSend') }}</button>
         </div>
       </div>
     </div>
@@ -1319,6 +1462,25 @@ onBeforeUnmount(() => {
               <span v-if="detailMinutes.updatedAt">{{ formatGmtLocal(detailMinutes.updatedAt) }}</span>
             </div>
             <div class="minutes-section">
+              <h4>{{ t('mt.actionItemsTitle') }} · {{ (detailMinutes.actionItems || []).length }}</h4>
+              <table v-if="(detailMinutes.actionItems || []).length" class="todo-table">
+                <tr>
+                  <th>{{ t('mt.thItem') }}</th>
+                  <th>{{ t('mt.thOwner') }}</th>
+                  <th>{{ t('mt.thDue') }}</th>
+                </tr>
+                <tr v-for="(it, i) in detailMinutes.actionItems" :key="i">
+                  <td>
+                    <div>{{ it.title || t('mt.unnamedTodo') }}</div>
+                    <div v-if="it.description" class="detail-todo-desc">{{ it.description }}</div>
+                  </td>
+                  <td>{{ it.ownerName || t('mt.unassigned') }}</td>
+                  <td>{{ it.dueTime ? formatGmtDate(it.dueTime) : t('cal.tbd') }}</td>
+                </tr>
+              </table>
+              <div v-else class="detail-text">{{ t('mt.noActionItems') }}</div>
+            </div>
+            <div class="minutes-section">
               <h4>{{ t('mt.summaryTitle') }}</h4>
               <div class="detail-text">{{ detailMinutes.summary || t('mt.listEmptySummary') }}</div>
             </div>
@@ -1328,24 +1490,6 @@ onBeforeUnmount(() => {
                 <li v-for="(kp, i) in detailMinutes.keyPoints" :key="i">{{ kp }}</li>
               </ul>
               <div v-else class="detail-text">{{ t('mt.noActionItems') }}</div>
-            </div>
-            <div class="minutes-section">
-              <h4>{{ t('mt.actionItemsTitle') }}</h4>
-              <table class="todo-table">
-                <tr>
-                  <th>{{ t('mt.thItem') }}</th>
-                  <th>{{ t('mt.thOwner') }}</th>
-                  <th>{{ t('mt.thDue') }}</th>
-                </tr>
-                <tr v-if="!detailMinutes.actionItems?.length">
-                  <td colspan="3" style="text-align: center; color: var(--text-3)">{{ t('mt.noActionItems') }}</td>
-                </tr>
-                <tr v-for="(it, i) in detailMinutes.actionItems" :key="i">
-                  <td>{{ it.title || t('mt.unnamedTodo') }}</td>
-                  <td>{{ it.ownerName || t('mt.unassigned') }}</td>
-                  <td>{{ it.dueTime ? formatGmtDate(it.dueTime) : t('cal.tbd') }}</td>
-                </tr>
-              </table>
             </div>
           </template>
           <div v-else class="empty-hint" style="padding: 24px 0; text-align: center">{{ t('mt.generatedListEmpty') }}</div>
@@ -1427,8 +1571,27 @@ onBeforeUnmount(() => {
 .link-inline{border:0;background:none;padding:0;color:var(--primary);font-size:calc(12px * var(--fs, 1));cursor:pointer;font-family:inherit}
 .link-inline:hover{text-decoration:underline}
 .field-hint{font-size:calc(11.5px * var(--fs, 1));color:var(--text-3);line-height:calc(1.5 * var(--lh, 1));margin-top:5px}
-.meeting-search-bar{margin-bottom:8px}
-.search-chips{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:6px}
+.meeting-search-bar{position:relative;margin-bottom:8px}
+.ms-input-wrap{position:relative;display:flex;align-items:center}
+.ms-input-wrap .ms-input{padding-right:32px}
+.ms-input-x{position:absolute;right:8px;top:50%;transform:translateY(-50%);border:none;background:transparent;color:var(--text-3);cursor:pointer;font-size:calc(12px * var(--fs, 1));padding:4px;line-height:1}
+.ms-input-x:hover{color:var(--text)}
+.ms-selected-line{margin-top:6px;display:flex;align-items:center;gap:6px}
+.ms-selected-chip{display:inline-flex;align-items:center;max-width:100%}
+.ms-panel{position:absolute;left:0;right:0;top:calc(100% + 4px);z-index:40;background:var(--card);border:1px solid var(--border);border-radius:10px;box-shadow:0 10px 28px rgba(15,23,42,.16);padding:6px 0;max-height:360px;overflow:auto}
+.ms-panel-label{padding:6px 14px 4px;font-size:calc(11.5px * var(--fs, 1));color:var(--text-3)}
+.ms-history-row,.ms-meeting-row{display:flex;align-items:center;gap:10px;padding:9px 14px;font-size:calc(13px * var(--fs, 1));color:var(--text);cursor:pointer}
+.ms-history-row:hover,.ms-meeting-row:hover{background:var(--bg)}
+.ms-meeting-row.active{background:var(--primary-light);color:var(--primary-dark)}
+.ms-clock{display:inline-flex;align-items:center;color:var(--text-3);flex-shrink:0}
+.ms-kw{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ms-row-x{border:none;background:transparent;color:var(--text-3);cursor:pointer;font-size:calc(12px * var(--fs, 1));padding:2px 6px;border-radius:6px;line-height:1;opacity:.7}
+.ms-history-row:hover .ms-row-x,.ms-row-x:hover{opacity:1;color:var(--text)}
+.ms-mtitle{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ms-mstatus{font-size:calc(11.5px * var(--fs, 1));color:var(--text-3);flex-shrink:0}
+.ms-check{color:var(--primary);font-weight:600;flex-shrink:0}
+.ms-empty{padding:10px 14px;font-size:calc(12.5px * var(--fs, 1));color:var(--text-3)}
+.ms-panel-footer{border-top:1px solid var(--border);margin-top:4px;padding:8px 14px 4px}
 .owner-cell{position:relative}
 .owner-chip{display:inline-flex;align-items:center;max-width:100%}
 .owner-change{margin-left:4px}
@@ -1444,6 +1607,7 @@ onBeforeUnmount(() => {
 .minutes-row-meta{display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:calc(12px * var(--fs, 1));color:var(--text-3)}
 .minutes-row-actions{display:flex;gap:6px;flex-shrink:0}
 .detail-text{font-size:calc(13px * var(--fs, 1));color:var(--text-2);line-height:calc(1.8 * var(--lh, 1));white-space:pre-wrap}
+.detail-todo-desc{font-size:calc(11.5px * var(--fs, 1));color:var(--text-3);line-height:calc(1.5 * var(--lh, 1));margin-top:3px;white-space:pre-wrap}
 .detail-points{margin:0;padding-left:20px;font-size:calc(13px * var(--fs, 1));color:var(--text-2);line-height:calc(1.8 * var(--lh, 1))}
 .todo-input{width:100%;box-sizing:border-box;padding:5px 8px;font-size:calc(12.5px * var(--fs, 1));border:1px solid var(--border);border-radius:6px;background:var(--card);color:var(--text)}
 .progress{height:8px;border-radius:999px;background:var(--bg);border:1px solid var(--border);overflow:hidden}

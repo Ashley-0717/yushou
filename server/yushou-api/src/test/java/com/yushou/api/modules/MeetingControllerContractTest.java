@@ -195,15 +195,6 @@ class MeetingControllerContractTest {
     }
 
     @Test
-    void distributeMinutes_emptyChannelsReturnsA0401() throws Exception {
-        mockMvc.perform(post("/api/meetings/m1/distributions")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"minutesVersion\":1,\"channels\":[],\"recipientUserIds\":[\"u1\"]}"))
-                .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.errorCode").value("A0401"));
-    }
-
-    @Test
     void startTranscription_invalidSourceReturnsA0402() throws Exception {
         mockMvc.perform(post("/api/meetings/m1/transcriptions")
                         .contentType(MediaType.APPLICATION_JSON)

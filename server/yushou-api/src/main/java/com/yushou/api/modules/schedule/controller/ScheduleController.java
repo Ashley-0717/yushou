@@ -129,6 +129,15 @@ public class ScheduleController {
         return ApiResponse.ok(scheduleService.cancel(scheduleId));
     }
 
+    /** 11.13 删除日程（物理删除，直接生效；同步删除飞书日历事件） */
+    @DeleteMapping("/schedules/{scheduleId}/permanent")
+    @Idempotent
+    @RequirePermissions("schedule:manage")
+    public ApiResponse<Void> deletePermanent(@PathVariable String scheduleId) {
+        scheduleService.deleteSchedule(scheduleId);
+        return ApiResponse.ok();
+    }
+
     /** 11.8 忙闲查询 */
     @GetMapping("/free_busy")
     @RequirePermissions("schedule:read")
