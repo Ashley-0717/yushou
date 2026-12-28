@@ -2,6 +2,7 @@ package com.yushou.api.modules;
 
 import com.yushou.api.modules.common.vo.ConfirmationRefVO;
 import com.yushou.api.modules.schedule.controller.ScheduleController;
+import com.yushou.api.modules.schedule.dto.CreateMeetingRoomRequest;
 import com.yushou.api.modules.schedule.dto.CreateScheduleDraftRequest;
 import com.yushou.api.modules.schedule.dto.CreateScheduleRequest;
 import com.yushou.api.modules.schedule.dto.FreeBusyQuery;
@@ -11,6 +12,7 @@ import com.yushou.api.modules.schedule.dto.UpdateScheduleDraftRequest;
 import com.yushou.api.modules.schedule.dto.UpdateScheduleRequest;
 import com.yushou.api.modules.schedule.service.ScheduleService;
 import com.yushou.api.modules.schedule.vo.FreeBusyVO;
+import com.yushou.api.modules.schedule.vo.MeetingRoomVO;
 import com.yushou.api.modules.schedule.vo.RoomAvailabilityVO;
 import com.yushou.api.modules.schedule.vo.ScheduleDraftVO;
 import com.yushou.api.modules.schedule.vo.ScheduleVO;
@@ -83,6 +85,21 @@ class ScheduleControllerContractTest {
             RoomAvailabilityVO vo = new RoomAvailabilityVO();
             vo.setSourceStatus("UNAVAILABLE");
             vo.setRooms(new ArrayList<>());
+            return vo;
+        });
+        when(scheduleService.listMeetingRooms()).thenAnswer(invocation -> {
+            MeetingRoomVO vo = new MeetingRoomVO();
+            vo.setRoomId("101");
+            vo.setName("会议室A");
+            vo.setAvailableFlag(true);
+            return List.of(vo);
+        });
+        when(scheduleService.createMeetingRoom(any(CreateMeetingRoomRequest.class))).thenAnswer(invocation -> {
+            CreateMeetingRoomRequest request = invocation.getArgument(0);
+            MeetingRoomVO vo = new MeetingRoomVO();
+            vo.setRoomId("102");
+            vo.setName(request.getName() == null ? "" : request.getName().trim());
+            vo.setAvailableFlag(true);
             return vo;
         });
         mockMvc = ContractTestSupport.mockMvc(new ScheduleController(scheduleService));
@@ -298,5 +315,32 @@ class ScheduleControllerContractTest {
                 .andExpect(jsonPath("$.errorCode").value("00000"))
                 .andExpect(jsonPath("$.data.sourceStatus").value("UNAVAILABLE"))
                 .andExpect(jsonPath("$.data.rooms").isArray());
+    }
+
+    @Test
+    void listMeetingRooms_returnsArray() throws Exception {
+        mockMvc.perform(get("/api/meeting_rooms"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.errorCode").value("00000"))
+                .andExpect(jsonPath("$.data[0].roomId").value("101"))
+                .andExpect(jsonPath("$.data[0].name").value("会议室A"));
+    }
+
+    @Test
+    void createMeetingRoom_blankNameReturnsA0403() throws Exception {
+        mockMvc.perform(post("/api/meeting_rooms")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"\"}"))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void createMeetingRoom_validNameReachesService() throws Exception {
+        mockMvc.perform(post("/api/meeting_rooms")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"谈判室\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.errorCode").value("00000"))
+                .andExpect(jsonPath("$.data.name").value("谈判室"));
     }
 }

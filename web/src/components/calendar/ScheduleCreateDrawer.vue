@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { toast } from '../../composables/useToast'
 import { api } from '../../api/http'
 import { formatGmtLocal, gmtToLocalInfo, localDateStr, localToGmt } from '../../utils/date'
@@ -24,6 +24,11 @@ interface DirectoryUser {
   email: string
 }
 
+interface RoomOption {
+  roomId: string
+  name: string
+}
+
 const draftText = ref('')
 /** 打开抽屉即可直接填写；默认今天 09:00–10:00 */
 const draft = reactive({
@@ -34,7 +39,10 @@ const draft = reactive({
   priority: 'MEDIUM',
   description: '',
   location: '',
+  roomId: '',
 })
+/** 会议位置下拉选项（来自 meeting_room 字典） */
+const roomOptions = ref<RoomOption[]>([])
 /** 结构化参与人：已匹配（matchedFlag=true）提交 attendeeUserIds；未匹配/歧义仅展示与提示 */
 const draftAttendees = ref<DraftAttendee[]>([])
 const peopleKeyword = ref('')
@@ -76,6 +84,7 @@ function applyDraft(d: any) {
   draft.start = s?.time || ''
   draft.end = e?.time || ''
   draft.location = d?.location || ''
+  draft.roomId = d?.roomId || ''
   // 后端尚未支持 priority/description 时保留当前表单值（字段上线后自动回显服务端值）
   if (d && Object.prototype.hasOwnProperty.call(d, 'priority')) draft.priority = normalizePriority(d.priority)
   if (d && Object.prototype.hasOwnProperty.call(d, 'description')) draft.description = d.description || ''
@@ -142,6 +151,7 @@ async function createFromForm() {
         priority: draft.priority,
         description: draft.description,
         location: draft.location.trim(),
+        roomId: draft.roomId || '',
         attendeeUserIds: matchedAttendeeIds(),
         timeZone: browserTimeZone(),
       },
@@ -177,6 +187,7 @@ function buildDraftPayload(): Record<string, any> | null {
     priority: draft.priority,
     description: draft.description,
     location: draft.location,
+    roomId: draft.roomId || '',
   }
 }
 
@@ -297,6 +308,28 @@ function removeAttendee(index: number) {
   draftAttendees.value.splice(index, 1)
 }
 
+/** 加载会议位置字典（meeting_room）作为下拉选项 */
+async function loadRooms() {
+  try {
+    const list = await api.get('/meeting_rooms')
+    roomOptions.value = (Array.isArray(list) ? list : [])
+      .map((r: any) => ({ roomId: String(r?.roomId || ''), name: String(r?.name || '') }))
+      .filter((r: RoomOption) => r.roomId && r.name)
+  } catch {
+    roomOptions.value = []
+  }
+}
+
+/** 选择会议位置后同步地点文本（与地点同名，便于飞书日历展示） */
+function onRoomChange() {
+  const room = roomOptions.value.find((r) => r.roomId === draft.roomId)
+  draft.location = room ? room.name : ''
+}
+
+onMounted(() => {
+  void loadRooms()
+})
+
 onBeforeUnmount(() => {
   if (peopleTimer) clearTimeout(peopleTimer)
 })
@@ -365,8 +398,11 @@ onBeforeUnmount(() => {
           </div>
         </div>
         <div class="form-item" style="margin-bottom: 10px">
-          <label>地点（可选）</label>
-          <input v-model="draft.location" maxlength="200" placeholder="如：会议室 A / 线上会议" />
+          <label>会议位置</label>
+          <select v-model="draft.roomId" @change="onRoomChange">
+            <option value="">不指定</option>
+            <option v-for="r in roomOptions" :key="r.roomId" :value="r.roomId">{{ r.name }}</option>
+          </select>
         </div>
         <div class="form-item" style="margin-bottom: 10px">
           <label>描述 / 备注（可选）</label>
