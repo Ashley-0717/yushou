@@ -197,4 +197,67 @@ public interface KnowledgeBaseMapper extends BaseMapper<KnowledgeBase> {
             """)
     int updateCounters(@Param("id") long id, @Param("tenantId") long tenantId,
                        @Param("documentCount") int documentCount, @Param("chunkCount") int chunkCount);
+
+    /**
+     * 租户级知识库管理员（知识库管理员/管理者/平台管理员）列表查询：所属租户内全部未删除知识库（不做 ACL 过滤）。
+     */
+    @Select("""
+            <script>
+            SELECT kb.*
+            FROM knowledge_base kb
+            WHERE kb.tenant_id = #{tenantId}
+              AND kb.deleted_at IS NULL
+              <if test="keyword != null and keyword != ''">
+                AND kb.name ILIKE CONCAT('%', #{keyword}, '%')
+              </if>
+              <if test="sensitivityLevel != null and sensitivityLevel != ''">
+                AND kb.sensitivity_level = #{sensitivityLevel}
+              </if>
+              <if test="enabled != null">
+                AND kb.enabled = #{enabled}
+              </if>
+            ORDER BY
+              <choose>
+                <when test="sortBy == 'name'">
+                  kb.name <choose><when test="sortOrder == 'ASC'">ASC</when><otherwise>DESC</otherwise></choose>
+                </when>
+                <otherwise>
+                  kb.updated_at <choose><when test="sortOrder == 'ASC'">ASC</when><otherwise>DESC</otherwise></choose>
+                </otherwise>
+              </choose>
+              , kb.id DESC
+            LIMIT #{limit} OFFSET #{offset}
+            </script>
+            """)
+    List<KnowledgeBase> selectTenantAll(@Param("tenantId") long tenantId,
+                                        @Param("keyword") String keyword,
+                                        @Param("sensitivityLevel") String sensitivityLevel,
+                                        @Param("enabled") Boolean enabled,
+                                        @Param("sortBy") String sortBy,
+                                        @Param("sortOrder") String sortOrder,
+                                        @Param("limit") int limit,
+                                        @Param("offset") long offset);
+
+    /** 租户级知识库管理员列表总数：所属租户内全部未删除知识库（不做 ACL 过滤） */
+    @Select("""
+            <script>
+            SELECT COUNT(*)
+            FROM knowledge_base kb
+            WHERE kb.tenant_id = #{tenantId}
+              AND kb.deleted_at IS NULL
+              <if test="keyword != null and keyword != ''">
+                AND kb.name ILIKE CONCAT('%', #{keyword}, '%')
+              </if>
+              <if test="sensitivityLevel != null and sensitivityLevel != ''">
+                AND kb.sensitivity_level = #{sensitivityLevel}
+              </if>
+              <if test="enabled != null">
+                AND kb.enabled = #{enabled}
+              </if>
+            </script>
+            """)
+    long countTenantAll(@Param("tenantId") long tenantId,
+                        @Param("keyword") String keyword,
+                        @Param("sensitivityLevel") String sensitivityLevel,
+                        @Param("enabled") Boolean enabled);
 }

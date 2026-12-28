@@ -32,7 +32,7 @@ import java.util.Set;
 public class KbAccessServiceImpl implements KbAccessService {
 
     /** 7.5 可直接删除知识库的管理角色：知识库管理员、管理者、平台管理员 */
-    private static final Set<String> KB_DELETE_ROLES = Set.of("KB_ADMIN", "EXECUTIVE", "PLATFORM_ADMIN");
+    private static final Set<String> KB_ADMIN_ROLES = Set.of("KB_ADMIN", "EXECUTIVE", "PLATFORM_ADMIN");
 
     private final RoleMapper roleMapper;
     private final KnowledgeBaseMapper kbMapper;
@@ -98,11 +98,14 @@ public class KbAccessServiceImpl implements KbAccessService {
         return kb;
     }
 
-    /** 知识库是否对当前用户可见（owner、ALL 或 ACL 命中） */
+    /** 知识库是否对当前用户可见（owner、租户级知识库管理员、ALL 或 ACL 命中） */
     @Override
     public boolean canRead(KnowledgeBase kb, UserPrincipal user) {
         long userId = KbIds.parseId(user.userId(), "userId");
         if (kb.getOwnerId() != null && kb.getOwnerId() == userId) {
+            return true;
+        }
+        if (isTenantKbAdmin(user)) {
             return true;
         }
         if ("ALL".equals(kb.getAclScope())) {
@@ -125,6 +128,14 @@ public class KbAccessServiceImpl implements KbAccessService {
             }
         }
         return false;
+    }
+
+    @Override
+    public boolean isTenantKbAdmin(UserPrincipal user) {
+        if (user == null || user.roles() == null) {
+            return false;
+        }
+        return user.roles().stream().anyMatch(KB_ADMIN_ROLES::contains);
     }
 
     /** 读权限校验：需要 kb:read 且通过 ACL，否则 A0301 / A0302 */
@@ -160,7 +171,7 @@ public class KbAccessServiceImpl implements KbAccessService {
         if (hasPermission(user, PERM_MANAGE)) {
             return;
         }
-        if (user.roles().stream().anyMatch(KB_DELETE_ROLES::contains)) {
+        if (user.roles().stream().anyMatch(KB_ADMIN_ROLES::contains)) {
             return;
         }
         throw new BizException(ErrorCode.DATA_FORBIDDEN,
