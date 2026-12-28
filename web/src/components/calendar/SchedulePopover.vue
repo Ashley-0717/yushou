@@ -63,6 +63,26 @@ const form = reactive({
   description: '',
 })
 
+/** 会议位置下拉选项（meeting_room 字典中的名称） */
+const roomNames = ref<string[]>([])
+const locationOptions = computed(() => {
+  const list = [...roomNames.value]
+  const cur = form.location.trim()
+  if (cur && !list.includes(cur)) list.unshift(cur)
+  return list
+})
+
+async function loadRooms() {
+  try {
+    const list = await api.get('/meeting_rooms')
+    roomNames.value = (Array.isArray(list) ? list : [])
+      .map((r: any) => String(r?.name || ''))
+      .filter((name: string) => !!name)
+  } catch {
+    roomNames.value = []
+  }
+}
+
 const current = computed<any>(() => detail.value || props.item || {})
 const title = computed(() => current.value.title || '日程详情')
 const status = computed(() => String(current.value.status || 'ACTIVE'))
@@ -86,7 +106,9 @@ const timeText = computed(() => {
 })
 
 const locationText = computed(() => {
-  const parts = [current.value.location, current.value.roomName].filter((v) => v && String(v).trim())
+  const parts = Array.from(
+    new Set([current.value.location, current.value.roomName].map((v) => String(v || '').trim()).filter(Boolean)),
+  )
   return parts.length ? parts.join(' · ') : '—'
 })
 
@@ -135,7 +157,10 @@ watch(
   },
 )
 
-onMounted(load)
+onMounted(() => {
+  void load()
+  void loadRooms()
+})
 
 function startEdit() {
   const s = detail.value
@@ -306,8 +331,11 @@ function viewMeeting() {
         </div>
         <div class="form-row" style="margin-bottom: 8px">
           <div class="form-item">
-            <label>地点</label>
-            <input v-model="form.location" maxlength="200" placeholder="地点（可选）" />
+            <label>会议位置</label>
+            <select v-model="form.location">
+              <option value="">不指定</option>
+              <option v-for="name in locationOptions" :key="name" :value="name">{{ name }}</option>
+            </select>
           </div>
           <div class="form-item">
             <label>优先级</label>

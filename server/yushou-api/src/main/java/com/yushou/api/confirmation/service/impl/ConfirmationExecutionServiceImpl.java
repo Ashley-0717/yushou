@@ -267,6 +267,7 @@ public class ConfirmationExecutionServiceImpl implements ConfirmationExecutionSe
         }
         String location = stringValue(payload.get("location"));
         String roomId = stringValue(payload.get("roomId"));
+        String roomName = stringValue(payload.get("roomName"));
         List<String> attendeeIds = stringList(payload.get("attendeeUserIds"));
         List<Integer> reminderMinutes = intList(payload.get("reminderMinutes"));
         String priority = normalizeSchedulePriority(payload.get("priority"));
@@ -305,7 +306,7 @@ public class ConfirmationExecutionServiceImpl implements ConfirmationExecutionSe
             schedule.setEndTime(end);
             schedule.setLocation(truncate(location, 200));
             schedule.setRoomId(truncate(roomId, 64));
-            schedule.setRoomName("");
+            schedule.setRoomName(truncate(roomName, 100));
             schedule.setAttendees(buildAttendeesJson(tenantId, attendeeIds, organizerId));
             schedule.setReminderMinutes(toJson(reminderMinutes));
             schedule.setSource("PLATFORM");

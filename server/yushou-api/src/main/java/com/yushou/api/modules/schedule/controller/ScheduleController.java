@@ -3,6 +3,7 @@ package com.yushou.api.modules.schedule.controller;
 import com.yushou.api.framework.auth.RequirePermissions;
 import com.yushou.api.framework.idempotency.Idempotent;
 import com.yushou.api.modules.common.vo.ConfirmationRefVO;
+import com.yushou.api.modules.schedule.dto.CreateMeetingRoomRequest;
 import com.yushou.api.modules.schedule.dto.CreateScheduleDraftRequest;
 import com.yushou.api.modules.schedule.dto.CreateScheduleRequest;
 import com.yushou.api.modules.schedule.dto.FreeBusyQuery;
@@ -12,6 +13,7 @@ import com.yushou.api.modules.schedule.dto.UpdateScheduleDraftRequest;
 import com.yushou.api.modules.schedule.dto.UpdateScheduleRequest;
 import com.yushou.api.modules.schedule.service.ScheduleService;
 import com.yushou.api.modules.schedule.vo.FreeBusyVO;
+import com.yushou.api.modules.schedule.vo.MeetingRoomVO;
 import com.yushou.api.modules.schedule.vo.RoomAvailabilityVO;
 import com.yushou.api.modules.schedule.vo.ScheduleCalendarVO;
 import com.yushou.api.modules.schedule.vo.ScheduleDraftVO;
@@ -34,6 +36,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.util.List;
 import java.util.Set;
 
 /**
@@ -138,5 +141,20 @@ public class ScheduleController {
     @RequirePermissions("schedule:read")
     public ApiResponse<RoomAvailabilityVO> roomAvailability(@Valid RoomAvailabilityQuery query) {
         return ApiResponse.ok(scheduleService.roomAvailability(query));
+    }
+
+    /** 11.11 会议位置列表（创建/编辑日程下拉选择） */
+    @GetMapping("/meeting_rooms")
+    @RequirePermissions("schedule:read")
+    public ApiResponse<List<MeetingRoomVO>> listMeetingRooms() {
+        return ApiResponse.ok(scheduleService.listMeetingRooms());
+    }
+
+    /** 11.12 新增会议位置 */
+    @PostMapping("/meeting_rooms")
+    @Idempotent
+    @RequirePermissions("schedule:manage")
+    public ApiResponse<MeetingRoomVO> createMeetingRoom(@Valid @RequestBody CreateMeetingRoomRequest request) {
+        return ApiResponse.ok(scheduleService.createMeetingRoom(request));
     }
 }
