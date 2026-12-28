@@ -58,7 +58,9 @@ const form = reactive({
   start: '',
   end: '',
   location: '',
-  reminders: '',
+  /** 提前提醒：默认 20 分钟，可选 10 / 15 / 20，或选“自定义”手填分钟数 */
+  reminderChoice: '20',
+  reminderCustom: '',
   priority: 'MEDIUM',
   description: '',
 })
@@ -114,7 +116,8 @@ const locationText = computed(() => {
 
 const reminderText = computed(() => {
   const list = detail.value?.reminderMinutes
-  if (!Array.isArray(list) || !list.length) return '不提醒'
+  // 旧日程未配置提醒时按默认提前 20 分钟展示
+  if (!Array.isArray(list) || !list.length) return '提前 20 分钟'
   return `提前 ${list.join(' / ')} 分钟`
 })
 
@@ -168,26 +171,37 @@ function startEdit() {
   form.start = gmtToLocalInput(s.startTime)
   form.end = gmtToLocalInput(s.endTime)
   form.location = s.location || ''
-  form.reminders = Array.isArray(s.reminderMinutes) ? s.reminderMinutes.join(', ') : ''
+  const reminderList: number[] = Array.isArray(s.reminderMinutes)
+    ? s.reminderMinutes.filter((v: any) => Number.isInteger(v) && v >= 0 && v <= 1440)
+    : []
+  setReminderFromMinutes(reminderList.length ? reminderList[0] : 20)
   form.priority = normalizePriority(s.priority)
   form.description = s.description || ''
   editing.value = true
   loadError.value = false
 }
 
-function parseReminders(raw: string): number[] | null {
-  const tokens = raw
-    .split(/[,，\s]+/)
-    .map((t) => t.trim())
-    .filter(Boolean)
-  const set = new Set<number>()
-  for (const t of tokens) {
-    if (!/^\d{1,4}$/.test(t)) return null
-    const n = Number(t)
-    if (n < 0 || n > 1440) return null
-    set.add(n)
+/** 将提醒分钟数回显到“提前提醒”下拉/自定义输入 */
+function setReminderFromMinutes(minutes: number) {
+  if (minutes === 10 || minutes === 15 || minutes === 20) {
+    form.reminderChoice = String(minutes)
+    form.reminderCustom = ''
+  } else {
+    form.reminderChoice = 'custom'
+    form.reminderCustom = String(minutes)
   }
-  return Array.from(set).sort((a, b) => a - b)
+}
+
+/** 读取当前编辑表单的提前提醒分钟数（0~1440 整数），非法返回 null */
+function currentReminderMinutes(): number | null {
+  if (form.reminderChoice === 'custom') {
+    const raw = String(form.reminderCustom ?? '').trim()
+    if (!/^\d{1,4}$/.test(raw)) return null
+    const n = Number(raw)
+    return n >= 0 && n <= 1440 ? n : null
+  }
+  const n = Number(form.reminderChoice)
+  return Number.isInteger(n) && n >= 0 && n <= 1440 ? n : null
 }
 
 async function submitEdit() {
@@ -196,15 +210,15 @@ async function submitEdit() {
   const endTime = localInputToGmt(form.end)
   if (!startTime || !endTime) return toast('请填写完整的开始与结束时间')
   if (endTime <= startTime) return toast('结束时间必须晚于开始时间')
-  const reminders = parseReminders(form.reminders)
-  if (reminders === null) return toast('提前提醒请填写 0～1440 的整数，多个用逗号分隔')
+  const reminder = currentReminderMinutes()
+  if (reminder === null) return toast('提前提醒请填写 0～1440 之间的整数（分钟）')
 
   const payload: Record<string, any> = {
     version: detail.value.version,
     startTime,
     endTime,
     location: form.location.trim(),
-    reminderMinutes: reminders,
+    reminderMinutes: [reminder],
     priority: form.priority,
   }
   if (hasDescription.value) payload.description = form.description
@@ -348,8 +362,24 @@ function viewMeeting() {
           </div>
         </div>
         <div class="form-item" style="margin-bottom: 8px">
-          <label>提前提醒（分钟，多个用逗号分隔）</label>
-          <input v-model="form.reminders" placeholder="如 5, 15；留空表示不提醒" />
+          <label>提前提醒</label>
+          <div style="display: flex; gap: 8px; align-items: center">
+            <select v-model="form.reminderChoice" style="flex: 1">
+              <option value="10">提前 10 分钟</option>
+              <option value="15">提前 15 分钟</option>
+              <option value="20">提前 20 分钟</option>
+              <option value="custom">自定义</option>
+            </select>
+            <input
+              v-if="form.reminderChoice === 'custom'"
+              v-model="form.reminderCustom"
+              type="number"
+              min="0"
+              max="1440"
+              placeholder="分钟数"
+              style="width: 100px"
+            />
+          </div>
         </div>
         <div v-if="hasDescription" class="form-item" style="margin-bottom: 8px">
           <label>描述</label>
