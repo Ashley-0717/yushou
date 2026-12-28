@@ -1002,20 +1002,47 @@ public class MeetingServiceImpl implements MeetingService {
                         "actionItem cannot be confirmed while ownerPending or duePending is true: " + id);
             }
 
-            String ownerId = "";
-            String ownerName = "";
-            if (StringUtils.hasText(item.getOwnerId())) {
+            List<String> ownerIds = new ArrayList<>();
+            List<String> ownerNames = new ArrayList<>();
+            if (item.getOwnerIds() != null && !item.getOwnerIds().isEmpty()) {
+                // 多责任人：逐个校验用户并解析姓名，去重后按选中顺序保存
+                Set<String> seen = new LinkedHashSet<>();
+                for (String rawOwnerId : item.getOwnerIds()) {
+                    if (!StringUtils.hasText(rawOwnerId)) {
+                        continue;
+                    }
+                    long parsedOwnerId = parseId(rawOwnerId, "actionItems[].ownerIds");
+                    String resolvedOwnerId = String.valueOf(parsedOwnerId);
+                    if (!seen.add(resolvedOwnerId)) {
+                        continue;
+                    }
+                    UserDirectoryPort.UserInfo owner = userDirectoryPort.findById(tenantIdText, resolvedOwnerId)
+                            .orElseThrow(() -> BizException.of(ErrorCode.PARAM_INVALID,
+                                    "unknown actionItem ownerId: " + resolvedOwnerId));
+                    ownerIds.add(resolvedOwnerId);
+                    ownerNames.add(truncate(nullToEmpty(owner.name()), 64));
+                }
+            } else if (item.getOwnerNames() != null && !item.getOwnerNames().isEmpty()) {
+                // 手填多个责任人姓名（不绑定系统用户）
+                for (String rawOwnerName : item.getOwnerNames()) {
+                    if (StringUtils.hasText(rawOwnerName)) {
+                        ownerNames.add(truncate(rawOwnerName.trim(), 64));
+                    }
+                }
+            } else if (StringUtils.hasText(item.getOwnerId())) {
                 long parsedOwnerId = parseId(item.getOwnerId(), "actionItems[].ownerId");
                 final String resolvedOwnerId = String.valueOf(parsedOwnerId);
-                ownerId = resolvedOwnerId;
                 UserDirectoryPort.UserInfo owner = userDirectoryPort.findById(tenantIdText, resolvedOwnerId)
                         .orElseThrow(() -> BizException.of(ErrorCode.PARAM_INVALID,
                                 "unknown actionItem ownerId: " + resolvedOwnerId));
-                ownerName = truncate(nullToEmpty(owner.name()), 64);
+                ownerIds.add(resolvedOwnerId);
+                ownerNames.add(truncate(nullToEmpty(owner.name()), 64));
             } else if (StringUtils.hasText(item.getOwnerName())) {
                 // 手填纪要待办：允许只填负责人姓名（不绑定系统用户）
-                ownerName = truncate(item.getOwnerName().trim(), 64);
+                ownerNames.add(truncate(item.getOwnerName().trim(), 64));
             }
+            String ownerId = ownerIds.isEmpty() ? "" : ownerIds.get(0);
+            String ownerName = truncate(String.join("、", ownerNames), 64);
 
             String dueTime = "";
             if (StringUtils.hasText(item.getDueTime())) {
@@ -1042,6 +1069,8 @@ public class MeetingServiceImpl implements MeetingService {
             out.setDescription(item.getDescription() == null ? "" : item.getDescription());
             out.setOwnerId(ownerId);
             out.setOwnerName(ownerName);
+            out.setOwnerIds(ownerIds);
+            out.setOwnerNames(ownerNames);
             out.setOwnerPending(ownerPending);
             out.setDueTime(dueTime);
             out.setDuePending(duePending);
@@ -1172,14 +1201,38 @@ public class MeetingServiceImpl implements MeetingService {
         vo.setKeyPoints(parseStringList(minute.getKeyPoints()));
         vo.setResolutions(parseResolutions(minute.getResolutions()));
         List<MinuteActionItemVO> actionItems = parseActionItems(minute.getActionItems());
-        // 兼容历史数据：仅存了 ownerId 未存 ownerName 时回填负责人姓名
+        // 兼容历史数据：仅存了 ownerId 未存 ownerName 时回填负责人姓名；补齐多责任人列表
         if (minute.getTenantId() != null) {
             String tenantText = String.valueOf(minute.getTenantId());
             for (MinuteActionItemVO item : actionItems) {
-                if (item != null && StringUtils.hasText(item.getOwnerId()) && !StringUtils.hasText(item.getOwnerName())) {
+                if (item == null) {
+                    continue;
+                }
+                if (StringUtils.hasText(item.getOwnerId()) && !StringUtils.hasText(item.getOwnerName())) {
                     userDirectoryPort.findById(tenantText, item.getOwnerId())
                             .ifPresent(user -> item.setOwnerName(truncate(nullToEmpty(user.name()), 64)));
                 }
+                List<String> ids = item.getOwnerIds() == null ? new ArrayList<>() : new ArrayList<>(item.getOwnerIds());
+                List<String> names = item.getOwnerNames() == null ? new ArrayList<>() : new ArrayList<>(item.getOwnerNames());
+                if (ids.isEmpty() && names.isEmpty()) {
+                    if (StringUtils.hasText(item.getOwnerId())) {
+                        ids.add(item.getOwnerId());
+                    }
+                    if (StringUtils.hasText(item.getOwnerName())) {
+                        names.add(item.getOwnerName());
+                    }
+                }
+                if (!names.isEmpty() && !StringUtils.hasText(item.getOwnerName())) {
+                    item.setOwnerName(truncate(String.join("、", names), 64));
+                }
+                while (ids.size() < names.size()) {
+                    ids.add("");
+                }
+                while (names.size() < ids.size()) {
+                    names.add("");
+                }
+                item.setOwnerIds(ids);
+                item.setOwnerNames(names);
             }
         }
         vo.setActionItems(actionItems);

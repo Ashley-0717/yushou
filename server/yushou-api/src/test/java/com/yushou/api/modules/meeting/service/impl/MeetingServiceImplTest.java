@@ -1223,6 +1223,38 @@ class MeetingServiceImplTest {
     }
 
     @Test
+    void updateMinutes_multipleOwnersAreNormalized() throws Exception {
+        stubMeeting(visibleMeeting());
+        when(minuteMapper.selectByMeeting(TENANT_ID, MEETING_ID))
+                .thenReturn(minute(MINUTE_ID, "DRAFT", 1, "摘要")).thenReturn(null);
+        when(userDirectoryPort.findById(TENANT, "2001")).thenReturn(Optional.of(userInfo("2001", "李四", "lisi@example.com")));
+        when(userDirectoryPort.findById(TENANT, "2002")).thenReturn(Optional.of(userInfo("2002", "王五", "wangwu@example.com")));
+        when(minuteMapper.updateWithVersion(anyLong(), anyLong(), any(), any(), any(), any(), any(), any(),
+                any(), any(), anyInt())).thenReturn(1);
+
+        UpdateMinutesRequest request = new UpdateMinutesRequest();
+        request.setVersion(1);
+        MinuteActionItemVO item = new MinuteActionItemVO();
+        item.setTitle("完成联调");
+        item.setOwnerIds(List.of("2001", "2002"));
+        item.setDueTime("2026-12-30 10:00:00");
+        item.setConfirmed(true);
+        request.setActionItems(List.of(item));
+
+        service.updateMinutes("1001", request);
+
+        ArgumentCaptor<String> actionItemsArg = ArgumentCaptor.forClass(String.class);
+        verify(minuteMapper).updateWithVersion(eq(MINUTE_ID), eq(TENANT_ID), any(), any(), any(),
+                actionItemsArg.capture(), eq("DRAFT"), isNull(), eq(""), isNull(), eq(1));
+        List<MinuteActionItemVO> saved = readActionItems(actionItemsArg.getValue());
+        assertThat(saved).hasSize(1);
+        assertThat(saved.get(0).getOwnerIds()).containsExactly("2001", "2002");
+        assertThat(saved.get(0).getOwnerNames()).containsExactly("李四", "王五");
+        assertThat(saved.get(0).getOwnerId()).isEqualTo("2001");
+        assertThat(saved.get(0).getOwnerName()).isEqualTo("李四、王五");
+    }
+
+    @Test
     void updateMinutes_unknownOwnerReturnsA0402() {
         stubMeeting(visibleMeeting());
         when(minuteMapper.selectByMeeting(TENANT_ID, MEETING_ID)).thenReturn(minute(MINUTE_ID, "DRAFT", 1, "摘要"));
