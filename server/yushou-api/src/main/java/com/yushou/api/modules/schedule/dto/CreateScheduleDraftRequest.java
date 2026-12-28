@@ -24,6 +24,13 @@ public class CreateScheduleDraftRequest {
     @Size(max = 100)
     private String title;
 
+    /** 优先级：LOW / MEDIUM / HIGH / URGENT；缺省或空按 MEDIUM，非法枚举 A0402 */
+    private String priority;
+
+    /** 描述/备注，≤1000 字 */
+    @Size(max = 1000)
+    private String description;
+
     /** 明确开始时间（GMT，yyyy-MM-dd HH:mm:ss） */
     private LocalDateTime startTime;
 

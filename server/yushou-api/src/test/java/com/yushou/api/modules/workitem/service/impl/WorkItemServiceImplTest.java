@@ -197,6 +197,23 @@ class WorkItemServiceImplTest {
     }
 
     @Test
+    void listMapsDueAfterFilterToUtcCondition() {
+        WorkItemListQuery query = new WorkItemListQuery();
+        query.setDueAfter(LocalDateTime.of(2026, 12, 28, 0, 0));
+        query.setDueBefore(LocalDateTime.of(2026, 12, 31, 10, 0));
+        ArgumentCaptor<WorkItemListCondition> countCaptor = ArgumentCaptor.forClass(WorkItemListCondition.class);
+        when(workItemMapper.countList(countCaptor.capture())).thenReturn(0L);
+
+        service.list(query);
+
+        WorkItemListCondition condition = countCaptor.getValue();
+        assertThat(condition.dueAfter())
+                .isEqualTo(OffsetDateTime.of(2026, 12, 28, 0, 0, 0, 0, ZoneOffset.UTC));
+        assertThat(condition.dueBefore())
+                .isEqualTo(OffsetDateTime.of(2026, 12, 31, 10, 0, 0, 0, ZoneOffset.UTC));
+    }
+
+    @Test
     void listSortAndClampPage() {
         WorkItemListQuery query = new WorkItemListQuery();
         query.setPageNum(9);

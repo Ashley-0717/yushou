@@ -66,6 +66,15 @@ public interface MeetingMapper extends BaseMapper<Meeting> {
             """)
     long countVisible(@Param("q") MeetingListCondition condition);
 
+    /** 11.5 日程详情反查关联会议：按 related_schedule_id 取最新一条未删除会议的 meetingId。 */
+    @Select("""
+            SELECT m.id FROM meeting m
+            WHERE m.tenant_id = #{tenantId} AND m.related_schedule_id = #{scheduleId} AND m.deleted_at IS NULL
+            ORDER BY m.created_at DESC, m.id DESC
+            LIMIT 1
+            """)
+    Long selectLatestIdByRelatedScheduleId(@Param("tenantId") long tenantId, @Param("scheduleId") long scheduleId);
+
     /** 更新会议状态并重置失败原因（传 "{}" 表示清空）。 */
     @Update("""
             UPDATE meeting

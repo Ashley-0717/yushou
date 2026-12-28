@@ -468,7 +468,20 @@ public class ConfirmationServiceImpl implements ConfirmationService {
                 parseMap(r.getDecision()),
                 parseMap(r.getExecutionResult()),
                 TimeFormat.gmt(r.getCreatedAt()),
-                TimeFormat.gmt(r.getUpdatedAt()));
+                TimeFormat.gmt(r.getUpdatedAt()),
+                buildRelatedId(r));
+    }
+
+    /** 13.9 待我确认角标关联：从 payload 依次取 scheduleId → draftId → workItemId → fileId。 */
+    private String buildRelatedId(Confirmation r) {
+        Map<String, Object> payload = parseMap(r.getPayload());
+        for (String key : List.of("scheduleId", "draftId", "workItemId", "fileId")) {
+            Object value = payload.get(key);
+            if (value != null && StringUtils.hasText(String.valueOf(value))) {
+                return String.valueOf(value).trim();
+            }
+        }
+        return "";
     }
 
     private String buildPayloadSummary(Confirmation r) {
