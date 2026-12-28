@@ -6,6 +6,7 @@ import com.yushou.api.document.dto.TaskAcceptedResponse;
 import com.yushou.api.document.service.DocumentTaskService;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import com.yushou.api.framework.auth.RequirePermissions;
 import com.yushou.api.framework.idempotency.Idempotent;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -26,6 +27,7 @@ public class DocumentDraftController {
     }
 
     @Idempotent
+    @RequirePermissions("document:process")
     @PostMapping
     public ResponseEntity<ApiResponse<TaskAcceptedResponse>> draft(
             @RequestBody(required = false) DraftRequest request) {

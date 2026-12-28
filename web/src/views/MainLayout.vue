@@ -10,21 +10,26 @@ import { primaryRoleLabel, roleLabels } from '../utils/labels'
 
 const route = useRoute()
 const router = useRouter()
-const { user, userName, canManageUsers, loadMe } = useUser()
+const { user, userName, canManageUsers, hasAnyPermission, loadMe } = useUser()
 const { t, locale, setLocale, syncLocaleFromServer } = useI18n()
 
-const mainMenus = computed(() => [
-  { path: '/', ico: '🏠', label: t('nav.home') },
-  { path: '/tasks', ico: '📋', label: t('nav.tasks') },
-])
+/** 菜单按功能权限裁剪：没有对应权限的入口不渲染（服务端仍独立鉴权） */
+const mainMenus = computed(() =>
+  [
+    { path: '/', ico: '🏠', label: t('nav.home'), permissions: [] as string[] },
+    { path: '/tasks', ico: '📋', label: t('nav.tasks'), permissions: ['task:read'] },
+  ].filter((m) => !m.permissions.length || hasAnyPermission(m.permissions)),
+)
 
-const sceneMenus = computed(() => [
-  { path: '/meeting', ico: '📝', label: t('nav.meeting') },
-  { path: '/knowledge', ico: '📚', label: t('nav.knowledge') },
-  { path: '/kb', ico: '🔍', label: t('nav.kb') },
-  { path: '/calendar', ico: '📅', label: t('nav.calendar') },
-  { path: '/docs', ico: '📄', label: t('nav.docs') },
-])
+const sceneMenus = computed(() =>
+  [
+    { path: '/meeting', ico: '📝', label: t('nav.meeting'), permissions: ['meeting:read', 'meeting:manage'] },
+    { path: '/knowledge', ico: '📚', label: t('nav.knowledge'), permissions: ['kb:read', 'kb:manage'] },
+    { path: '/kb', ico: '🔍', label: t('nav.kb'), permissions: ['kb:read'] },
+    { path: '/calendar', ico: '📅', label: t('nav.calendar'), permissions: ['schedule:read', 'work_item:read'] },
+    { path: '/docs', ico: '📄', label: t('nav.docs'), permissions: ['document:read', 'document:upload', 'document:process'] },
+  ].filter((m) => hasAnyPermission(m.permissions)),
+)
 
 /** 顶栏身份徽标：主身份取权限最高角色，悬停展示全部角色 */
 const identityLabel = computed(() => primaryRoleLabel(user.value?.roles) || t('profile.noRole'))

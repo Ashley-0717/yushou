@@ -7,6 +7,7 @@ import com.yushou.api.knowledge.service.KbAccessService;
 import com.yushou.api.knowledge.service.impl.KbAccessServiceImpl;
 import com.yushou.api.knowledge.service.impl.KnowledgeBaseServiceImpl;
 import com.yushou.api.knowledge.service.KbIndexService;
+import com.yushou.api.support.RoleBasedDataScope;
 import com.yushou.common.api.PageResult;
 import com.yushou.mapper.AppUserMapper;
 import com.yushou.mapper.AuditLogMapper;
@@ -36,8 +37,9 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * 租户级知识库管理员（知识库管理员/管理者/平台管理员）：所属租户内全部用户的知识库可见可管；
- * 普通员工仍按 owner/ACL 判定；列表查询按租户全量口径（仍受 tenantId 隔离）。
+ * 租户级知识库管理员（数据范围 ALL 且持有 kb:manage，如知识库管理员/管理者/平台管理员）：
+ * 所属租户内全部用户的知识库可见可管；普通员工仍按 owner/ACL 判定；
+ * 列表查询按租户全量口径（仍受 tenantId 隔离）。
  */
 class KnowledgeBaseTenantAdminAccessTest {
 
@@ -56,7 +58,8 @@ class KnowledgeBaseTenantAdminAccessTest {
     void setUp() {
         roleMapper = mock(RoleMapper.class);
         aclMapper = mock(KnowledgeBaseAclMapper.class);
-        access = new KbAccessServiceImpl(roleMapper, mock(KnowledgeBaseMapper.class), aclMapper, mock(AppUserMapper.class));
+        access = new KbAccessServiceImpl(roleMapper, mock(KnowledgeBaseMapper.class), aclMapper,
+                mock(AppUserMapper.class), new RoleBasedDataScope());
         kb = new KnowledgeBase();
         kb.setId(KB_ID);
         kb.setTenantId(TENANT_ID);
@@ -71,7 +74,9 @@ class KnowledgeBaseTenantAdminAccessTest {
     }
 
     @Test
-    void tenantKbAdminRolesCanReadOthersRestrictedKnowledgeBase() {
+    void tenantKbAdminCanReadOthersRestrictedKnowledgeBase() {
+        when(roleMapper.selectPermissionCodes(TENANT_ID, OTHER_USER_ID)).thenReturn(List.of("kb:read", "kb:manage"));
+
         assertThat(access.canRead(kb, user(OTHER_USER_ID, Set.of("KB_ADMIN")))).isTrue();
         assertThat(access.canRead(kb, user(OTHER_USER_ID, Set.of("EXECUTIVE")))).isTrue();
         assertThat(access.canRead(kb, user(OTHER_USER_ID, Set.of("PLATFORM_ADMIN")))).isTrue();
@@ -81,7 +86,26 @@ class KnowledgeBaseTenantAdminAccessTest {
     }
 
     @Test
+    void allScopeWithoutKbManageIsNotTenantKbAdmin() {
+        when(roleMapper.selectPermissionCodes(TENANT_ID, OTHER_USER_ID)).thenReturn(List.of("admin:audit:read", "audit:export"));
+
+        assertThat(access.isTenantKbAdmin(user(OTHER_USER_ID, Set.of("SECURITY_AUDITOR")))).isFalse();
+        assertThat(access.canRead(kb, user(OTHER_USER_ID, Set.of("SECURITY_AUDITOR")))).isFalse();
+    }
+
+    @Test
+    void kbManageWithSelfScopeIsNotTenantKbAdmin() {
+        // 员工数据范围 SELF：即使持有 kb:manage 也不是租户级知识库管理员，不能看到他人受限知识库
+        when(roleMapper.selectPermissionCodes(TENANT_ID, OTHER_USER_ID)).thenReturn(List.of("kb:read", "kb:manage"));
+
+        assertThat(access.isTenantKbAdmin(user(OTHER_USER_ID, Set.of("EMPLOYEE")))).isFalse();
+        assertThat(access.canRead(kb, user(OTHER_USER_ID, Set.of("EMPLOYEE")))).isFalse();
+    }
+
+    @Test
     void ordinaryEmployeeCannotReadOthersRestrictedKnowledgeBase() {
+        when(roleMapper.selectPermissionCodes(TENANT_ID, OTHER_USER_ID)).thenReturn(List.of("kb:read"));
+
         assertThat(access.canRead(kb, user(OTHER_USER_ID, Set.of("EMPLOYEE")))).isFalse();
         assertThat(access.isTenantKbAdmin(user(OTHER_USER_ID, Set.of("EMPLOYEE")))).isFalse();
         assertThat(access.isTenantKbAdmin(null)).isFalse();

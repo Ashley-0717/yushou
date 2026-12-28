@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import WorkItemDrawer from './WorkItemDrawer.vue'
+import { useUser } from '../../composables/useUser'
 import { toast } from '../../composables/useToast'
 import { api } from '../../api/http'
 import { t } from '../../i18n'
@@ -20,6 +21,10 @@ const emit = defineEmits<{
   (e: 'calendar-changed'): void
   (e: 'work-items-changed', items: any[]): void
 }>()
+
+const { hasPermission } = useUser()
+/** 创建/提取/变更状态待办需 work_item:manage，无权限不展示对应操作 */
+const canManageWork = computed(() => hasPermission('work_item:manage'))
 
 type PanelTab = 'confirm' | 'work'
 const activeTab = ref<PanelTab>('confirm')
@@ -245,7 +250,7 @@ onBeforeUnmount(() => {
       <div v-if="board?.summary" class="work-summary">
         <div>{{ t('cal.summaryLine', { total: board.summary.total ?? 0, today: board.summary.dueTodayCount ?? 0, overdue: board.summary.overdueCount ?? 0, weekDone: board.summary.doneThisWeekCount ?? 0 }) }}</div>
       </div>
-      <div class="work-actions">
+      <div v-if="canManageWork" class="work-actions">
         <button type="button" class="btn btn-primary btn-sm" @click="showCreate = !showCreate; showExtract = false">{{ t('cal.newTodo') }}</button>
         <button type="button" class="btn btn-ghost btn-sm" @click="showExtract = !showExtract; showCreate = false">{{ t('cal.extractFrom') }}</button>
       </div>
@@ -298,8 +303,8 @@ onBeforeUnmount(() => {
           <div
             class="todo-check"
             :class="{ done: w.status === 'DONE' || w.status === 'CANCELLED' }"
-            :title="w.status === 'DONE' ? t('cal.reopen') : t('cal.markDone')"
-            @click="toggleWork(w)"
+            :title="canManageWork ? (w.status === 'DONE' ? t('cal.reopen') : t('cal.markDone')) : ''"
+            @click="canManageWork && toggleWork(w)"
           >
             {{ w.status === 'DONE' ? '✓' : '' }}
           </div>

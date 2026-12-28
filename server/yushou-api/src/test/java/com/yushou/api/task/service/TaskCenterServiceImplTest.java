@@ -17,6 +17,7 @@ import com.yushou.api.task.dto.TaskTakeoverRequest;
 import com.yushou.api.task.dto.TaskTakeoverResponse;
 import com.yushou.api.task.dto.TaskTransitionResponse;
 import com.yushou.api.task.service.impl.TaskCenterServiceImpl;
+import com.yushou.api.support.RoleBasedDataScope;
 import com.yushou.common.api.PageResult;
 import com.yushou.common.exception.BizException;
 import com.yushou.mapper.ConfirmationMapper;
@@ -115,7 +116,8 @@ class TaskCenterServiceImplTest {
         sseExecutor = mock(ThreadPoolTaskExecutor.class);
         service = new TaskCenterServiceImpl(taskExecution, taskRunService, taskMapper, stepMapper,
                 eventMapper, confirmationMapper, kbAccess, docAccess, conversationMapper, messageMapper,
-                fileObjectMapper, documentMapper, kbMapper, audit, objectMapper, sseExecutor);
+                fileObjectMapper, documentMapper, kbMapper, audit, new RoleBasedDataScope(), objectMapper,
+                sseExecutor);
         withUser(USER_ID, "300", "EMPLOYEE");
     }
 

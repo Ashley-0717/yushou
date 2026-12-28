@@ -1,6 +1,8 @@
 package com.yushou.api.modules.workitem.service.impl;
 
 import com.yushou.api.document.service.DocumentService;
+import com.yushou.api.auth.service.DataScopeService;
+import com.yushou.api.auth.service.EffectiveDataScope;
 import com.yushou.api.framework.auth.AuthContext;
 import com.yushou.api.framework.auth.UserPrincipal;
 import com.yushou.api.modules.meeting.service.MeetingService;
@@ -94,8 +96,6 @@ public class WorkItemServiceImpl implements WorkItemService {
     private static final Set<String> STATUSES = Set.of("TODO", "DOING", "DONE", "CANCELLED");
     private static final Set<String> PRIORITIES = Set.of("LOW", "MEDIUM", "HIGH", "URGENT");
     private static final Set<String> SOURCE_TYPES = Set.of("TEXT", "MEETING_MINUTES", "DOCUMENT", "CONVERSATION_MESSAGE");
-    private static final Set<String> DEPT_VIEW_ROLES = Set.of("DEPT_MANAGER", "PLATFORM_ADMIN", "EXECUTIVE");
-    private static final Set<String> ADMIN_ROLES = Set.of("PLATFORM_ADMIN", "EXECUTIVE");
     private static final List<String> BOARD_STATUSES = List.of("TODO", "DOING", "DONE");
     private static final Map<String, Set<String>> ALLOWED_TRANSITIONS = Map.of(
             "TODO", Set.of("DOING", "DONE", "CANCELLED"),
@@ -121,6 +121,7 @@ public class WorkItemServiceImpl implements WorkItemService {
     private final MeetingService meetingService;
     private final DocumentService documentService;
     private final ConversationMessageMapper conversationMessageMapper;
+    private final DataScopeService dataScopeService;
 
     // =====================================================================
     // 12.1 查询待办列表
@@ -138,7 +139,7 @@ public class WorkItemServiceImpl implements WorkItemService {
         Long deptId = null;
         if ("dept".equals(view)) {
             deptId = resolveDeptScope(principal, query.getDeptId());
-        } else if ("all".equals(view) && !hasAnyRole(principal, ADMIN_ROLES)) {
+        } else if ("all".equals(view) && !dataScopeService.isAllScope(principal)) {
             throw BizException.of(ErrorCode.DATA_FORBIDDEN, "view=all is not allowed for current user");
         }
 
@@ -592,7 +593,7 @@ public class WorkItemServiceImpl implements WorkItemService {
             throw BizException.of(ErrorCode.NOT_FOUND, "work item not found: " + workItemId);
         }
         boolean isCreator = item.getCreatorId() != null && item.getCreatorId() == userId;
-        if (!isCreator && !hasAnyRole(principal, ADMIN_ROLES)) {
+        if (!isCreator && !dataScopeService.isAllScope(principal)) {
             throw BizException.of(ErrorCode.DATA_FORBIDDEN,
                     "only creator or admin can delete work item: " + workItemId);
         }
@@ -804,27 +805,38 @@ public class WorkItemServiceImpl implements WorkItemService {
                 allowAll ? "view must be mine, dept or all" : "view must be mine or dept");
     }
 
-    /** view=dept 的部门范围：主管仅限本部门；管理员可指定 deptId，缺省取本人部门。 */
+    /**
+     * view=dept 的部门范围（统一数据范围解析）：ALL 范围可指定任意 deptId（缺省本人部门）；
+     * 部门范围仅限授权部门（DEPT 为主部门，CUSTOM_DEPT 为角色配置部门），越权返回 A0302。
+     */
     private Long resolveDeptScope(UserPrincipal principal, String rawDeptId) {
-        if (!hasAnyRole(principal, DEPT_VIEW_ROLES)) {
+        EffectiveDataScope scope = dataScopeService.resolve(principal);
+        if (!scope.hasDept()) {
             throw BizException.of(ErrorCode.DATA_FORBIDDEN, "view=dept is not allowed for current user");
         }
         Long requested = StringUtils.hasText(rawDeptId) ? parseId(rawDeptId, "deptId") : null;
         Long ownDept = parseLongOrNull(principal.deptId());
-        if (hasAnyRole(principal, ADMIN_ROLES)) {
+        if (scope.isAll()) {
             Long effective = requested != null ? requested : ownDept;
             if (effective == null) {
                 throw BizException.of(ErrorCode.DATA_FORBIDDEN, "deptId is required for view=dept");
             }
             return effective;
         }
-        if (ownDept == null) {
+        Set<String> allowed = scope.deptIds();
+        if (allowed.isEmpty()) {
             throw BizException.of(ErrorCode.DATA_FORBIDDEN, "current user has no department scope");
         }
-        if (requested != null && !requested.equals(ownDept)) {
+        if (requested != null && !allowed.contains(String.valueOf(requested))) {
             throw BizException.of(ErrorCode.DATA_FORBIDDEN, "deptId is outside your department scope");
         }
-        return ownDept;
+        if (requested != null) {
+            return requested;
+        }
+        if (ownDept != null && allowed.contains(String.valueOf(ownDept))) {
+            return ownDept;
+        }
+        return Long.valueOf(allowed.iterator().next());
     }
 
     private List<String> normalizeStatuses(List<String> rawStatuses) {
@@ -874,7 +886,7 @@ public class WorkItemServiceImpl implements WorkItemService {
         return item;
     }
 
-    /** 可见：创建人、责任人、管理员、同部门主管。 */
+    /** 可见：创建人、责任人，或数据范围覆盖到责任人/创建人所在部门（统一数据范围解析：ALL 全部、部门范围按授权部门）。 */
     private boolean canView(UserPrincipal principal, String tenantIdText, WorkItem item, long userId) {
         if (item.getCreatorId() != null && item.getCreatorId() == userId) {
             return true;
@@ -882,38 +894,35 @@ public class WorkItemServiceImpl implements WorkItemService {
         if (item.getOwnerId() != null && item.getOwnerId() == userId) {
             return true;
         }
-        if (hasAnyRole(principal, ADMIN_ROLES)) {
+        EffectiveDataScope scope = dataScopeService.resolve(principal);
+        if (scope.isAll()) {
             return true;
         }
-        return principal.hasRole("DEPT_MANAGER") && isInManagerDept(principal, tenantIdText, item);
+        if (!scope.hasDept()) {
+            return false;
+        }
+        if (matchesDept(tenantIdText, item.getOwnerId(), scope.deptIds())) {
+            return true;
+        }
+        return item.getCreatorId() != null && !item.getCreatorId().equals(item.getOwnerId())
+                && matchesDept(tenantIdText, item.getCreatorId(), scope.deptIds());
     }
 
-    /** 可修改/状态变更/同步：创建人、责任人、部门主管（授权范围内）、管理员。 */
+    /** 可修改/状态变更/同步：创建人、责任人、数据范围覆盖该待办的部门主管、管理员。 */
     private boolean canEdit(UserPrincipal principal, String tenantIdText, WorkItem item, long userId) {
         return canView(principal, tenantIdText, item, userId);
     }
 
-    private boolean isInManagerDept(UserPrincipal principal, String tenantIdText, WorkItem item) {
-        Long ownDept = parseLongOrNull(principal.deptId());
-        if (ownDept == null) {
-            return false;
-        }
-        if (matchesDept(tenantIdText, item.getOwnerId(), ownDept)) {
-            return true;
-        }
-        return item.getCreatorId() != null && !item.getCreatorId().equals(item.getOwnerId())
-                && matchesDept(tenantIdText, item.getCreatorId(), ownDept);
-    }
-
-    private boolean matchesDept(String tenantIdText, Long targetUserId, Long deptId) {
-        if (targetUserId == null) {
+    private boolean matchesDept(String tenantIdText, Long targetUserId, Set<String> deptIds) {
+        if (targetUserId == null || deptIds == null || deptIds.isEmpty()) {
             return false;
         }
         try {
             return userDirectoryPort.findById(tenantIdText, String.valueOf(targetUserId))
                     .map(UserDirectoryPort.UserInfo::deptId)
-                    .map(WorkItemServiceImpl::parseLongOrNull)
-                    .filter(deptId::equals)
+                    .filter(StringUtils::hasText)
+                    .map(String::trim)
+                    .filter(deptIds::contains)
                     .isPresent();
         } catch (Exception e) {
             return false;
@@ -1066,17 +1075,6 @@ public class WorkItemServiceImpl implements WorkItemService {
         return "%" + escaped + "%";
     }
 
-    private static boolean hasAnyRole(UserPrincipal principal, Set<String> roles) {
-        if (principal == null || principal.roles() == null) {
-            return false;
-        }
-        for (String role : principal.roles()) {
-            if (roles.contains(role)) {
-                return true;
-            }
-        }
-        return false;
-    }
 
     private String resolveUserName(UserPrincipal principal, String tenantIdText) {
         if (StringUtils.hasText(principal.name())) {

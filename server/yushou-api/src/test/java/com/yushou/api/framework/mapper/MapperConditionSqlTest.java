@@ -37,7 +37,7 @@ class MapperConditionSqlTest {
         Configuration configuration = new Configuration();
         configuration.addMapper(MeetingMapper.class);
 
-        MeetingListCondition full = new MeetingListCondition(7L, 1001L, "1001", "%评审%", "CREATED",
+        MeetingListCondition full = new MeetingListCondition(7L, 1001L, "1001", false, "%评审%", "CREATED",
                 START, END, "createdAt", true, 20, 40L);
         BoundSql pageSql = boundSql(configuration, MeetingMapper.class, "selectVisiblePage", full);
 
@@ -52,7 +52,7 @@ class MapperConditionSqlTest {
         assertAllConditionParametersResolve(configuration, pageSql, full);
 
         // 空条件：<if> 分支全部跳过；默认按 start_time 降序
-        MeetingListCondition bare = new MeetingListCondition(7L, 1001L, "1001", null, null,
+        MeetingListCondition bare = new MeetingListCondition(7L, 1001L, "1001", false, null, null,
                 null, null, null, false, 20, 0L);
         BoundSql bareCountSql = boundSql(configuration, MeetingMapper.class, "countVisible", bare);
         assertThat(bareCountSql.getSql())
@@ -63,6 +63,16 @@ class MapperConditionSqlTest {
 
         assertThat(boundSql(configuration, MeetingMapper.class, "selectVisiblePage", bare).getSql())
                 .containsPattern("ORDER BY\\s+m\\.start_time\\s+DESC");
+
+        // allScope=true：数据范围为全租户，可见条件替换为 TRUE，不再按创建人/主持人/参会人过滤
+        MeetingListCondition allScope = new MeetingListCondition(7L, 1001L, "1001", true, null, null,
+                null, null, null, false, 20, 0L);
+        BoundSql allSql = boundSql(configuration, MeetingMapper.class, "countVisible", allScope);
+        assertThat(allSql.getSql())
+                .contains("TRUE")
+                .doesNotContain("m.creator_id")
+                .doesNotContain("m.participants");
+        assertAllConditionParametersResolve(configuration, allSql, allScope);
     }
 
     @Test
@@ -110,7 +120,7 @@ class MapperConditionSqlTest {
         Configuration configuration = new Configuration();
         configuration.addMapper(ScheduleMapper.class);
 
-        ScheduleListCondition list = new ScheduleListCondition(7L, 1001L, "1001", START, END, true, 20, 0L);
+        ScheduleListCondition list = new ScheduleListCondition(7L, 1001L, "1001", false, START, END, true, 20, 0L);
         BoundSql listSql = boundSql(configuration, ScheduleMapper.class, "selectVisiblePage", list);
         assertThat(listSql.getSql())
                 .contains("s.start_time < ?")
@@ -118,6 +128,15 @@ class MapperConditionSqlTest {
                 .containsPattern("ORDER BY\\s+s\\.start_time\\s+ASC")
                 .contains("LIMIT ? OFFSET ?");
         assertAllConditionParametersResolve(configuration, listSql, list);
+
+        // allScope=true：全租户可见，可见条件替换为 TRUE
+        ScheduleListCondition allList = new ScheduleListCondition(7L, 1001L, "1001", true, START, END, true, 20, 0L);
+        BoundSql allListSql = boundSql(configuration, ScheduleMapper.class, "countVisible", allList);
+        assertThat(allListSql.getSql())
+                .contains("TRUE")
+                .doesNotContain("s.organizer_id")
+                .doesNotContain("s.attendees");
+        assertAllConditionParametersResolve(configuration, allListSql, allList);
 
         ScheduleOverlapQuery overlap = new ScheduleOverlapQuery(7L, List.of("1001", "1002"), 7001L,
                 START, END);
@@ -130,7 +149,7 @@ class MapperConditionSqlTest {
         assertThat(countQParameters(configuration, overlapSql, overlap)).isEqualTo(4);
 
         // 11.10 日历聚合：仅按 start_time 区间 + 可见性过滤，不过滤 status（CANCELLED 也返回）
-        ScheduleCalendarCondition calendar = new ScheduleCalendarCondition(7L, 1001L, "1001", START, END, 500);
+        ScheduleCalendarCondition calendar = new ScheduleCalendarCondition(7L, 1001L, "1001", false, START, END, 500);
         BoundSql startSql = boundSql(configuration, ScheduleMapper.class, "selectCalendarStartTimes", calendar);
         assertThat(startSql.getSql())
                 .contains("s.tenant_id = ?")

@@ -26,6 +26,7 @@ import com.yushou.api.modules.workitem.vo.WorkItemCommentCreatedVO;
 import com.yushou.api.modules.workitem.vo.WorkItemCommentVO;
 import com.yushou.api.modules.workitem.vo.WorkItemDeleteVO;
 import com.yushou.api.modules.workitem.vo.WorkItemVO;
+import com.yushou.api.support.RoleBasedDataScope;
 import com.yushou.common.api.ErrorCode;
 import com.yushou.common.api.PageQuery;
 import com.yushou.common.api.PageResult;
@@ -126,7 +127,8 @@ class WorkItemServiceImplTest {
         documentService = mock(DocumentService.class);
         conversationMessageMapper = mock(ConversationMessageMapper.class);
         service = spy(new WorkItemServiceImpl(workItemMapper, commentMapper, userDirectoryPort, taskPort,
-                confirmationPort, auditPort, meetingService, documentService, conversationMessageMapper));
+                confirmationPort, auditPort, meetingService, documentService, conversationMessageMapper,
+                new RoleBasedDataScope()));
         doReturn(NOW).when(service).currentTime();
         loginAs(USER, DEPT_A, "EMPLOYEE");
         when(workItemMapper.insertWorkItem(any())).thenReturn(1);

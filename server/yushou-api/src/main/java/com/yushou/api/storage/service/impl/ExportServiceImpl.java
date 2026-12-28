@@ -46,6 +46,7 @@ public class ExportServiceImpl implements ExportService {
 
     private static final Set<ExportSourceType> TEMPLATE_SUPPORTED =
             Set.of(ExportSourceType.MEETING_MINUTES, ExportSourceType.DOCUMENT_DRAFT);
+    private static final String EXPORT_CREATE_PERMISSION = "export:create";
 
     private final ExportTaskMapper exportTaskMapper;
     private final FileObjectMapper fileObjectMapper;
@@ -85,8 +86,13 @@ public class ExportServiceImpl implements ExportService {
             templateId = parseLong(request.getTemplateId(), "templateId");
         }
 
+        Set<String> permissions = permissionsOf(principal);
+        // 导出文件需持有「创建导出」权限（export:create）；审计日志导出由安全审计员通过 audit:export 独立授权
+        if (sourceType != ExportSourceType.AUDIT_LOG && !permissions.contains(EXPORT_CREATE_PERMISSION)) {
+            throw BizException.of(ErrorCode.FORBIDDEN, "missing permission: " + EXPORT_CREATE_PERMISSION);
+        }
         String requiredPermission = sourceType.requiredPermission();
-        if (!permissionsOf(principal).contains(requiredPermission)) {
+        if (!permissions.contains(requiredPermission)) {
             throw BizException.of(ErrorCode.FORBIDDEN, "missing permission: " + requiredPermission);
         }
 

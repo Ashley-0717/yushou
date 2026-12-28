@@ -7,6 +7,8 @@ import com.yushou.api.task.service.TaskRunService;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.yushou.api.audit.service.AuditService;
+import com.yushou.api.auth.service.DataScopeService;
+import com.yushou.api.auth.service.EffectiveDataScope;
 import com.yushou.model.entity.Conversation;
 import com.yushou.model.entity.ConversationMessage;
 import com.yushou.mapper.ConversationMapper;
@@ -84,8 +86,6 @@ public class TaskCenterServiceImpl implements TaskCenterService {
             "CREATED", "PLANNING", "RUNNING", "WAITING_CONFIRM", "PAUSED", "SUCCEEDED", "FAILED", "CANCELLED");
     private static final Set<String> TARGET_STATUSES = Set.of("PAUSED", "RUNNING", "CANCELLED", "PLANNING");
     private static final Set<String> TERMINAL_STATUSES = Set.of("SUCCEEDED", "FAILED", "CANCELLED");
-    private static final Set<String> DEPT_VIEW_ROLES = Set.of("DEPT_MANAGER", "PLATFORM_ADMIN", "EXECUTIVE");
-    private static final Set<String> ALL_VIEW_ROLES = Set.of("PLATFORM_ADMIN", "EXECUTIVE");
     /** 管理任务权限码：取消、重试、接管任务（管理者/平台管理员可操作租户内全部任务，部门主管限本部门） */
     private static final String PERM_TASK_MANAGE = "task:manage";
     private static final Set<String> ALLOWED_ATTACHMENT_EXT = Set.of(
@@ -112,6 +112,7 @@ public class TaskCenterServiceImpl implements TaskCenterService {
     private final DocumentMapper documentMapper;
     private final KnowledgeBaseMapper kbMapper;
     private final AuditService audit;
+    private final DataScopeService dataScopeService;
     private final ObjectMapper objectMapper;
     private final ThreadPoolTaskExecutor sseExecutor;
 
@@ -129,6 +130,7 @@ public class TaskCenterServiceImpl implements TaskCenterService {
                              DocumentMapper documentMapper,
                              KnowledgeBaseMapper kbMapper,
                              AuditService audit,
+                             DataScopeService dataScopeService,
                              ObjectMapper objectMapper,
                              @Qualifier("yushouSseExecutor") ThreadPoolTaskExecutor sseExecutor) {
         this.taskExecution = taskExecution;
@@ -145,6 +147,7 @@ public class TaskCenterServiceImpl implements TaskCenterService {
         this.documentMapper = documentMapper;
         this.kbMapper = kbMapper;
         this.audit = audit;
+        this.dataScopeService = dataScopeService;
         this.objectMapper = objectMapper;
         this.sseExecutor = sseExecutor;
     }
@@ -235,7 +238,7 @@ public class TaskCenterServiceImpl implements TaskCenterService {
         if ("mine".equals(view)) {
             // 默认本人
         } else if ("dept".equals(view)) {
-            if (!hasAnyRole(user, DEPT_VIEW_ROLES)) {
+            if (!dataScopeService.hasDeptScope(user)) {
                 throw new BizException(ErrorCode.FORBIDDEN, "view=dept is not allowed for current user");
             }
             deptId = parseDeptId(user.deptId());
@@ -243,7 +246,7 @@ public class TaskCenterServiceImpl implements TaskCenterService {
                 throw new BizException(ErrorCode.FORBIDDEN, "current user has no department scope");
             }
         } else if ("all".equals(view)) {
-            if (!hasAnyRole(user, ALL_VIEW_ROLES)) {
+            if (!dataScopeService.isAllScope(user)) {
                 throw new BizException(ErrorCode.FORBIDDEN, "view=all is not allowed for current user");
             }
         } else {
@@ -588,17 +591,18 @@ public class TaskCenterServiceImpl implements TaskCenterService {
         return kbAccess.hasPermission(user, PERM_TASK_MANAGE) && canAccessTask(user, tenantId, userId, task);
     }
 
+    /** 统一数据范围判定：本人；ALL 范围（管理者/平台管理员）租户内全部；部门范围（部门主管/自定义部门）按归属人部门匹配 */
     private boolean canAccessTask(UserPrincipal user, long tenantId, long userId, Task task) {
         if (task.getUserId() != null && task.getUserId() == userId) {
             return true;
         }
-        if (hasAnyRole(user, ALL_VIEW_ROLES)) {
+        EffectiveDataScope scope = dataScopeService.resolve(user);
+        if (scope.isAll()) {
             return true;
         }
-        if (user.hasRole("DEPT_MANAGER")) {
-            Long userDept = parseDeptId(user.deptId());
+        if (scope.hasDept()) {
             Long taskDept = task.getUserId() == null ? null : taskMapper.selectUserDept(tenantId, task.getUserId());
-            return userDept != null && userDept.equals(taskDept);
+            return taskDept != null && scope.deptIds().contains(String.valueOf(taskDept));
         }
         return false;
     }
@@ -1020,17 +1024,6 @@ public class TaskCenterServiceImpl implements TaskCenterService {
         }
     }
 
-    private static boolean hasAnyRole(UserPrincipal user, Set<String> roles) {
-        if (user == null) {
-            return false;
-        }
-        for (String role : user.roles()) {
-            if (roles.contains(role)) {
-                return true;
-            }
-        }
-        return false;
-    }
 
     private Map<String, Object> parseMapJson(String json) {
         if (!StringUtils.hasText(json)) {

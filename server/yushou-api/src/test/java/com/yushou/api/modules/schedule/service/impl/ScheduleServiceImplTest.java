@@ -31,6 +31,7 @@ import com.yushou.api.modules.schedule.vo.ScheduleDraftAttendeeVO;
 import com.yushou.api.modules.schedule.vo.ScheduleDraftVO;
 import com.yushou.api.modules.schedule.vo.ScheduleVO;
 import com.yushou.api.modules.support.ContractTestSupport;
+import com.yushou.api.support.RoleBasedDataScope;
 import com.yushou.common.api.PageResult;
 import com.yushou.common.exception.BizException;
 import com.yushou.mapper.MeetingMapper;
@@ -140,7 +141,7 @@ class ScheduleServiceImplTest {
         preferenceService = mock(PreferenceService.class);
         service = spy(new ScheduleServiceImpl(scheduleMapper, draftMapper, feishuCalendarPort,
                 userDirectoryPort, confirmationPort, auditPort, textParser, objectMapper,
-                meetingMapper, meetingRoomMapper, preferenceService));
+                meetingMapper, meetingRoomMapper, preferenceService, new RoleBasedDataScope()));
         when(preferenceService.get()).thenReturn(new PreferencesResponse("zh-CN", "Asia/Shanghai",
                 new PreferencesResponse.NotificationChannels(true, false, false),
                 new PreferencesResponse.QuietHours(false, "22:00", "08:00"), Map.of()));

@@ -2,6 +2,7 @@
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import UserAvatar from '../UserAvatar.vue'
+import { useUser } from '../../composables/useUser'
 import { toast } from '../../composables/useToast'
 import { api } from '../../api/http'
 import { t } from '../../i18n'
@@ -48,6 +49,9 @@ const emit = defineEmits<{
 }>()
 
 const router = useRouter()
+const { hasPermission } = useUser()
+/** 改期/取消日程需 schedule:manage，无权限不展示操作按钮 */
+const canManageSchedule = computed(() => hasPermission('schedule:manage'))
 
 const detail = ref<any>(null)
 const loading = ref(false)
@@ -335,7 +339,7 @@ function viewMeeting() {
       </div>
 
       <!-- 改期 / 编辑表单 -->
-      <div v-if="editing" class="pop-edit">
+      <div v-if="editing && canManageSchedule" class="pop-edit">
         <div class="form-row" style="margin-bottom: 8px">
           <div class="form-item">
             <label>{{ t('cal.startTime') }}</label>
@@ -397,7 +401,7 @@ function viewMeeting() {
         <div class="pop-hint">{{ t('cal.editHint') }}</div>
       </div>
 
-      <div v-else class="pop-actions">
+      <div v-else-if="canManageSchedule" class="pop-actions">
         <button type="button" class="btn btn-ghost btn-sm" :disabled="!detail" @click="startEdit">{{ t('cal.rescheduleEdit') }}</button>
         <button
           type="button"

@@ -15,6 +15,7 @@ import com.yushou.api.document.service.DocumentTaskService;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import com.yushou.api.framework.auth.RequirePermissions;
 import com.yushou.api.framework.idempotency.Idempotent;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -43,6 +44,7 @@ public class DocumentController {
 
     /** 8.1 上传文档 POST /api/documents（multipart/form-data；异步解析） */
     @Idempotent
+    @RequirePermissions("document:upload")
     @PostMapping(consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public ApiResponse<DocumentView> upload(
             @RequestParam(value = "file", required = false) MultipartFile file,
@@ -53,6 +55,7 @@ public class DocumentController {
     }
 
     /** 8.2 查询我的文档 GET /api/documents */
+    @RequirePermissions("document:read")
     @GetMapping
     public ApiResponse<PageResult<DocumentSummaryView>> list(
             @RequestParam(required = false) String keyword,
@@ -69,6 +72,7 @@ public class DocumentController {
     }
 
     /** 8.3 文档详情 GET /api/documents/{documentId} */
+    @RequirePermissions("document:read")
     @GetMapping("/{documentId}")
     public ApiResponse<DocumentView> detail(@PathVariable String documentId) {
         return ApiResponse.ok(documentService.detail(documentId));
@@ -76,6 +80,7 @@ public class DocumentController {
 
     /** 8.4 删除文档 DELETE /api/documents/{documentId}（创建 DOCUMENT_DELETE 确认单，HTTP 202） */
     @Idempotent
+    @RequirePermissions("document:process")
     @DeleteMapping("/{documentId}")
     public ResponseEntity<ApiResponse<?>> delete(@PathVariable String documentId) {
         DocumentDeleteOutcome outcome = documentService.delete(documentId);
@@ -89,6 +94,7 @@ public class DocumentController {
     }
 
     /** 8.5 解析结果 GET /api/documents/{documentId}/parse_result */
+    @RequirePermissions("document:read")
     @GetMapping("/{documentId}/parse_result")
     public ApiResponse<ParseResultResponse> parseResult(
             @PathVariable String documentId,
@@ -99,6 +105,7 @@ public class DocumentController {
 
     /** 8.6 生成文档摘要 POST /api/documents/{documentId}/summaries（HTTP 202） */
     @Idempotent
+    @RequirePermissions("document:process")
     @PostMapping("/{documentId}/summaries")
     public ResponseEntity<ApiResponse<TaskAcceptedResponse>> summarize(
             @PathVariable String documentId,

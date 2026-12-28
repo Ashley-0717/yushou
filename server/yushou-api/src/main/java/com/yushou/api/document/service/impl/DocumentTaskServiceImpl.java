@@ -117,6 +117,7 @@ public class DocumentTaskServiceImpl implements DocumentTaskService {
     @Override
     public TaskAcceptedResponse summarize(String documentIdRaw, SummaryRequest request) {
         UserPrincipal user = docAccess.requireUser();
+        docAccess.requirePermission(user, "document:process");
         long tenantId = KbIds.parseId(user.tenantId(), "tenantId");
         long userId = KbIds.parseId(user.userId(), "userId");
         long documentId = docAccess.parseId(documentIdRaw, "documentId");
@@ -285,6 +286,7 @@ public class DocumentTaskServiceImpl implements DocumentTaskService {
     @Override
     public TaskAcceptedResponse compare(ComparisonRequest request) {
         UserPrincipal user = docAccess.requireUser();
+        docAccess.requirePermission(user, "document:process");
         long tenantId = KbIds.parseId(user.tenantId(), "tenantId");
         long userId = KbIds.parseId(user.userId(), "userId");
         if (request == null || request.documentIds() == null || request.documentIds().isEmpty()) {
@@ -516,6 +518,7 @@ public class DocumentTaskServiceImpl implements DocumentTaskService {
     @Override
     public TaskAcceptedResponse draft(DraftRequest request) {
         UserPrincipal user = docAccess.requireUser();
+        docAccess.requirePermission(user, "document:process");
         long tenantId = KbIds.parseId(user.tenantId(), "tenantId");
         long userId = KbIds.parseId(user.userId(), "userId");
         if (request == null || !StringUtils.hasText(request.instruction())) {

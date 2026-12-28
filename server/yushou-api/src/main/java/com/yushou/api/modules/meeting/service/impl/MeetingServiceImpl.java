@@ -2,6 +2,7 @@ package com.yushou.api.modules.meeting.service.impl;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.yushou.api.auth.service.DataScopeService;
 import com.yushou.api.framework.auth.AuthContext;
 import com.yushou.api.framework.auth.UserPrincipal;
 import com.yushou.api.modules.common.port.AuditPort;
@@ -111,6 +112,7 @@ public class MeetingServiceImpl implements MeetingService {
     private final FileServicePort fileServicePort;
     private final UserDirectoryPort userDirectoryPort;
     private final AuditPort auditPort;
+    private final DataScopeService dataScopeService;
     private final ObjectMapper objectMapper;
 
     // =====================================================================
@@ -189,8 +191,9 @@ public class MeetingServiceImpl implements MeetingService {
         OffsetDateTime startFrom = toUtc(q.getStartTimeFrom());
         OffsetDateTime startTo = toUtc(q.getStartTimeTo());
 
+        boolean allScope = dataScopeService.isAllScope(principal);
         MeetingListCondition condition = new MeetingListCondition(tenantId, userId, principal.userId(),
-                keywordPattern, status, startFrom, startTo, sortBy, asc, 0, 0L);
+                allScope, keywordPattern, status, startFrom, startTo, sortBy, asc, 0, 0L);
         long total = meetingMapper.countVisible(condition);
         if (total <= 0) {
             return PageResult.of(List.of(), 0, q);
@@ -218,7 +221,7 @@ public class MeetingServiceImpl implements MeetingService {
         UserPrincipal principal = AuthContext.require();
         long tenantId = principalTenantId(principal);
         long userId = principalUserId(principal);
-        Meeting meeting = requireVisibleMeeting(tenantId, userId, principal.userId(), meetingId);
+        Meeting meeting = requireVisibleMeeting(tenantId, userId, principal.userId(), meetingId, principal);
         MeetingTranscription transcription = transcriptionMapper.selectLatest(tenantId, meeting.getId());
         MeetingMinute minute = minuteMapper.selectByMeeting(tenantId, meeting.getId());
         return toMeetingVO(meeting, true, transcription, minute);
@@ -235,7 +238,7 @@ public class MeetingServiceImpl implements MeetingService {
         long tenantId = principalTenantId(principal);
         long userId = principalUserId(principal);
         String tenantIdText = String.valueOf(tenantId);
-        Meeting meeting = requireVisibleMeeting(tenantId, userId, principal.userId(), meetingId);
+        Meeting meeting = requireVisibleMeeting(tenantId, userId, principal.userId(), meetingId, principal);
         if (request == null) {
             throw BizException.of(ErrorCode.PARAM_MISSING, "request body is required");
         }
@@ -322,7 +325,7 @@ public class MeetingServiceImpl implements MeetingService {
         UserPrincipal principal = AuthContext.require();
         long tenantId = principalTenantId(principal);
         long userId = principalUserId(principal);
-        Meeting meeting = requireVisibleMeeting(tenantId, userId, principal.userId(), meetingId);
+        Meeting meeting = requireVisibleMeeting(tenantId, userId, principal.userId(), meetingId, principal);
         MeetingTranscription transcription = transcriptionMapper.selectLatest(tenantId, meeting.getId());
         if (transcription == null) {
             return new TranscriptVO();
@@ -340,7 +343,7 @@ public class MeetingServiceImpl implements MeetingService {
         UserPrincipal principal = AuthContext.require();
         long tenantId = principalTenantId(principal);
         long userId = principalUserId(principal);
-        Meeting meeting = requireVisibleMeeting(tenantId, userId, principal.userId(), meetingId);
+        Meeting meeting = requireVisibleMeeting(tenantId, userId, principal.userId(), meetingId, principal);
         if (request == null) {
             throw BizException.of(ErrorCode.PARAM_MISSING, "request body is required");
         }
@@ -432,7 +435,7 @@ public class MeetingServiceImpl implements MeetingService {
         long tenantId = principalTenantId(principal);
         long userId = principalUserId(principal);
         String tenantIdText = String.valueOf(tenantId);
-        Meeting meeting = requireVisibleMeeting(tenantId, userId, principal.userId(), meetingId);
+        Meeting meeting = requireVisibleMeeting(tenantId, userId, principal.userId(), meetingId, principal);
         MeetingTranscription transcription = transcriptionMapper.selectLatest(tenantId, meeting.getId());
         if (transcription == null || !"COMPLETED".equals(transcription.getStatus())) {
             throw BizException.of(ErrorCode.STATE_CONFLICT, "transcription is not completed yet",
@@ -498,7 +501,7 @@ public class MeetingServiceImpl implements MeetingService {
         UserPrincipal principal = AuthContext.require();
         long tenantId = principalTenantId(principal);
         long userId = principalUserId(principal);
-        Meeting meeting = requireVisibleMeeting(tenantId, userId, principal.userId(), meetingId);
+        Meeting meeting = requireVisibleMeeting(tenantId, userId, principal.userId(), meetingId, principal);
         MeetingMinute minute = minuteMapper.selectByMeeting(tenantId, meeting.getId());
         if (minute == null) {
             return MinutesVO.none(String.valueOf(meeting.getId()));
@@ -517,7 +520,7 @@ public class MeetingServiceImpl implements MeetingService {
         long tenantId = principalTenantId(principal);
         long userId = principalUserId(principal);
         String tenantIdText = String.valueOf(tenantId);
-        Meeting meeting = requireVisibleMeeting(tenantId, userId, principal.userId(), meetingId);
+        Meeting meeting = requireVisibleMeeting(tenantId, userId, principal.userId(), meetingId, principal);
         if (request == null) {
             throw BizException.of(ErrorCode.PARAM_MISSING, "request body is required");
         }
@@ -605,7 +608,7 @@ public class MeetingServiceImpl implements MeetingService {
         UserPrincipal principal = AuthContext.require();
         long tenantId = principalTenantId(principal);
         long userId = principalUserId(principal);
-        Meeting meeting = requireVisibleMeeting(tenantId, userId, principal.userId(), meetingId);
+        Meeting meeting = requireVisibleMeeting(tenantId, userId, principal.userId(), meetingId, principal);
         PageQuery q = pageQuery == null ? new PageQuery() : pageQuery;
         int pageSize = q.resolvedPageSize();
         boolean asc = q.isAsc();
@@ -646,7 +649,7 @@ public class MeetingServiceImpl implements MeetingService {
         long tenantId = principalTenantId(principal);
         long userId = principalUserId(principal);
         String tenantIdText = String.valueOf(tenantId);
-        Meeting meeting = requireVisibleMeeting(tenantId, userId, principal.userId(), meetingId);
+        Meeting meeting = requireVisibleMeeting(tenantId, userId, principal.userId(), meetingId, principal);
         if (request == null) {
             throw BizException.of(ErrorCode.PARAM_MISSING, "request body is required");
         }
@@ -769,19 +772,24 @@ public class MeetingServiceImpl implements MeetingService {
     // 会议访问控制与参与者
     // =====================================================================
 
-    private Meeting requireVisibleMeeting(long tenantId, long userId, String userIdText, String meetingIdRaw) {
+    private Meeting requireVisibleMeeting(long tenantId, long userId, String userIdText, String meetingIdRaw,
+                                          UserPrincipal principal) {
         long meetingId = parseId(meetingIdRaw, "meetingId");
         Meeting meeting = meetingMapper.selectActive(meetingId, tenantId);
         if (meeting == null) {
             throw BizException.of(ErrorCode.NOT_FOUND, "meeting not found: " + meetingIdRaw);
         }
-        if (!canAccess(meeting, userId, userIdText)) {
+        if (!canAccess(meeting, userId, userIdText, principal)) {
             throw BizException.of(ErrorCode.DATA_FORBIDDEN, "no access to meeting: " + meetingIdRaw);
         }
         return meeting;
     }
 
-    private boolean canAccess(Meeting meeting, long userId, String userIdText) {
+    /** 可见性：创建者、主持人、参会人，或数据范围为全租户（role.data_scope=ALL）的管理者/平台管理员 */
+    private boolean canAccess(Meeting meeting, long userId, String userIdText, UserPrincipal principal) {
+        if (dataScopeService.isAllScope(principal)) {
+            return true;
+        }
         if (meeting.getCreatorId() != null && meeting.getCreatorId() == userId) {
             return true;
         }

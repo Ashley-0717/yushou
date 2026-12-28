@@ -1,5 +1,6 @@
 package com.yushou.api.knowledge.service.impl;
 
+import com.yushou.api.auth.service.DataScopeService;
 import com.yushou.api.knowledge.service.KbAccessService;
 import com.yushou.api.knowledge.support.KbIds;
 
@@ -25,28 +26,29 @@ import java.util.Set;
  * 第七章知识库权限判定：
  *  - 功能权限（RBAC 权限码 kb:read / kb:manage）来自 role.permission_codes；
  *  - 数据权限（ACL）来自 knowledge_base_acl：ALL / DEPT / ROLE / USER，知识库 owner 始终可见可管理；
- *  - 管理操作（7.2/7.4/7.7/7.8/7.9）需 kb:manage 或 owner；
- *  - 删除（7.5）允许创建人本人、知识库管理员（KB_ADMIN / kb:manage）、管理者（EXECUTIVE）与平台管理员（PLATFORM_ADMIN）。
+ *  - 租户级知识库管理员 = 数据范围为全租户（role.data_scope=ALL）且持有 kb:manage；
+ *  - 管理操作（7.2/7.4/7.7/7.8/7.9）需 kb:manage 或 owner，且知识库须在可见范围（本人/ACL/公开）内；
+ *  - 删除（7.5）需创建人本人，或 kb:manage 且知识库在可见范围内。
  */
 @Service
 public class KbAccessServiceImpl implements KbAccessService {
-
-    /** 7.5 可直接删除知识库的管理角色：知识库管理员、管理者、平台管理员 */
-    private static final Set<String> KB_ADMIN_ROLES = Set.of("KB_ADMIN", "EXECUTIVE", "PLATFORM_ADMIN");
 
     private final RoleMapper roleMapper;
     private final KnowledgeBaseMapper kbMapper;
     private final KnowledgeBaseAclMapper aclMapper;
     private final AppUserMapper appUserMapper;
+    private final DataScopeService dataScopeService;
 
     public KbAccessServiceImpl(RoleMapper roleMapper,
                            KnowledgeBaseMapper kbMapper,
                            KnowledgeBaseAclMapper aclMapper,
-                           AppUserMapper appUserMapper) {
+                           AppUserMapper appUserMapper,
+                           DataScopeService dataScopeService) {
         this.roleMapper = roleMapper;
         this.kbMapper = kbMapper;
         this.aclMapper = aclMapper;
         this.appUserMapper = appUserMapper;
+        this.dataScopeService = dataScopeService;
     }
 
     @Override
@@ -130,12 +132,13 @@ public class KbAccessServiceImpl implements KbAccessService {
         return false;
     }
 
+    /** 租户级知识库管理员：数据范围为全租户（ALL）且持有 kb:manage（知识库管理员/管理者/平台管理员均满足） */
     @Override
     public boolean isTenantKbAdmin(UserPrincipal user) {
-        if (user == null || user.roles() == null) {
+        if (user == null) {
             return false;
         }
-        return user.roles().stream().anyMatch(KB_ADMIN_ROLES::contains);
+        return dataScopeService.isAllScope(user) && hasPermission(user, PERM_MANAGE);
     }
 
     /** 读权限校验：需要 kb:read 且通过 ACL，否则 A0301 / A0302 */
@@ -147,20 +150,29 @@ public class KbAccessServiceImpl implements KbAccessService {
         }
     }
 
-    /** 管理权限校验：kb:manage 或知识库 owner */
+    /**
+     * 管理权限校验：kb:manage（且知识库在可见范围内）或知识库 owner。
+     * 不具备 kb:manage 返回 A0301；有权限但不可见（如仅授部门范围的主管操作部门外知识库）返回 A0302。
+     */
     @Override
     public void requireManage(KnowledgeBase kb, UserPrincipal user) {
         long userId = KbIds.parseId(user.userId(), "userId");
-        if (hasPermission(user, PERM_MANAGE)) {
+        if (kb.getOwnerId() != null && kb.getOwnerId() == userId) {
             return;
         }
-        if (kb.getOwnerId() != null && kb.getOwnerId() == userId) {
+        if (hasPermission(user, PERM_MANAGE)) {
+            if (!canRead(kb, user)) {
+                throw new BizException(ErrorCode.DATA_FORBIDDEN,
+                        "knowledge base is not visible to current user: " + kb.getId());
+            }
             return;
         }
         throw new BizException(ErrorCode.FORBIDDEN, "missing permission: " + PERM_MANAGE);
     }
 
-    /** 删除权限校验：创建人本人、知识库管理员（KB_ADMIN / kb:manage）、管理者（EXECUTIVE）、平台管理员（PLATFORM_ADMIN） */
+    /**
+     * 删除权限校验：创建人本人，或持有 kb:manage 且知识库在可见范围内（本人/ACL/公开；租户级知识库管理员天然可见全租户）。
+     */
     @Override
     public void requireDelete(KnowledgeBase kb, UserPrincipal user) {
         long userId = KbIds.parseId(user.userId(), "userId");
@@ -168,14 +180,11 @@ public class KbAccessServiceImpl implements KbAccessService {
         if (owner) {
             return;
         }
-        if (hasPermission(user, PERM_MANAGE)) {
-            return;
-        }
-        if (user.roles().stream().anyMatch(KB_ADMIN_ROLES::contains)) {
+        if (hasPermission(user, PERM_MANAGE) && canRead(kb, user)) {
             return;
         }
         throw new BizException(ErrorCode.DATA_FORBIDDEN,
-                "only owner, knowledge base admin, executive or platform admin can delete knowledge base");
+                "knowledge base is out of visible scope or missing kb:manage permission");
     }
 
     @Override

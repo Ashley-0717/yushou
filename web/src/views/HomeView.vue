@@ -5,9 +5,11 @@ import { toast } from '../composables/useToast'
 import { api } from '../api/http'
 import { streamChat } from '../api/chat'
 import { useI18n } from '../composables/useI18n'
+import { useUser } from '../composables/useUser'
 
 const router = useRouter()
 const { t } = useI18n()
+const { hasAnyPermission } = useUser()
 
 const rawName = ref(localStorage.getItem('yushou_user') || '')
 const userName = computed(() => rawName.value || t('home.defaultUser'))
@@ -75,6 +77,22 @@ const chips = ref<HomeChip[]>([
   { ico: '📄', labelKey: 'home.chipDocs', path: '/docs' },
   { ico: '📅', labelKey: 'home.chipCalendar', path: '/calendar' },
 ])
+
+/** 页面访问所需权限（与侧栏菜单口径一致）：无权限的快捷入口/场景卡片不展示 */
+const ROUTE_PERMISSIONS: Record<string, string[]> = {
+  '/tasks': ['task:read'],
+  '/meeting': ['meeting:read', 'meeting:manage'],
+  '/knowledge': ['kb:read', 'kb:manage'],
+  '/kb': ['kb:read'],
+  '/calendar': ['schedule:read', 'work_item:read'],
+  '/docs': ['document:read', 'document:upload', 'document:process'],
+}
+function canVisit(path: string): boolean {
+  const need = ROUTE_PERMISSIONS[path]
+  return !need || hasAnyPermission(need)
+}
+const visibleChips = computed(() => chips.value.filter((c) => canVisit(c.path)))
+const visibleScenes = computed(() => scenes.value.filter((s) => canVisit(s.path)))
 
 function tagClass(status: string) {
   if (['已完成', 'SUCCEEDED', 'SUCCESS'].includes(status)) return 'tag-green'
@@ -301,7 +319,7 @@ onMounted(refresh)
     </div>
 
     <div class="quick-chips">
-      <div v-for="(c, idx) in chips" :key="`${c.path}-${idx}`" class="chip" @click="go(c.path)">
+      <div v-for="(c, idx) in visibleChips" :key="`${c.path}-${idx}`" class="chip" @click="go(c.path)">
         {{ c.ico }} {{ c.label || (c.labelKey ? t(c.labelKey) : '') }}
       </div>
     </div>
@@ -322,10 +340,10 @@ onMounted(refresh)
               {{ t('home.sceneTitle') }}
               <span class="more" style="cursor: pointer" @click="showScenes">{{ t('home.viewAll') }}</span>
             </div>
-            <div v-if="!scenes.length" class="empty-hint">{{ t('home.noScenes') }}</div>
+            <div v-if="!visibleScenes.length" class="empty-hint">{{ t('home.noScenes') }}</div>
             <div v-else class="scene-grid" style="grid-template-columns: repeat(2, 1fr)">
               <div
-                v-for="(s, idx) in scenes"
+                v-for="(s, idx) in visibleScenes"
                 :key="`${s.path}-${idx}`"
                 class="scene-card card"
                 @click="go(s.path)"

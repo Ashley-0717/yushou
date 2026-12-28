@@ -57,6 +57,16 @@ export function useUser() {
     const permissions = state.user?.permissions || []
     return roles.includes('PLATFORM_ADMIN') || permissions.includes('admin:user:write')
   })
+  const permissions = computed<string[]>(() => state.user?.permissions || [])
+
+  /** 功能权限判断：无权限的按钮/菜单直接不渲染（服务端仍独立鉴权） */
+  function hasPermission(code: string): boolean {
+    return permissions.value.includes(code)
+  }
+
+  function hasAnyPermission(codes: string[]): boolean {
+    return codes.some((code) => permissions.value.includes(code))
+  }
 
   async function loadMe(force = false): Promise<UserProfile | null> {
     if (state.loaded && !force && state.user) return state.user
@@ -111,6 +121,9 @@ export function useUser() {
     avatarChar,
     avatarUrl,
     canManageUsers,
+    permissions,
+    hasPermission,
+    hasAnyPermission,
     loadMe,
     setUser,
     logout,

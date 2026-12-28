@@ -2,10 +2,14 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { toast } from '../composables/useToast'
+import { useUser } from '../composables/useUser'
 import { api } from '../api/http'
 import { t } from '../i18n'
 
 const route = useRoute()
+const { hasPermission } = useUser()
+/** 会议管理（创建/转写校正/生成纪要/保存/分发）需 meeting:manage，无权限按钮不渲染 */
+const canManage = computed(() => hasPermission('meeting:manage'))
 const step = ref(1)
 const wizSteps = [
   { n: 1, labelKey: 'mt.step1' },
@@ -407,7 +411,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onGuideKey))
           <label>{{ t('mt.agendaOptional') }}</label>
           <input v-model="form.remark" :placeholder="t('mt.agendaPh')" />
         </div>
-        <div style="display: flex; justify-content: flex-end; margin-top: 18px">
+        <div v-if="canManage" style="display: flex; justify-content: flex-end; margin-top: 18px">
           <button class="btn btn-primary" :disabled="loading" @click="startFlow">
             {{ loading ? t('common.creating') : audioFileId.trim() ? t('mt.createAndTranscribe') : t('mt.createMeetingGo') }}
           </button>
@@ -423,7 +427,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onGuideKey))
           </span>
           <div style="flex: 1"></div>
           <button class="btn btn-ghost btn-sm" @click="loadTranscript">{{ t('mt.refreshTranscript') }}</button>
-          <button class="btn btn-ghost btn-sm" @click="correctSpeakers">{{ t('mt.correctSpeakers') }}</button>
+          <button v-if="canManage" class="btn btn-ghost btn-sm" @click="correctSpeakers">{{ t('mt.correctSpeakers') }}</button>
         </div>
         <div v-if="!transcripts.length" class="empty-hint" style="padding: 28px 0; text-align: center">
           {{ t('mt.noTranscript') }}
@@ -441,7 +445,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onGuideKey))
         <div style="display: flex; justify-content: flex-end; margin-top: 16px; gap: 8px">
           <button class="btn btn-ghost" @click="go(1)">{{ t('mt.prevStep') }}</button>
           <span v-if="!canGenerateMinutes" style="font-size:calc(12px * var(--fs, 1)); color: var(--text-3); align-self: center">{{ t('mt.transcriptIncompleteHint') }}</span>
-          <button class="btn btn-primary" :disabled="!canGenerateMinutes" @click="generateMinutes">{{ t('mt.generateGo') }}</button>
+          <button v-if="canManage" class="btn btn-primary" :disabled="!canGenerateMinutes" @click="generateMinutes">{{ t('mt.generateGo') }}</button>
         </div>
       </div>
 
@@ -485,9 +489,9 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onGuideKey))
         </template>
         <div style="display: flex; justify-content: flex-end; margin-top: 16px; gap: 8px">
           <button class="btn btn-ghost btn-sm" @click="loadMinutes">{{ t('mt.refreshMinutes') }}</button>
-          <button class="btn btn-ghost btn-sm" @click="saveMinutes">{{ t('mt.saveMinutes') }}</button>
+          <button v-if="canManage" class="btn btn-ghost btn-sm" @click="saveMinutes">{{ t('mt.saveMinutes') }}</button>
           <button class="btn btn-ghost" @click="go(2)">{{ t('mt.prevStep') }}</button>
-          <button class="btn btn-primary" :disabled="!minutes?.version" @click="loadVersions">{{ t('mt.confirmDistributeGo') }}</button>
+          <button v-if="canManage" class="btn btn-primary" :disabled="!minutes?.version" @click="loadVersions">{{ t('mt.confirmDistributeGo') }}</button>
         </div>
       </div>
 
@@ -522,7 +526,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onGuideKey))
         </div>
         <div style="display: flex; justify-content: flex-end; margin-top: 8px; gap: 8px">
           <button class="btn btn-ghost" @click="go(3)">{{ t('mt.prevStep') }}</button>
-          <button class="btn btn-primary" :disabled="!minutes?.version" @click="confirmSend">{{ t('mt.confirmSend') }}</button>
+          <button v-if="canManage" class="btn btn-primary" :disabled="!minutes?.version" @click="confirmSend">{{ t('mt.confirmSend') }}</button>
         </div>
       </div>
     </div>

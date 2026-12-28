@@ -103,6 +103,9 @@ const uploading = ref(false)
 // 知识库下拉（上传目标 + 列表筛选）
 const kbOptions = ref<{ kbId: string; name: string; ownerId: string }[]>([])
 const me = ref<{ userId: string; permissions: string[] }>({ userId: '', permissions: [] })
+const canUpload = computed(() => me.value.permissions.includes('document:upload'))
+const canRead = computed(() => me.value.permissions.includes('document:read'))
+const canProcess = computed(() => me.value.permissions.includes('document:process'))
 const manageableKbs = computed(() => {
   const canManage = me.value.permissions.includes('kb:manage')
   return kbOptions.value.filter((k) => canManage || k.ownerId === me.value.userId)
@@ -286,23 +289,25 @@ function clearActive() {
 }
 
 async function loadKbOptions() {
-  try {
-    const [kbPage, meData] = await Promise.all([
-      api.get('/knowledge_bases', { pageNum: 1, pageSize: 100 }),
-      api.get('/auth/me').catch(() => null),
-    ])
+  // 两个请求相互独立：知识库列表失败（如缺少 kb:read）不能连带 me 权限一起丢失
+  const [kbRes, meRes] = await Promise.allSettled([
+    api.get('/knowledge_bases', { pageNum: 1, pageSize: 100 }),
+    api.get('/auth/me'),
+  ])
+  if (kbRes.status === 'fulfilled') {
+    const kbPage = kbRes.value
     kbOptions.value = (kbPage?.list || []).map((k: any) => ({
       kbId: String(k.kbId || ''),
       name: k.name || t('kb.unnamedKb'),
       ownerId: String(k.ownerId || ''),
     }))
-    const u = meData?.user || {}
+  }
+  if (meRes.status === 'fulfilled') {
+    const u = meRes.value?.user || {}
     me.value = {
       userId: String(u.userId || ''),
       permissions: Array.isArray(u.permissions) ? u.permissions : [],
     }
-  } catch {
-    /* 知识库列表加载失败不阻塞文档页使用 */
   }
 }
 
@@ -615,7 +620,7 @@ onMounted(() => {
 <template>
   <section class="page active">
     <!-- 8.1 上传：密级必填、可选直接加入知识库 -->
-    <div class="card card-pad" style="margin-bottom: 16px">
+    <div v-if="canUpload" class="card card-pad" style="margin-bottom: 16px">
       <div class="docs-upload-row">
         <div class="upload-zone docs-upload-zone" :class="{ 'is-disabled': uploading }" @click="!uploading && fileInput?.click()">
           <span style="font-size:calc(18px * var(--fs, 1))">📤</span> {{ uploading ? t('doc.uploading') : t('doc.uploadZone') }}
@@ -745,10 +750,10 @@ onMounted(() => {
             <div class="docs-detail-head">
               <div class="card-title" style="margin-bottom: 0">{{ activeTitle }}</div>
               <div class="docs-detail-actions">
-                <button class="btn btn-ghost btn-sm" :disabled="!activeDetail.fileId" @click="downloadDoc(activeDetail.fileId)">
+                <button v-if="canRead" class="btn btn-ghost btn-sm" :disabled="!activeDetail.fileId" @click="downloadDoc(activeDetail.fileId)">
                   {{ t('doc.download') }}
                 </button>
-                <button class="btn btn-ghost btn-sm docs-danger" :disabled="deleting" @click="deleteTarget = activeDetail">
+                <button v-if="canProcess" class="btn btn-ghost btn-sm docs-danger" :disabled="deleting" @click="deleteTarget = activeDetail">
                   {{ t('common.delete') }}
                 </button>
               </div>
@@ -844,7 +849,7 @@ onMounted(() => {
             </div>
 
             <!-- 8.6 生成文档摘要 -->
-            <div class="minutes-section">
+            <div v-if="canProcess" class="minutes-section">
               <h4>{{ t('doc.aiSummary') }}</h4>
               <div class="rewrite-row">
                 <input

@@ -348,6 +348,7 @@ export const zhCN: MessageDict = {
   'home.modelFallback': '（降级）',
   // ===== 日程 / 待办 / 日历 =====
   'common.close': '关闭',
+  'common.noPermission': '当前账号无此功能权限，请联系管理员',
   'common.cancel': '取消',
   'common.confirm': '确定',
   'common.save': '保存',
@@ -1365,6 +1366,7 @@ export const enUS: MessageDict = {
   'home.modelFallback': ' (fallback)',
   // ===== 日程 / 待办 / 日历 =====
   'common.close': 'Close',
+  'common.noPermission': 'You do not have permission for this feature. Contact your administrator.',
   'common.cancel': 'Cancel',
   'common.confirm': 'OK',
   'common.save': 'Save',

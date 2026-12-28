@@ -4,6 +4,8 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.yushou.api.audit.service.AuditService;
+import com.yushou.api.auth.service.DataScopeService;
+import com.yushou.api.auth.service.EffectiveDataScope;
 import com.yushou.api.confirmation.service.ConfirmationExecutionService;
 import com.yushou.api.confirmation.service.ConfirmationService;
 import com.yushou.common.api.ErrorCode;
@@ -62,6 +64,7 @@ public class ConfirmationServiceImpl implements ConfirmationService {
     private final ConfirmationExecutionService executionService;
     private final KbAccessService kbAccess;
     private final AuditService audit;
+    private final DataScopeService dataScopeService;
     private final ObjectMapper objectMapper;
 
     public ConfirmationServiceImpl(ConfirmationMapper confirmationMapper,
@@ -71,6 +74,7 @@ public class ConfirmationServiceImpl implements ConfirmationService {
                                ConfirmationExecutionService executionService,
                                KbAccessService kbAccess,
                                AuditService audit,
+                               DataScopeService dataScopeService,
                                ObjectMapper objectMapper) {
         this.confirmationMapper = confirmationMapper;
         this.taskMapper = taskMapper;
@@ -79,6 +83,7 @@ public class ConfirmationServiceImpl implements ConfirmationService {
         this.executionService = executionService;
         this.kbAccess = kbAccess;
         this.audit = audit;
+        this.dataScopeService = dataScopeService;
         this.objectMapper = objectMapper;
     }
 
@@ -337,12 +342,17 @@ public class ConfirmationServiceImpl implements ConfirmationService {
                 return true;
             }
         }
-        if (user != null && user.hasRole("DEPT_MANAGER")) {
-            Long userDept = parseDeptId(user.deptId());
-            Long requesterDept = record.getRequestedBy() == null
-                    ? null : taskMapper.selectUserDept(tenantId, record.getRequestedBy());
-            if (userDept != null && userDept.equals(requesterDept)) {
+        if (user != null) {
+            EffectiveDataScope scope = dataScopeService.resolve(user);
+            if (scope.isAll()) {
                 return true;
+            }
+            if (scope.hasDept()) {
+                Long requesterDept = record.getRequestedBy() == null
+                        ? null : taskMapper.selectUserDept(tenantId, record.getRequestedBy());
+                if (requesterDept != null && scope.deptIds().contains(String.valueOf(requesterDept))) {
+                    return true;
+                }
             }
         }
         return false;
