@@ -4,6 +4,8 @@ import { useRoute, useRouter } from 'vue-router'
 import ReminderPanel from '../components/calendar/ReminderPanel.vue'
 import ScheduleCreateDrawer from '../components/calendar/ScheduleCreateDrawer.vue'
 import SchedulePopover from '../components/calendar/SchedulePopover.vue'
+import DuePopover from '../components/calendar/DuePopover.vue'
+import WorkItemDrawer from '../components/calendar/WorkItemDrawer.vue'
 import YearView from '../components/calendar/YearView.vue'
 import { api } from '../api/http'
 import { useUser } from '../composables/useUser'
@@ -110,6 +112,8 @@ const expandedDates = ref<string[]>([])
 const dueItems = ref<any[]>([])
 const showCreate = ref(false)
 const popover = ref<PopoverState | null>(null)
+const duePopover = ref<{ date: string; x: number; y: number } | null>(null)
+const activeWorkItemId = ref('')
 const reminderRef = ref<InstanceType<typeof ReminderPanel> | null>(null)
 
 function initFromQuery() {
@@ -233,13 +237,55 @@ function evTitle(ev: CalItem): string {
 }
 
 function openPopover(ev: CalItem, e: MouseEvent) {
+  duePopover.value = null
   const el = e.currentTarget as HTMLElement | null
   const rect = el ? el.getBoundingClientRect() : { left: 120, bottom: 120 }
   popover.value = { item: ev, x: rect.left, y: rect.bottom + 6 }
 }
 
-function openDueList() {
-  reminderRef.value?.openTab('work')
+/** 某天到期的未完成待办（与日历角标计数口径一致） */
+function dueItemsOf(date: string): any[] {
+  return dueItems.value.filter((w) => {
+    if (!w?.dueTime) return false
+    const st = String(w.status || '').toUpperCase()
+    if (st === 'DONE' || st === 'CANCELLED') return false
+    return gmtToLocalInfo(w.dueTime)?.date === date
+  })
+}
+
+const DUE_PRIORITY_RANK: Record<string, number> = { LOW: 1, MEDIUM: 2, HIGH: 3, URGENT: 4 }
+
+/** 当天未完成待办中的最高等级：用于日历待办图标配色与动效 */
+function duePriority(date: string): string {
+  let best = 'MEDIUM'
+  let rank = 0
+  for (const w of dueItemsOf(date)) {
+    const p = normalizePriority(w.priority)
+    const r = DUE_PRIORITY_RANK[p] || 2
+    if (r > rank) {
+      rank = r
+      best = p
+    }
+  }
+  return best
+}
+
+/** 点击日历上的待办角标：在主窗口弹出浮动待办详情，不再切到侧边栏 */
+function openDuePopover(date: string, e: MouseEvent) {
+  const el = e.currentTarget as HTMLElement | null
+  const rect = el ? el.getBoundingClientRect() : { left: 120, bottom: 120 }
+  popover.value = null
+  duePopover.value = { date, x: rect.left, y: rect.bottom + 6 }
+}
+
+function openWorkItemDetail(id: string) {
+  duePopover.value = null
+  activeWorkItemId.value = id
+}
+
+async function onWorkItemChanged() {
+  await reminderRef.value?.refresh()
+  void loadCalendar()
 }
 
 function syncQuery() {
@@ -252,6 +298,7 @@ function switchViewAt(nextView: ViewKey, iso: string) {
   anchor.value = iso
   expandedDates.value = []
   popover.value = null
+  duePopover.value = null
   syncQuery()
   void loadCalendar()
 }
@@ -481,11 +528,14 @@ function onWorkItemsChanged(items: any[]) {
 
 function onDocClick() {
   popover.value = null
+  duePopover.value = null
 }
 
 function onKeydown(e: KeyboardEvent) {
   if (e.key !== 'Escape') return
   if (showCreate.value) showCreate.value = false
+  else if (activeWorkItemId.value) activeWorkItemId.value = ''
+  else if (duePopover.value) duePopover.value = null
   else if (popover.value) popover.value = null
 }
 
@@ -598,11 +648,17 @@ onBeforeUnmount(() => {
                     v-if="dueCount(d.iso)"
                     type="button"
                     class="cal-due"
-                    :class="{ overdue: d.iso < todayIso }"
+                    :class="[priorityClass(duePriority(d.iso)), { overdue: d.iso < todayIso }]"
                     :title="t('cal.dueTitle')"
-                    @click="openDueList"
+                    @click.stop="openDuePopover(d.iso, $event)"
                   >
-                    {{ t('cal.dueBadge', { count: dueCount(d.iso) }) }}
+                    <span class="cal-due-ico" aria-hidden="true">
+                      <svg v-if="duePriority(d.iso) === 'URGENT'" viewBox="0 0 24 24" fill="currentColor"><path d="M13 2 4 14h7l-1 8 9-12h-7l1-8Z"/></svg>
+                      <svg v-else-if="duePriority(d.iso) === 'HIGH'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M19.1 4.9 17 7M7 17l-2.1 2.1"/><circle cx="12" cy="12" r="3.2" fill="currentColor" stroke="none"/></svg>
+                      <svg v-else-if="duePriority(d.iso) === 'LOW'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="7.5"/><path d="M12 8v4l2.5 1.6"/></svg>
+                      <svg v-else viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8"/><path d="m8.5 12.5 2.5 2.5 4.5-5"/></svg>
+                    </span>
+                    <span class="cal-due-txt">{{ t('cal.dueBadge', { count: dueCount(d.iso) }) }}</span>
                   </button>
                   <div v-if="!eventsOf(d.iso).length && !dueCount(d.iso)" class="cal-empty">—</div>
                 </div>
@@ -627,7 +683,22 @@ onBeforeUnmount(() => {
                   >
                     {{ c.day }}
                   </button>
-                  <span v-if="dueCount(c.iso)" class="month-due" :title="t('cal.dueTodayTitle')" @click="openDueList">✓{{ dueCount(c.iso) }}</span>
+                  <button
+                    v-if="dueCount(c.iso)"
+                    type="button"
+                    class="month-due"
+                    :class="priorityClass(duePriority(c.iso))"
+                    :title="t('cal.dueTodayTitle')"
+                    @click.stop="openDuePopover(c.iso, $event)"
+                  >
+                    <span class="cal-due-ico" aria-hidden="true">
+                      <svg v-if="duePriority(c.iso) === 'URGENT'" viewBox="0 0 24 24" fill="currentColor"><path d="M13 2 4 14h7l-1 8 9-12h-7l1-8Z"/></svg>
+                      <svg v-else-if="duePriority(c.iso) === 'HIGH'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M19.1 4.9 17 7M7 17l-2.1 2.1"/><circle cx="12" cy="12" r="3.2" fill="currentColor" stroke="none"/></svg>
+                      <svg v-else-if="duePriority(c.iso) === 'LOW'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="7.5"/><path d="M12 8v4l2.5 1.6"/></svg>
+                      <svg v-else viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8"/><path d="m8.5 12.5 2.5 2.5 4.5-5"/></svg>
+                    </span>
+                    <span>{{ dueCount(c.iso) }}</span>
+                  </button>
                 </div>
                 <button
                   v-for="ev in visibleEvents(c.iso, 3)"
@@ -691,6 +762,21 @@ onBeforeUnmount(() => {
       @close="popover = null"
       @submitted="onPopoverSubmitted"
       @deleted="onPopoverDeleted"
+    />
+    <DuePopover
+      v-if="duePopover"
+      :date="duePopover.date"
+      :items="dueItemsOf(duePopover.date)"
+      :x="duePopover.x"
+      :y="duePopover.y"
+      @close="duePopover = null"
+      @detail="openWorkItemDetail"
+    />
+    <WorkItemDrawer
+      v-if="activeWorkItemId"
+      :work-item-id="activeWorkItemId"
+      @close="activeWorkItemId = ''"
+      @changed="onWorkItemChanged"
     />
   </section>
 </template>
