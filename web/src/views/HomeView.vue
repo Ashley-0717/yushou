@@ -49,7 +49,7 @@ const chips = ref([
   { ico: '🔍', label: '问知识库', path: '/kb' },
   { ico: '📅', label: '创建日程', path: '/calendar' },
   { ico: '📄', label: '处理文档', path: '/docs' },
-  { ico: '✅', label: '查看待办', path: '/todo' },
+  { ico: '📅', label: '日程与待办', path: '/calendar' },
 ])
 
 function tagClass(status: string) {
@@ -265,8 +265,11 @@ onMounted(refresh)
         </div>
 
         <div class="card card-pad">
-          <div class="card-title">待办提醒</div>
-          <div v-if="!homeTodos.length" class="empty-hint">暂无待办提醒</div>
+          <div class="card-title">
+            我的待办
+            <span class="more" @click="go('/calendar')">日程管理 →</span>
+          </div>
+          <div v-if="!homeTodos.length" class="empty-hint">暂无待办</div>
           <div v-for="(t, idx) in homeTodos" :key="`${t.title}-${idx}`" class="todo-item">
             <div class="todo-check"></div>
             <div style="flex: 1">

@@ -138,7 +138,7 @@ http.interceptors.response.use(
         // 二次验证令牌缺失/过期/已使用：清掉本地令牌状态，页面会回到「未验证」
         clearReauth()
       }
-      if (!redirectToLogin(body.errorCode, cfg.__skipRedirect)) {
+      if (!redirectToLogin(body.errorCode, cfg.__skipRedirect) && !cfg.__silent) {
         ElMessage.error(body.userTip || body.errorMessage || '请求失败')
       }
       return Promise.reject(new Error(body.errorMessage))
@@ -163,7 +163,7 @@ http.interceptors.response.use(
     if (String(code) === 'A0340') {
       clearReauth()
     }
-    if (!redirectToLogin(String(code), cfg?.__skipRedirect)) {
+    if (!redirectToLogin(String(code), cfg?.__skipRedirect) && !cfg?.__silent) {
       ElMessage.error(body?.userTip || body?.errorMessage || err.message || '网络异常')
     }
     return Promise.reject(err)
@@ -174,9 +174,16 @@ http.interceptors.response.use(
  * 业务侧统一入口：自动带 Bearer token、自动解包 data、自动记录联调日志。
  * 写操作传 idempotent=true 会自动补 Idempotency-Key（后端 @Idempotent 要求）。
  */
+export interface ApiGetOptions {
+  /** 静默请求：失败时不弹全局错误提示（用于能力探测/降级查询） */
+  silent?: boolean
+}
+
 export const api = {
-  get<T = any>(url: string, params?: Record<string, any>): Promise<T> {
-    return http.get(url, { params }) as unknown as Promise<T>
+  get<T = any>(url: string, params?: Record<string, any>, options?: ApiGetOptions): Promise<T> {
+    const cfg: Record<string, any> = { params }
+    if (options?.silent) cfg.__silent = true
+    return http.get(url, cfg) as unknown as Promise<T>
   },
   post<T = any>(url: string, data?: any, idempotent = false, extraHeaders?: Record<string, string>): Promise<T> {
     return http.post(url, data, {

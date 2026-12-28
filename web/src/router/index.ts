@@ -111,9 +111,14 @@ const router = createRouter({
         },
         {
           path: 'todo',
-          name: 'todo',
-          component: () => import('../views/TodoView.vue'),
-          meta: { title: '待办提醒' },
+          // 待办提醒已融合到日程管理：旧链接统一重定向，避免 404
+          redirect: '/calendar',
+        },
+        {
+          path: 'profile',
+          name: 'profile',
+          component: () => import('../views/ProfileView.vue'),
+          meta: { title: '用户中心' },
         },
         {
           path: 'admin/users',
