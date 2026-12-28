@@ -1023,11 +1023,17 @@ public class MeetingServiceImpl implements MeetingService {
                     ownerNames.add(truncate(nullToEmpty(owner.name()), 64));
                 }
             } else if (item.getOwnerNames() != null && !item.getOwnerNames().isEmpty()) {
-                // 手填多个责任人姓名（不绑定系统用户）
+                // 手填多个责任人姓名：唯一命中同租户平台用户时补绑 userId，确保待办归属到责任人
+                List<String> rawNames = new ArrayList<>();
                 for (String rawOwnerName : item.getOwnerNames()) {
                     if (StringUtils.hasText(rawOwnerName)) {
-                        ownerNames.add(truncate(rawOwnerName.trim(), 64));
+                        rawNames.add(rawOwnerName.trim());
                     }
+                }
+                Map<String, String> resolvedByName = resolveUserIdsByNames(tenantIdText, rawNames);
+                for (String rawName : rawNames) {
+                    ownerIds.add(resolvedByName.getOrDefault(rawName, ""));
+                    ownerNames.add(truncate(rawName, 64));
                 }
             } else if (StringUtils.hasText(item.getOwnerId())) {
                 long parsedOwnerId = parseId(item.getOwnerId(), "actionItems[].ownerId");
@@ -1038,8 +1044,10 @@ public class MeetingServiceImpl implements MeetingService {
                 ownerIds.add(resolvedOwnerId);
                 ownerNames.add(truncate(nullToEmpty(owner.name()), 64));
             } else if (StringUtils.hasText(item.getOwnerName())) {
-                // 手填纪要待办：允许只填负责人姓名（不绑定系统用户）
-                ownerNames.add(truncate(item.getOwnerName().trim(), 64));
+                // 手填纪要待办：唯一命中同租户平台用户时补绑 userId，否则保留手填姓名
+                String rawName = item.getOwnerName().trim();
+                ownerIds.add(resolveUserIdsByNames(tenantIdText, List.of(rawName)).getOrDefault(rawName, ""));
+                ownerNames.add(truncate(rawName, 64));
             }
             String ownerId = ownerIds.isEmpty() ? "" : ownerIds.get(0);
             String ownerName = truncate(String.join("、", ownerNames), 64);
@@ -1080,6 +1088,30 @@ public class MeetingServiceImpl implements MeetingService {
             normalized.add(out);
         }
         return normalized;
+    }
+
+    /** 按姓名/邮箱批量解析同租户唯一 ACTIVE 用户，未命中或同名多人不自动绑定 */
+    private Map<String, String> resolveUserIdsByNames(String tenantIdText, List<String> names) {
+        Map<String, String> result = new LinkedHashMap<>();
+        if (names == null || names.isEmpty()) {
+            return result;
+        }
+        try {
+            List<UserDirectoryPort.UserMatch> matches = userDirectoryPort.resolveByTokens(tenantIdText, names);
+            if (matches == null) {
+                return result;
+            }
+            for (UserDirectoryPort.UserMatch match : matches) {
+                if (match.status() == UserDirectoryPort.MatchStatus.MATCHED
+                        && match.user() != null && StringUtils.hasText(match.token())
+                        && StringUtils.hasText(match.user().userId())) {
+                    result.put(match.token().trim(), match.user().userId());
+                }
+            }
+        } catch (Exception e) {
+            log.warn("resolve action item owners by name failed", e);
+        }
+        return result;
     }
 
     private static List<String> normalizeHotWords(List<String> hotWords) {
