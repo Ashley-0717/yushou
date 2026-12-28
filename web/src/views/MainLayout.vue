@@ -156,7 +156,12 @@ onMounted(() => {
       </header>
 
       <div class="content">
-        <router-view />
+        <!-- 会议纪要页保持存活：切换模块时上传录音、转写与纪要生成继续在后台进行 -->
+        <router-view v-slot="{ Component }">
+          <KeepAlive include="MeetingView">
+            <component :is="Component" />
+          </KeepAlive>
+        </router-view>
       </div>
     </div>
   </div>

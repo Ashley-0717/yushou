@@ -1171,7 +1171,18 @@ public class MeetingServiceImpl implements MeetingService {
         vo.setSummary(nullToEmpty(minute.getSummary()));
         vo.setKeyPoints(parseStringList(minute.getKeyPoints()));
         vo.setResolutions(parseResolutions(minute.getResolutions()));
-        vo.setActionItems(parseActionItems(minute.getActionItems()));
+        List<MinuteActionItemVO> actionItems = parseActionItems(minute.getActionItems());
+        // 兼容历史数据：仅存了 ownerId 未存 ownerName 时回填负责人姓名
+        if (minute.getTenantId() != null) {
+            String tenantText = String.valueOf(minute.getTenantId());
+            for (MinuteActionItemVO item : actionItems) {
+                if (item != null && StringUtils.hasText(item.getOwnerId()) && !StringUtils.hasText(item.getOwnerName())) {
+                    userDirectoryPort.findById(tenantText, item.getOwnerId())
+                            .ifPresent(user -> item.setOwnerName(truncate(nullToEmpty(user.name()), 64)));
+                }
+            }
+        }
+        vo.setActionItems(actionItems);
         vo.setConfirmedBy(minute.getConfirmedBy() == null ? "" : String.valueOf(minute.getConfirmedBy()));
         vo.setConfirmedByName(nullToEmpty(minute.getConfirmedByName()));
         vo.setConfirmedAt(TimeFormat.gmt(minute.getConfirmedAt()));

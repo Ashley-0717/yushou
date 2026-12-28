@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { toast } from '../composables/useToast'
 import { useUser } from '../composables/useUser'
@@ -8,6 +8,7 @@ import { t } from '../i18n'
 import { formatGmtDate, formatGmtLocal, localToGmt } from '../utils/date'
 
 const route = useRoute()
+defineOptions({ name: 'MeetingView' })
 const { hasPermission } = useUser()
 /** 会议管理（创建/转写校正/生成纪要/保存/分发）需 meeting:manage，无权限按钮不渲染 */
 const canManage = computed(() => hasPermission('meeting:manage'))
@@ -135,6 +136,16 @@ function buildActionItems() {
 }
 const summaryText = ref('')
 const keyPointsText = ref('')
+const savedMinutesSignature = ref('')
+
+/** 当前纪要表单签名：用于判断进入分发前是否需要先保存改动 */
+function minutesSignature() {
+  return JSON.stringify({
+    summary: summaryText.value,
+    keyPoints: keyPoints.value,
+    actionItems: buildActionItems(),
+  })
+}
 const keyPoints = computed(() =>
   keyPointsText.value
     .split(/\r?\n/)
@@ -150,6 +161,9 @@ interface Recipient {
   name: string
   email: string
 }
+const minutesListCard = ref<HTMLElement | null>(null)
+/** 最新生成/分发的会议纪要，用于列表高亮与放大动效 */
+const latestMinutesMeetingId = ref('')
 const detailOpen = ref(false)
 const detailLoading = ref(false)
 const detailMeeting = ref<any>(null)
@@ -157,9 +171,48 @@ const detailMinutes = ref<any>(null)
 const deletingId = ref('')
 const refreshingMeetings = ref(false)
 const meetingSearchInput = ref('')
-const meetingSearchKeywords = ref<string[]>([])
 const meetingSearchOpen = ref(false)
 const meetingSearchWrap = ref<HTMLElement | null>(null)
+const meetingSearchResults = ref<any[]>([])
+const meetingSearchLoading = ref(false)
+let meetingSearchTimer: ReturnType<typeof setTimeout> | null = null
+let meetingSearchSeq = 0
+const MEETING_SEARCH_HISTORY_KEY = 'yushou.meeting.searchHistory'
+const MEETING_SEARCH_HISTORY_MAX = 12
+
+function dedupeMeetingHistory(list: unknown): string[] {
+  const seen = new Set<string>()
+  const result: string[] = []
+  if (!Array.isArray(list)) return result
+  for (const raw of list) {
+    const kw = String(raw || '').trim()
+    if (!kw) continue
+    const key = kw.toLowerCase()
+    if (seen.has(key)) continue
+    seen.add(key)
+    result.push(kw)
+  }
+  return result
+}
+
+function loadMeetingSearchHistory(): string[] {
+  try {
+    const raw = localStorage.getItem(MEETING_SEARCH_HISTORY_KEY)
+    return dedupeMeetingHistory(raw ? JSON.parse(raw) : [])
+  } catch {
+    return []
+  }
+}
+
+const meetingSearchHistory = ref<string[]>(loadMeetingSearchHistory())
+
+function persistMeetingSearchHistory() {
+  try {
+    localStorage.setItem(MEETING_SEARCH_HISTORY_KEY, JSON.stringify(meetingSearchHistory.value))
+  } catch {
+    /* 本地存储不可用时忽略 */
+  }
+}
 
 /* 待办责任人搜索选择（复用 /directory/users） */
 const ownerSearchIndex = ref(-1)
@@ -236,39 +289,66 @@ async function deleteMinutesOf(m: any) {
   }
 }
 
-/** 所有会议检索关键词（已提交关键词 + 正在输入内容） */
-const activeMeetingFilters = computed(() => {
-  const live = meetingSearchInput.value.trim()
-  return live ? [...meetingSearchKeywords.value, live] : meetingSearchKeywords.value
+/** 当前输入的检索文本（单关键词，输入即按数据库匹配） */
+const meetingSearchKeyword = computed(() => meetingSearchInput.value.trim())
+
+/** 未输入且有搜索记录时，下拉展示搜索记录列表 */
+const showMeetingSearchHistory = computed(
+  () => !meetingSearchKeyword.value && meetingSearchHistory.value.length > 0,
+)
+
+/** 按输入文本查询数据库匹配会议（输入为空时展示全部已有会议） */
+const filteredMeetingList = computed(() =>
+  meetingSearchKeyword.value ? meetingSearchResults.value : meetingList.value,
+)
+
+/** 输入变化时防抖查询后端 /meetings?keyword=，结果按数据库匹配逐条展示 */
+watch(meetingSearchInput, (raw) => {
+  const kw = raw.trim()
+  if (meetingSearchTimer) clearTimeout(meetingSearchTimer)
+  const seq = ++meetingSearchSeq
+  if (!kw) {
+    meetingSearchResults.value = []
+    meetingSearchLoading.value = false
+    return
+  }
+  meetingSearchLoading.value = true
+  meetingSearchTimer = setTimeout(async () => {
+    try {
+      const d = await api.get('/meetings', { pageSize: 100, keyword: kw })
+      if (seq !== meetingSearchSeq) return
+      meetingSearchResults.value = d?.list || []
+    } catch {
+      if (seq !== meetingSearchSeq) return
+      meetingSearchResults.value = []
+    } finally {
+      if (seq === meetingSearchSeq) meetingSearchLoading.value = false
+    }
+  }, 200)
 })
 
-/** 按关键词过滤已有会议下拉选项（匹配标题/状态/编号，忽略大小写） */
-const filteredMeetingList = computed(() => {
-  const kws = activeMeetingFilters.value.filter(Boolean)
-  if (!kws.length) return meetingList.value
-  return meetingList.value.filter((m: any) => {
-    const hay = `${m.title || ''} ${m.status || ''} ${m.meetingId || ''}`.toLowerCase()
-    return kws.every((k) => hay.includes(String(k).toLowerCase()))
-  })
-})
-
-/** 添加会议搜索关键词（回车/点击搜索） */
-function addMeetingKeyword() {
-  const kw = meetingSearchInput.value.trim()
+/** 记录一条搜索内容（按会议名称去重，一个会议只保留一个名称） */
+function rememberMeetingSearch(keyword: string) {
+  const kw = keyword.trim()
   if (!kw) return
-  if (!meetingSearchKeywords.value.includes(kw)) meetingSearchKeywords.value.push(kw)
-  meetingSearchInput.value = ''
+  const next = dedupeMeetingHistory([kw, ...meetingSearchHistory.value])
+  meetingSearchHistory.value = next.slice(0, MEETING_SEARCH_HISTORY_MAX)
+  persistMeetingSearchHistory()
 }
 
-/** 逐条删除会议搜索关键词 */
-function removeMeetingKeyword(index: number) {
-  meetingSearchKeywords.value.splice(index, 1)
+/** 回车记录当前搜索内容 */
+function rememberCurrentMeetingSearch() {
+  rememberMeetingSearch(meetingSearchInput.value)
 }
 
-/** 清除全部会议搜索内容 */
+/** 清除全部搜索记录：仅清空历史，不关闭下拉，继续展示数据库匹配会议 */
 function clearMeetingSearch() {
-  meetingSearchKeywords.value = []
-  meetingSearchInput.value = ''
+  meetingSearchHistory.value = []
+  try {
+    localStorage.removeItem(MEETING_SEARCH_HISTORY_KEY)
+  } catch {
+    /* 本地存储不可用时忽略 */
+  }
 }
 
 /** 当前选中的已有会议标题 */
@@ -280,6 +360,9 @@ const selectedMeetingTitle = computed(() => {
 /** 选择已有会议并关闭搜索面板 */
 async function pickExistingMeeting(id: string) {
   meetingSearchOpen.value = false
+  const hit = meetingList.value.find((m: any) => String(m.meetingId) === String(id))
+  if (hit?.title) rememberMeetingSearch(String(hit.title))
+  meetingSearchInput.value = ''
   selectedMeetingId.value = id
   await onExistingMeetingChange()
 }
@@ -287,6 +370,7 @@ async function pickExistingMeeting(id: string) {
 /** 切回新建会议（清除已有会议关联）并关闭搜索面板 */
 async function pickNewMeeting() {
   meetingSearchOpen.value = false
+  meetingSearchInput.value = ''
   selectedMeetingId.value = ''
   await onExistingMeetingChange()
 }
@@ -853,6 +937,7 @@ function applyMinutes(d: any) {
   minutesLoaded.value = Boolean(
     summaryText.value || keyPoints.value.length || todos.value.length || Number(d?.version || 0) > 0,
   )
+  savedMinutesSignature.value = minutesSignature()
 }
 
 /** 查询当前纪要（GENERATING 时刷新进度并继续轮询） */
@@ -868,6 +953,7 @@ async function loadMinutes() {
       keyPointsText.value = ''
       todos.value = []
       minutesLoaded.value = false
+      savedMinutesSignature.value = ''
       stopMinutesPolling()
       return
     }
@@ -936,10 +1022,12 @@ async function nextToDistribute() {
   await loadVersions()
 }
 
-/** 查询纪要版本记录并进入分发步骤；尚无纪要时先自动保存当前手动填写内容 */
+/** 查询纪要版本记录并进入分发步骤；进入前保存当前编辑内容（含待办负责人/截止时间等改动） */
 async function loadVersions() {
   if (!meetingId.value) return toast(t('mt.createOrSelect'))
-  if (!minutes.value?.version) {
+  // 已生成过纪要时也要保存本页修改（如待办负责人/截止时间），避免未入库导致详情读不到
+  const dirty = minutesSignature() !== savedMinutesSignature.value
+  if (!minutes.value?.version || dirty) {
     const ok = await saveMinutes(true)
     if (!ok) return
   }
@@ -954,7 +1042,7 @@ async function loadVersions() {
 }
 
 /** 等待后端自动执行的分发结果（步骤4点击即分发，无需去日程管理二次确认） */
-async function waitDistributionResult(confirmationId: string) {
+async function waitDistributionResult(confirmationId: string): Promise<boolean> {
   for (let i = 0; i < 30; i++) {
     await new Promise((resolve) => window.setTimeout(resolve, 1500))
     try {
@@ -964,19 +1052,31 @@ async function waitDistributionResult(confirmationId: string) {
         toast(t('mt.distributeDone'))
         await loadMinutes()
         void loadMeetings()
-        return
+        return true
       }
       if (['FAILED', 'REJECTED', 'CANCELLED', 'EXPIRED'].includes(status)) {
         toast(t('mt.distributeFailed'))
         await loadMinutes()
         void loadMeetings()
-        return
+        return false
       }
     } catch {
       /* 轮询期间网络异常忽略，继续重试 */
     }
   }
   toast(t('mt.distributePendingSlow'))
+  return false
+}
+
+/** 滚动到页面最下方「已生成的会议纪要」列表 */
+async function scrollToMinutesList() {
+  await nextTick()
+  const scroller = minutesListCard.value?.closest('.content') as HTMLElement | null
+  if (scroller) {
+    scroller.scrollTo({ top: scroller.scrollHeight, behavior: 'smooth' })
+  } else if (minutesListCard.value) {
+    minutesListCard.value.scrollIntoView({ behavior: 'smooth', block: 'end' })
+  }
 }
 
 /** 分发纪要：提交后后端自动审批执行，无需在日程管理/消息通知再确认 */
@@ -987,8 +1087,9 @@ async function confirmSend() {
   if (!minutes.value?.version) return toast(t('mt.noMinutesToSend'))
   distributing.value = true
   try {
+    const sentMeetingId = meetingId.value
     const d = await api.post(
-      `/meetings/${meetingId.value}/distributions`,
+      `/meetings/${sentMeetingId}/distributions`,
       {
         minutesVersion: minutes.value.version,
         message: form.value.remark || '',
@@ -997,13 +1098,22 @@ async function confirmSend() {
       true,
     )
     const confirmationId = String(d?.confirmationId || '')
+    let executed = true
     if (confirmationId) {
-      await waitDistributionResult(confirmationId)
+      executed = await waitDistributionResult(confirmationId)
     } else {
       toast(t('mt.distributeCreated', { suffix: '' }))
     }
-    step.value = 1
-    persistActiveMeeting(1)
+    // 分发完成后回到创建会议（第一步）并滚动到已生成纪要列表
+    resetForNewMeeting()
+    await loadMeetings()
+    await nextTick()
+    if (executed && sentMeetingId) {
+      latestMinutesMeetingId.value = ''
+      await nextTick()
+      latestMinutesMeetingId.value = sentMeetingId
+    }
+    await scrollToMinutesList()
   } catch {
     /* 错误提示由请求拦截器统一给出 */
   } finally {
@@ -1034,6 +1144,31 @@ function fillExample() {
   toast(t('mt.sampleFilled'))
 }
 
+/** 从日程浮窗「查看会议纪要」带 meetingId 跳转时直达对应会议 */
+async function openMeetingFromQuery(qid: string) {
+  selectedMeetingId.value = qid
+  await loadDetail(qid)
+  await loadMinutes()
+  if (minutes.value && minutes.value.status && minutes.value.status !== 'NONE') go(3)
+}
+
+let firstActivation = true
+onActivated(() => {
+  if (firstActivation) {
+    firstActivation = false
+    return
+  }
+  const qid = typeof route.query.meetingId === 'string' ? route.query.meetingId : ''
+  if (qid && qid !== meetingId.value) {
+    void openMeetingFromQuery(qid)
+  }
+})
+
+onDeactivated(() => {
+  meetingSearchOpen.value = false
+  showGuide.value = false
+})
+
 onMounted(async () => {
   window.addEventListener('keydown', onGuideKey)
   document.addEventListener('mousedown', onMeetingSearchDocClick)
@@ -1041,10 +1176,7 @@ onMounted(async () => {
   // 支持从日程浮窗「查看会议纪要」带 meetingId 跳转直达
   const qid = typeof route.query.meetingId === 'string' ? route.query.meetingId : ''
   if (qid) {
-    selectedMeetingId.value = qid
-    await loadDetail(qid)
-    await loadMinutes()
-    if (minutes.value && minutes.value.status && minutes.value.status !== 'NONE') go(3)
+    await openMeetingFromQuery(qid)
     return
   }
   // 从其他页面返回：恢复上次会议与步骤，转写/纪要若仍在后台生成则自动继续轮询
@@ -1063,6 +1195,7 @@ onBeforeUnmount(() => {
   window.removeEventListener('keydown', onGuideKey)
   document.removeEventListener('mousedown', onMeetingSearchDocClick)
   if (ownerTimer) clearTimeout(ownerTimer)
+  if (meetingSearchTimer) clearTimeout(meetingSearchTimer)
   stopTranscriptPolling()
   stopMinutesPolling()
 })
@@ -1091,7 +1224,7 @@ onBeforeUnmount(() => {
                 class="ms-input"
                 :placeholder="t('mt.meetingSearchPh')"
                 @focus="meetingSearchOpen = true"
-                @keyup.enter="addMeetingKeyword"
+                @keyup.enter="rememberCurrentMeetingSearch"
                 @keydown.esc="meetingSearchOpen = false"
               />
               <button
@@ -1109,9 +1242,15 @@ onBeforeUnmount(() => {
               </span>
             </div>
             <div v-if="meetingSearchOpen" class="ms-panel card">
-              <template v-if="meetingSearchKeywords.length">
+              <!-- 未输入且有搜索记录：展示搜索记录（不可逐条删除），底部清除全部 -->
+              <template v-if="showMeetingSearchHistory">
                 <div class="ms-panel-label">{{ t('mt.recentSearches') }}</div>
-                <div v-for="(kw, ki) in meetingSearchKeywords" :key="kw" class="ms-history-row">
+                <div
+                  v-for="kw in meetingSearchHistory"
+                  :key="kw"
+                  class="ms-history-row"
+                  @click="meetingSearchInput = kw"
+                >
                   <span class="ms-clock" aria-hidden="true">
                     <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6">
                       <circle cx="12" cy="12" r="9"></circle>
@@ -1119,34 +1258,38 @@ onBeforeUnmount(() => {
                     </svg>
                   </span>
                   <span class="ms-kw">{{ kw }}</span>
-                  <button
-                    type="button"
-                    class="ms-row-x"
-                    :title="t('mt.removeKeyword')"
-                    @click.stop="removeMeetingKeyword(ki)"
-                  >✕</button>
+                </div>
+                <div class="ms-panel-footer">
+                  <button type="button" class="link-inline" @click="clearMeetingSearch">{{ t('mt.clearAllSearch') }}</button>
                 </div>
               </template>
-              <div class="ms-panel-label">{{ t('mt.matchedMeetings', { count: filteredMeetingList.length }) }}</div>
-              <div class="ms-meeting-row" :class="{ active: !selectedMeetingId }" @click="pickNewMeeting">
-                <span class="ms-mtitle">{{ t('mt.newMeetingOption') }}</span>
-                <span v-if="!selectedMeetingId" class="ms-check">✓</span>
-              </div>
-              <div
-                v-for="m in filteredMeetingList"
-                :key="m.meetingId"
-                class="ms-meeting-row"
-                :class="{ active: String(selectedMeetingId) === String(m.meetingId) }"
-                @click="pickExistingMeeting(String(m.meetingId))"
-              >
-                <span class="ms-mtitle">{{ m.title || m.meetingId }}</span>
-                <span class="ms-mstatus">{{ m.status || '—' }}</span>
-                <span v-if="String(selectedMeetingId) === String(m.meetingId)" class="ms-check">✓</span>
-              </div>
-              <div v-if="!filteredMeetingList.length" class="ms-empty">{{ t('mt.noMatchedMeetings') }}</div>
-              <div class="ms-panel-footer">
-                <button type="button" class="link-inline" @click="clearMeetingSearch">{{ t('mt.clearAllSearch') }}</button>
-              </div>
+              <!-- 输入中：数据库匹配结果逐条显示；未输入且无搜索记录：默认展示已有会议 -->
+              <template v-else>
+                <div class="ms-panel-label">{{ t('mt.matchedMeetings', { count: filteredMeetingList.length }) }}</div>
+                <div
+                  v-if="!meetingSearchKeyword"
+                  class="ms-meeting-row"
+                  :class="{ active: !selectedMeetingId }"
+                  @click="pickNewMeeting"
+                >
+                  <span class="ms-mtitle">{{ t('mt.newMeetingOption') }}</span>
+                  <span v-if="!selectedMeetingId" class="ms-check">✓</span>
+                </div>
+                <div
+                  v-for="m in filteredMeetingList"
+                  :key="m.meetingId"
+                  class="ms-meeting-row"
+                  :class="{ active: String(selectedMeetingId) === String(m.meetingId) }"
+                  @click="pickExistingMeeting(String(m.meetingId))"
+                >
+                  <span class="ms-mtitle">{{ m.title || m.meetingId }}</span>
+                  <span class="ms-mstatus">{{ m.status || '—' }}</span>
+                  <span v-if="String(selectedMeetingId) === String(m.meetingId)" class="ms-check">✓</span>
+                </div>
+                <div v-if="!filteredMeetingList.length" class="ms-empty">
+                  {{ meetingSearchLoading ? t('common.loading') : t('mt.noMatchedMeetings') }}
+                </div>
+              </template>
             </div>
           </div>
           <div v-if="usingExisting" class="field-hint">{{ t('mt.existingSelectedHint') }}</div>
@@ -1408,7 +1551,7 @@ onBeforeUnmount(() => {
     </div>
 
     <!-- 已生成的会议纪要列表 -->
-    <div class="card card-pad" style="max-width: 860px; margin: 16px auto 0">
+    <div ref="minutesListCard" class="card card-pad" style="max-width: 860px; margin: 16px auto 0">
       <div class="card-title">{{ t('mt.generatedListTitle') }}</div>
       <div v-if="!generatedList.length" class="empty-hint" style="padding: 18px 0; text-align: center">
         {{ t('mt.generatedListEmpty') }}
@@ -1418,6 +1561,7 @@ onBeforeUnmount(() => {
           v-for="m in generatedList"
           :key="m.meetingId"
           class="minutes-row"
+          :class="{ latest: String(m.meetingId) === latestMinutesMeetingId }"
           @click="openMinutesDetail(m)"
         >
           <div class="minutes-row-main">
@@ -1428,6 +1572,9 @@ onBeforeUnmount(() => {
               </span>
               <span v-if="m.minutes?.version">{{ t('mt.minutesVersionLabel', { n: m.minutes.version }) }}</span>
               <span v-if="m.updatedAt">{{ formatGmtLocal(m.updatedAt) }}</span>
+              <span v-if="String(m.meetingId) === latestMinutesMeetingId" class="tag tag-blue latest-badge">
+                {{ t('mt.latestMinutesBadge') }}
+              </span>
             </div>
           </div>
           <div class="minutes-row-actions">
@@ -1602,6 +1749,11 @@ onBeforeUnmount(() => {
 .minutes-row{display:flex;align-items:center;gap:12px;padding:12px 4px;border-bottom:1px solid var(--border);cursor:pointer}
 .minutes-row:last-child{border-bottom:0}
 .minutes-row:hover{background:var(--bg)}
+.minutes-row{transition:transform .28s ease,box-shadow .28s ease,background .28s ease;transform-origin:center}
+.minutes-row.latest{border-radius:12px;border-bottom-color:transparent;background:linear-gradient(135deg,var(--primary-light),var(--card) 72%);box-shadow:0 10px 28px rgba(37,99,235,.18);transform:scale(1.025);animation:minutesLatestPop .95s cubic-bezier(.2,.85,.25,1.2)}
+.minutes-row.latest .latest-badge{animation:minutesLatestBadge 1.4s ease-in-out infinite alternate}
+@keyframes minutesLatestPop{0%{transform:scale(.94);opacity:.55}55%{transform:scale(1.06);box-shadow:0 14px 36px rgba(37,99,235,.28)}100%{transform:scale(1.025);box-shadow:0 10px 28px rgba(37,99,235,.18)}}
+@keyframes minutesLatestBadge{from{transform:scale(1);opacity:.85}to{transform:scale(1.08);opacity:1}}
 .minutes-row-main{flex:1;min-width:0}
 .minutes-row-title{font-size:calc(13.5px * var(--fs, 1));color:var(--text);font-weight:500;margin-bottom:4px}
 .minutes-row-meta{display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:calc(12px * var(--fs, 1));color:var(--text-3)}
