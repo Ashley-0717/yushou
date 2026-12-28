@@ -625,6 +625,31 @@ public class MeetingServiceImpl implements MeetingService {
         return toMinutesVO(minute);
     }
 
+    @Override
+    @Transactional
+    public void deleteMinutes(String meetingId) {
+        UserPrincipal principal = AuthContext.require();
+        long tenantId = principalTenantId(principal);
+        long userId = principalUserId(principal);
+        String tenantIdText = String.valueOf(tenantId);
+        Meeting meeting = requireVisibleMeeting(tenantId, userId, principal.userId(), meetingId, principal);
+        MeetingMinute minute = minuteMapper.selectByMeeting(tenantId, meeting.getId());
+        if (minute == null) {
+            throw BizException.notFound("minutes not found for meeting: " + meetingId);
+        }
+        if ("GENERATING".equals(minute.getStatus())) {
+            throw BizException.of(ErrorCode.STATE_CONFLICT, "minutes is being generated, please retry later");
+        }
+        minuteVersionMapper.deleteByMeeting(tenantId, meeting.getId());
+        minuteMapper.deleteByMeeting(tenantId, meeting.getId());
+        MeetingTranscription latest = transcriptionMapper.selectLatest(tenantId, meeting.getId());
+        boolean hasTranscript = latest != null && "COMPLETED".equals(latest.getStatus());
+        meetingMapper.updateStatus(meeting.getId(), tenantId, hasTranscript ? "TRANSCRIBED" : "CREATED", "{}");
+        audit(principal, "meeting.minutes.delete", String.valueOf(meeting.getId()),
+                AuditOutcome.success("minutesId=" + minute.getId() + ",version="
+                        + (minute.getVersion() == null ? 0 : minute.getVersion())));
+    }
+
     // =====================================================================
     // 10.10 纪要版本记录
     // =====================================================================

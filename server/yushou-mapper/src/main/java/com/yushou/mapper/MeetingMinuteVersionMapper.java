@@ -2,6 +2,7 @@ package com.yushou.mapper;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.yushou.model.entity.MeetingMinuteVersion;
+import org.apache.ibatis.annotations.Delete;
 import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
@@ -53,4 +54,10 @@ public interface MeetingMinuteVersionMapper extends BaseMapper<MeetingMinuteVers
             WHERE tenant_id = #{tenantId} AND meeting_id = #{meetingId}
             """)
     long countByMeeting(@Param("tenantId") long tenantId, @Param("meetingId") long meetingId);
+
+    @Delete("""
+            DELETE FROM meeting_minute_version
+            WHERE tenant_id = #{tenantId} AND meeting_id = #{meetingId}
+            """)
+    int deleteByMeeting(@Param("tenantId") long tenantId, @Param("meetingId") long meetingId);
 }

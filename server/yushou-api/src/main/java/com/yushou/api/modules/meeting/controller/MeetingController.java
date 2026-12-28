@@ -22,6 +22,7 @@ import com.yushou.common.api.PageResult;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.validation.annotation.Validated;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -153,6 +154,15 @@ public class MeetingController {
             @PathVariable String meetingId,
             @Valid @RequestBody DistributeMinutesRequest request) {
         return ApiResponse.ok(meetingService.distribute(meetingId, request));
+    }
+
+    /** 删除会议纪要（当前纪要及历史版本），用于已生成纪要列表的删除按钮 */
+    @DeleteMapping("/meetings/{meetingId}/minutes")
+    @Idempotent
+    @RequirePermissions("meeting:manage")
+    public ApiResponse<Void> deleteMinutes(@PathVariable String meetingId) {
+        meetingService.deleteMinutes(meetingId);
+        return ApiResponse.ok();
     }
 
     /** 统一校验分页和排序参数：pageSize 越界 A0403、非法 sortBy/sortOrder A0402。 */
