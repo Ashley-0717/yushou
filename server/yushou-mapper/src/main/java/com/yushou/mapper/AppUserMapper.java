@@ -34,6 +34,27 @@ public interface AppUserMapper extends BaseMapper<AppUser> {
     long countActiveMembers(@Param("tenantId") long tenantId, @Param("deptId") Long deptId);
 
     /**
+     * 5.8 更新当前用户资料（presence 语义：仅更新请求中出现的字段；session_version 不变）。
+     */
+    @Update("""
+            <script>
+            UPDATE app_user
+            SET <if test="namePresent">name = #{name},</if>
+                <if test="avatarPresent">avatar_url = #{avatarUrl},</if>
+                updated_at = now()
+            WHERE id = #{userId}
+              AND tenant_id = #{tenantId}
+              AND deleted_at IS NULL
+            </script>
+            """)
+    int updateProfile(@Param("tenantId") long tenantId,
+                      @Param("userId") long userId,
+                      @Param("namePresent") boolean namePresent,
+                      @Param("name") String name,
+                      @Param("avatarPresent") boolean avatarPresent,
+                      @Param("avatarUrl") String avatarUrl);
+
+    /**
      * 5.7 更新个人偏好：JSONB 列显式 CAST，避免 JDBC 以 varchar 写入报类型错误。
      */
     @Update("""

@@ -204,4 +204,155 @@ class FileServiceTest {
         assertThatThrownBy(() -> service.verifySignedAccess(file.getId(), 123L, "sig"))
                 .isInstanceOf(BizException.class).extracting("errorCode").isEqualTo("A0302");
     }
+
+    // ===== B1-1：bizType=AVATAR 上传规则 =====
+
+    @Test
+    void uploadAvatarAcceptsPngWithinLimit() {
+        byte[] content = "fake-png".getBytes(StandardCharsets.UTF_8);
+        MultipartFile file = new MockMultipartFile("file", "avatar.png", "image/png", content);
+        when(scanner.scan("avatar.png", "image/png", content.length)).thenReturn(true);
+
+        FileMetaResponse result = service.upload(file, "AVATAR");
+
+        assertThat(result.bizType()).isEqualTo("AVATAR");
+        assertThat(result.mimeType()).isEqualTo("image/png");
+        assertThat(result.status()).isEqualTo("AVAILABLE");
+        ArgumentCaptor<FileObject> captor = ArgumentCaptor.forClass(FileObject.class);
+        verify(mapper).insert(captor.capture());
+        assertThat(captor.getValue().getBizType()).isEqualTo("AVATAR");
+        assertThat(captor.getValue().getObjectKey()).endsWith("/original.png");
+    }
+
+    @Test
+    void uploadAvatarStripsCharsetFromMime() {
+        byte[] content = "fake-jpeg".getBytes(StandardCharsets.UTF_8);
+        MultipartFile file = new MockMultipartFile("file", "avatar.jpg", "image/jpeg; charset=UTF-8", content);
+        when(scanner.scan("avatar.jpg", "image/jpeg", content.length)).thenReturn(true);
+
+        FileMetaResponse result = service.upload(file, "AVATAR");
+
+        assertThat(result.mimeType()).isEqualTo("image/jpeg");
+    }
+
+    @Test
+    void uploadAvatarRejectsOversizeWithA0404AndTip() {
+        properties.setAvatarMaxUploadBytes(4);
+        MultipartFile file = new MockMultipartFile("file", "avatar.png", "image/png", "hello".getBytes());
+
+        assertThatThrownBy(() -> service.upload(file, "AVATAR"))
+                .isInstanceOf(BizException.class)
+                .satisfies(e -> {
+                    BizException be = (BizException) e;
+                    assertThat(be.getErrorCode()).isEqualTo("A0404");
+                    assertThat(be.getUserTip()).isEqualTo("头像不能超过 2MB");
+                });
+        verifyNoInteractions(storage, mapper);
+    }
+
+    @Test
+    void uploadAvatarRejectsSvgGifAndNonImageMimeWithA0410() {
+        MockMultipartFile svg = new MockMultipartFile("file", "a.svg", "image/svg+xml", "<svg/>".getBytes());
+        MockMultipartFile gif = new MockMultipartFile("file", "a.gif", "image/gif", "GIF89a".getBytes());
+        MockMultipartFile disguised = new MockMultipartFile("file", "a.png", "application/octet-stream", "x".getBytes());
+        MockMultipartFile gifMime = new MockMultipartFile("file", "a.png", "image/gif", "x".getBytes());
+
+        for (MultipartFile file : new MultipartFile[]{svg, gif, disguised, gifMime}) {
+            assertThatThrownBy(() -> service.upload(file, "AVATAR"))
+                    .isInstanceOf(BizException.class).extracting("errorCode").isEqualTo("A0410");
+        }
+        verifyNoInteractions(storage, mapper);
+    }
+
+    @Test
+    void uploadNonAvatarStillUsesGlobalLimit() {
+        // 非 AVATAR 业务类型不受 2MB 头像上限约束（测试用全局上限 1024 字节）
+        properties.setMaxUploadBytes(1024);
+        properties.setAvatarMaxUploadBytes(4);
+        byte[] content = "0123456789".getBytes(StandardCharsets.UTF_8);
+        MultipartFile file = new MockMultipartFile("file", "notes.txt", "text/plain", content);
+        when(scanner.scan("notes.txt", "text/plain", content.length)).thenReturn(true);
+
+        FileMetaResponse result = service.upload(file, "ATTACHMENT");
+        assertThat(result.bizType()).isEqualTo("ATTACHMENT");
+    }
+
+    // ===== B1-2：头像文件归属与规格校验 =====
+
+    private FileObject avatarFile(String uploader, String tenant) {
+        FileObject file = storedFile(uploader, tenant);
+        file.setBizType("AVATAR");
+        file.setName("avatar.jpg");
+        file.setMimeType("image/jpeg");
+        file.setSizeBytes(1024L);
+        return file;
+    }
+
+    @Test
+    void requireAvatarFileAcceptsValidUpload() {
+        FileObject file = avatarFile(USER, TENANT);
+        when(mapper.selectById(file.getId())).thenReturn(file);
+
+        FileObject result = service.requireAvatarFile(Long.parseLong(TENANT), Long.parseLong(USER), file.getId());
+        assertThat(result).isSameAs(file);
+    }
+
+    @Test
+    void requireAvatarFileRejectsMissingCrossTenantNonOwnerAndBadSpec() {
+        long tenantId = Long.parseLong(TENANT);
+        long userId = Long.parseLong(USER);
+
+        when(mapper.selectById(404L)).thenReturn(null);
+        assertThatThrownBy(() -> service.requireAvatarFile(tenantId, userId, 404L))
+                .isInstanceOf(BizException.class).extracting("errorCode").isEqualTo("A0420");
+
+        FileObject otherTenant = avatarFile(USER, "888");
+        when(mapper.selectById(otherTenant.getId())).thenReturn(otherTenant);
+        assertThatThrownBy(() -> service.requireAvatarFile(tenantId, userId, otherTenant.getId()))
+                .isInstanceOf(BizException.class).extracting("errorCode").isEqualTo("A0302");
+
+        FileObject otherOwner = avatarFile("999", TENANT);
+        when(mapper.selectById(otherOwner.getId())).thenReturn(otherOwner);
+        assertThatThrownBy(() -> service.requireAvatarFile(tenantId, userId, otherOwner.getId()))
+                .isInstanceOf(BizException.class).extracting("errorCode").isEqualTo("A0302");
+
+        FileObject wrongBizType = avatarFile(USER, TENANT);
+        wrongBizType.setBizType("IMAGE");
+        when(mapper.selectById(wrongBizType.getId())).thenReturn(wrongBizType);
+        assertThatThrownBy(() -> service.requireAvatarFile(tenantId, userId, wrongBizType.getId()))
+                .isInstanceOf(BizException.class).extracting("errorCode").isEqualTo("A0402");
+
+        FileObject oversize = avatarFile(USER, TENANT);
+        oversize.setSizeBytes(2L * 1024 * 1024 + 1);
+        when(mapper.selectById(oversize.getId())).thenReturn(oversize);
+        assertThatThrownBy(() -> service.requireAvatarFile(tenantId, userId, oversize.getId()))
+                .isInstanceOf(BizException.class).extracting("errorCode").isEqualTo("A0402");
+
+        FileObject badMime = avatarFile(USER, TENANT);
+        badMime.setMimeType("image/svg+xml");
+        when(mapper.selectById(badMime.getId())).thenReturn(badMime);
+        assertThatThrownBy(() -> service.requireAvatarFile(tenantId, userId, badMime.getId()))
+                .isInstanceOf(BizException.class).extracting("errorCode").isEqualTo("A0402");
+
+        FileObject unavailable = avatarFile(USER, TENANT);
+        unavailable.setStatus("REJECTED");
+        when(mapper.selectById(unavailable.getId())).thenReturn(unavailable);
+        assertThatThrownBy(() -> service.requireAvatarFile(tenantId, userId, unavailable.getId()))
+                .isInstanceOf(BizException.class).extracting("errorCode").isEqualTo("A0402");
+    }
+
+    @Test
+    void findAvatarFileReturnsOnlyAvailableAvatar() {
+        FileObject ok = avatarFile(USER, TENANT);
+        when(mapper.selectById(ok.getId())).thenReturn(ok);
+        assertThat(service.findAvatarFile(ok.getId())).isSameAs(ok);
+
+        FileObject image = avatarFile(USER, TENANT);
+        image.setBizType("IMAGE");
+        when(mapper.selectById(image.getId())).thenReturn(image);
+        assertThat(service.findAvatarFile(image.getId())).isNull();
+
+        when(mapper.selectById(404L)).thenReturn(null);
+        assertThat(service.findAvatarFile(404L)).isNull();
+    }
 }

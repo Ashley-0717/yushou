@@ -25,4 +25,15 @@ public interface FileService {
     FileObject verifySignedAccess(Long fileId, long expires, String signature);
 
     InputStream openContent(FileObject file);
+
+    /**
+     * 5.8 更新资料时校验头像文件：存在（否则 A0420）、同租户且本人上传（否则 A0302）、
+     * AVAILABLE、biz_type=AVATAR、≤2MB、MIME 为 png/jpeg/webp（否则 A0402）。
+     */
+    FileObject requireAvatarFile(long tenantId, long uploaderId, long fileId);
+
+    /**
+     * 5.9 读取头像对象元数据：不存在/已删除/非 AVAILABLE/非 AVATAR 返回 null。
+     */
+    FileObject findAvatarFile(long fileId);
 }
