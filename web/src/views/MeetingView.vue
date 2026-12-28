@@ -5,7 +5,7 @@ import { toast } from '../composables/useToast'
 import { useUser } from '../composables/useUser'
 import { api } from '../api/http'
 import { t } from '../i18n'
-import { formatGmtDate, localToGmt } from '../utils/date'
+import { formatGmtDate, formatGmtLocal, localToGmt } from '../utils/date'
 
 const route = useRoute()
 const { hasPermission } = useUser()
@@ -151,11 +151,84 @@ interface Recipient {
   name: string
   email: string
 }
+const detailOpen = ref(false)
+const detailLoading = ref(false)
+const detailMeeting = ref<any>(null)
+const detailMinutes = ref<any>(null)
+const deletingId = ref('')
 const selectedRecipients = ref<Recipient[]>([])
 const peopleKeyword = ref('')
 const peopleCandidates = ref<Recipient[]>([])
 const searchingPeople = ref(false)
 let peopleTimer: ReturnType<typeof setTimeout> | null = null
+
+/** 已生成纪要列表（来自会议列表中的 minutes 摘要） */
+const generatedList = computed(() =>
+  meetingList.value.filter((m: any) => m?.minutes && (m.minutes.minutesId || m.minutes.status)),
+)
+
+function minutesStatusText(status?: string) {
+  if (status === 'CONFIRMED') return t('mt.minutesStatusConfirmed')
+  if (status === 'GENERATING') return t('mt.minutesStatusGenerating')
+  return t('mt.minutesStatusDraft')
+}
+
+/** 打开纪要详情弹窗：拉取当前纪要内容 */
+async function openMinutesDetail(m: any) {
+  detailMeeting.value = m
+  detailMinutes.value = null
+  detailOpen.value = true
+  detailLoading.value = true
+  try {
+    detailMinutes.value = await api.get(`/meetings/${m.meetingId}/minutes`)
+  } catch {
+    detailMinutes.value = null
+  } finally {
+    detailLoading.value = false
+  }
+}
+
+function closeMinutesDetail() {
+  detailOpen.value = false
+  detailMeeting.value = null
+  detailMinutes.value = null
+}
+
+/** 从详情进入步骤3编辑 */
+async function editFromDetail() {
+  const id = detailMeeting.value?.meetingId
+  closeMinutesDetail()
+  if (!id) return
+  selectedMeetingId.value = String(id)
+  await loadDetail(String(id))
+  await loadMinutes()
+  go(3)
+}
+
+/** 删除会议纪要（当前纪要及历史版本） */
+async function deleteMinutesOf(m: any) {
+  const id = String(m?.meetingId || '')
+  if (!id || deletingId.value) return
+  if (!window.confirm(t('mt.deleteMinutesConfirm', { title: m?.title || '' }))) return
+  deletingId.value = id
+  try {
+    await api.del(`/meetings/${id}/minutes`, true)
+    toast(t('mt.deleteMinutesDone'))
+    if (meetingId.value === id) {
+      minutes.value = null
+      minutesLoaded.value = false
+      summaryText.value = ''
+      keyPointsText.value = ''
+      todos.value = []
+    }
+    if (detailMeeting.value?.meetingId === id) closeMinutesDetail()
+    await loadMeetings()
+  } catch {
+    /* 错误提示由请求拦截器统一给出 */
+  } finally {
+    deletingId.value = ''
+  }
+}
 
 /** 默认接收人：会议参与人；没有参与人时默认当前登录用户（可继续搜索添加/删除） */
 function setDefaultRecipients() {
@@ -245,7 +318,7 @@ function go(n: number) {
 /** 会议列表 */
 async function loadMeetings() {
   try {
-    const d = await api.get('/meetings', { pageSize: 50 })
+    const d = await api.get('/meetings', { pageSize: 100 })
     meetingList.value = d?.list || []
   } catch {
     meetingList.value = []
@@ -591,6 +664,7 @@ async function loadMinutes() {
     if (wasGenerating && (d?.summary || (d?.keyPoints?.length ?? 0) > 0)) {
       toast(t('mt.minutesGenerateDone'))
     }
+    if (wasGenerating) void loadMeetings()
   } catch {
     /* 错误提示由请求拦截器统一给出 */
   }
@@ -619,6 +693,7 @@ async function saveMinutes(silent = false): Promise<boolean> {
     )
     applyMinutes(d)
     minutesLoaded.value = true
+    void loadMeetings()
     if (!silent) toast(t('mt.minutesSaved', { version: d?.version ?? version + 1 }))
     return true
   } catch {
@@ -1016,6 +1091,106 @@ onBeforeUnmount(() => {
       </div>
     </div>
 
+    <!-- 已生成的会议纪要列表 -->
+    <div class="card card-pad" style="max-width: 860px; margin: 16px auto 0">
+      <div class="card-title">{{ t('mt.generatedListTitle') }}</div>
+      <div v-if="!generatedList.length" class="empty-hint" style="padding: 18px 0; text-align: center">
+        {{ t('mt.generatedListEmpty') }}
+      </div>
+      <div v-else class="minutes-list">
+        <div
+          v-for="m in generatedList"
+          :key="m.meetingId"
+          class="minutes-row"
+          @click="openMinutesDetail(m)"
+        >
+          <div class="minutes-row-main">
+            <div class="minutes-row-title">{{ m.title || m.meetingId }}</div>
+            <div class="minutes-row-meta">
+              <span class="tag" :class="m.minutes?.status === 'CONFIRMED' ? 'tag-green' : 'tag-orange'">
+                {{ minutesStatusText(m.minutes?.status) }}
+              </span>
+              <span v-if="m.minutes?.version">{{ t('mt.minutesVersionLabel', { n: m.minutes.version }) }}</span>
+              <span v-if="m.updatedAt">{{ formatGmtLocal(m.updatedAt) }}</span>
+            </div>
+          </div>
+          <div class="minutes-row-actions">
+            <button type="button" class="btn btn-ghost btn-sm" @click.stop="openMinutesDetail(m)">{{ t('mt.listDetail') }}</button>
+            <button
+              v-if="canManage"
+              type="button"
+              class="btn btn-ghost btn-sm"
+              :disabled="deletingId === m.meetingId"
+              @click.stop="deleteMinutesOf(m)"
+            >{{ deletingId === m.meetingId ? t('common.submitting') : t('mt.deleteMinutes') }}</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 纪要详情弹窗 -->
+    <div v-if="detailOpen" class="modal-mask" @click.self="closeMinutesDetail">
+      <div class="card guide-card" style="width: 760px">
+        <div class="guide-head">
+          <div class="guide-title">{{ t('mt.detailTitle') }} · {{ detailMeeting?.title || '' }}</div>
+          <button type="button" class="guide-close" :aria-label="t('common.close')" @click="closeMinutesDetail">✕</button>
+        </div>
+        <div class="guide-body">
+          <div v-if="detailLoading" class="empty-hint" style="padding: 24px 0; text-align: center">{{ t('common.loading') }}</div>
+          <template v-else-if="detailMinutes && detailMinutes.status && detailMinutes.status !== 'NONE'">
+            <div class="minutes-row-meta" style="margin-bottom: 12px">
+              <span class="tag" :class="detailMinutes.status === 'CONFIRMED' ? 'tag-green' : 'tag-orange'">
+                {{ minutesStatusText(detailMinutes.status) }}
+              </span>
+              <span>{{ t('mt.minutesVersionLabel', { n: detailMinutes.version || 0 }) }}</span>
+              <span v-if="detailMinutes.updatedAt">{{ formatGmtLocal(detailMinutes.updatedAt) }}</span>
+            </div>
+            <div class="minutes-section">
+              <h4>{{ t('mt.summaryTitle') }}</h4>
+              <div class="detail-text">{{ detailMinutes.summary || t('mt.listEmptySummary') }}</div>
+            </div>
+            <div class="minutes-section">
+              <h4>{{ t('mt.keyPointsTitle') }}</h4>
+              <ul v-if="detailMinutes.keyPoints?.length" class="detail-points">
+                <li v-for="(kp, i) in detailMinutes.keyPoints" :key="i">{{ kp }}</li>
+              </ul>
+              <div v-else class="detail-text">{{ t('mt.noActionItems') }}</div>
+            </div>
+            <div class="minutes-section">
+              <h4>{{ t('mt.actionItemsTitle') }}</h4>
+              <table class="todo-table">
+                <tr>
+                  <th>{{ t('mt.thItem') }}</th>
+                  <th>{{ t('mt.thOwner') }}</th>
+                  <th>{{ t('mt.thDue') }}</th>
+                </tr>
+                <tr v-if="!detailMinutes.actionItems?.length">
+                  <td colspan="3" style="text-align: center; color: var(--text-3)">{{ t('mt.noActionItems') }}</td>
+                </tr>
+                <tr v-for="(it, i) in detailMinutes.actionItems" :key="i">
+                  <td>{{ it.title || t('mt.unnamedTodo') }}</td>
+                  <td>{{ it.ownerName || t('mt.unassigned') }}</td>
+                  <td>{{ it.dueTime ? formatGmtDate(it.dueTime) : t('cal.tbd') }}</td>
+                </tr>
+              </table>
+            </div>
+          </template>
+          <div v-else class="empty-hint" style="padding: 24px 0; text-align: center">{{ t('mt.generatedListEmpty') }}</div>
+        </div>
+        <div class="guide-actions">
+          <button
+            v-if="canManage && detailMeeting"
+            type="button"
+            class="btn btn-ghost"
+            :disabled="deletingId === detailMeeting.meetingId"
+            @click="deleteMinutesOf(detailMeeting)"
+          >{{ t('mt.deleteMinutes') }}</button>
+          <button v-if="canManage && detailMinutes?.version" type="button" class="btn btn-ghost" @click="editFromDetail">{{ t('mt.detailOpenEdit') }}</button>
+          <button type="button" class="btn btn-primary" @click="closeMinutesDetail">{{ t('common.close') }}</button>
+        </div>
+      </div>
+    </div>
+
     <!-- 使用指南弹窗 -->
     <div v-if="showGuide" class="modal-mask" @click.self="showGuide = false">
       <div class="card guide-card">
@@ -1079,6 +1254,16 @@ onBeforeUnmount(() => {
 .link-inline{border:0;background:none;padding:0;color:var(--primary);font-size:calc(12px * var(--fs, 1));cursor:pointer;font-family:inherit}
 .link-inline:hover{text-decoration:underline}
 .field-hint{font-size:calc(11.5px * var(--fs, 1));color:var(--text-3);line-height:calc(1.5 * var(--lh, 1));margin-top:5px}
+.minutes-list{display:flex;flex-direction:column}
+.minutes-row{display:flex;align-items:center;gap:12px;padding:12px 4px;border-bottom:1px solid var(--border);cursor:pointer}
+.minutes-row:last-child{border-bottom:0}
+.minutes-row:hover{background:var(--bg)}
+.minutes-row-main{flex:1;min-width:0}
+.minutes-row-title{font-size:calc(13.5px * var(--fs, 1));color:var(--text);font-weight:500;margin-bottom:4px}
+.minutes-row-meta{display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:calc(12px * var(--fs, 1));color:var(--text-3)}
+.minutes-row-actions{display:flex;gap:6px;flex-shrink:0}
+.detail-text{font-size:calc(13px * var(--fs, 1));color:var(--text-2);line-height:calc(1.8 * var(--lh, 1));white-space:pre-wrap}
+.detail-points{margin:0;padding-left:20px;font-size:calc(13px * var(--fs, 1));color:var(--text-2);line-height:calc(1.8 * var(--lh, 1))}
 .todo-input{width:100%;box-sizing:border-box;padding:5px 8px;font-size:calc(12.5px * var(--fs, 1));border:1px solid var(--border);border-radius:6px;background:var(--card);color:var(--text)}
 .progress{height:8px;border-radius:999px;background:var(--bg);border:1px solid var(--border);overflow:hidden}
 .progress-fill{height:100%;border-radius:999px;background:linear-gradient(90deg,var(--primary),#60a5fa);transition:width .45s ease}
