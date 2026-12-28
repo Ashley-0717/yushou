@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
+import { t } from '../i18n'
 
-const status = ref('正在完成二次验证…')
+const status = ref(t('reauth.inProgress'))
 const failed = ref(false)
 
 onMounted(() => {
@@ -15,18 +16,18 @@ onMounted(() => {
 
   const payload = token
     ? { source: 'yushou-reauth', token, expiresIn }
-    : { source: 'yushou-reauth', error: error || '二次验证未通过' }
+    : { source: 'yushou-reauth', error: error || t('reauth.notPassed') }
 
   if (window.opener && window.opener !== window) {
     window.opener.postMessage(payload, window.location.origin)
     failed.value = !token
-    status.value = token ? '二次验证完成，正在关闭窗口…' : `二次验证失败：${error || '未知错误'}`
+    status.value = token ? t('reauth.doneClosing') : t('reauth.failedWith', { reason: error || t('reauth.unknownError') })
     window.setTimeout(() => {
       window.close()
     }, 400)
   } else {
     failed.value = !token
-    status.value = token ? '二次验证已完成，请返回管理页面继续操作。' : `二次验证失败：${error || '未知错误'}`
+    status.value = token ? t('reauth.doneReturn') : t('reauth.failedWith', { reason: error || t('reauth.unknownError') })
   }
 })
 </script>
@@ -34,9 +35,9 @@ onMounted(() => {
 <template>
   <div class="reauth-page">
     <div class="card card-pad" style="max-width: 460px; width: 100%; text-align: center">
-      <div class="card-title">二次验证</div>
+      <div class="card-title">{{ t('nav.reauth') }}</div>
       <p :style="{ color: failed ? '#dc2626' : 'var(--text-2)', lineHeight: 1.8 }">{{ status }}</p>
-      <p v-if="failed" class="empty-hint">请关闭本窗口，回到管理页面重新发起二次验证。</p>
+      <p v-if="failed" class="empty-hint">{{ t('reauth.closeTip') }}</p>
     </div>
   </div>
 </template>

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import AvatarUploader from '../components/AvatarUploader.vue'
 import UserAvatar from '../components/UserAvatar.vue'
@@ -8,6 +8,8 @@ import { useReauth } from '../composables/useReauth'
 import { useUser } from '../composables/useUser'
 import { useI18n, LOCALES, type Locale } from '../composables/useI18n'
 import {
+  BG_PRESETS,
+  BG_SCOPES,
   FONT_OPTIONS,
   FONT_SIZE_OPTIONS,
   LINE_HEIGHT_OPTIONS,
@@ -16,13 +18,14 @@ import {
 } from '../composables/useAppearance'
 import { api } from '../api/http'
 import { formatGmtLocal } from '../utils/date'
+import { roleLabels } from '../utils/labels'
 
 const route = useRoute()
 const router = useRouter()
 const { user, tenant, session, loadMe, setUser, logout } = useUser()
 const { verified, remainingText, verifying, verify, reset: resetReauth } = useReauth()
 const { t, locale, setLocale } = useI18n()
-const { appearance, resetAppearance } = useAppearance()
+const { appearance, resetAppearance, persistAppearance } = useAppearance()
 
 type TabKey = 'profile' | 'preferences' | 'appearance' | 'security'
 
@@ -56,18 +59,7 @@ watch(
   },
 )
 
-const roleKeyByCode: Record<string, string> = {
-  EMPLOYEE: 'profile.roleEmployee',
-  DEPT_MANAGER: 'profile.roleDeptManager',
-  EXECUTIVE: 'profile.roleExecutive',
-  PLATFORM_ADMIN: 'profile.rolePlatformAdmin',
-  KB_ADMIN: 'profile.roleKbAdmin',
-  SECURITY_AUDITOR: 'profile.roleSecurityAuditor',
-}
-
-const roleText = computed(() =>
-  (user.value?.roles || []).map((r) => (roleKeyByCode[r] ? t(roleKeyByCode[r]) : r)),
-)
+const roleText = computed(() => roleLabels(user.value?.roles))
 
 const tenantName = computed(() => tenant.value?.name || user.value?.tenantName || '')
 
@@ -295,6 +287,106 @@ function onThemeColorInput(e: Event) {
 function onResetAppearance() {
   resetAppearance()
   toast(t('profile.appearanceResetDone'))
+}
+
+/* ----- 背景图 ----- */
+const bgCustomAvailable = computed(() => !!appearance.bgImage)
+const bgUploading = ref(false)
+const BG_MAX_SOURCE = 15 * 1024 * 1024
+
+function selectBgPreset(key: string) {
+  appearance.bgPreset = key
+}
+
+function selectCustomBg() {
+  if (appearance.bgImage) appearance.bgPreset = 'custom'
+}
+
+function removeCustomBg() {
+  appearance.bgImage = ''
+  if (appearance.bgPreset === 'custom') appearance.bgPreset = 'none'
+  toast(t('profile.bgRemoved'))
+}
+
+function onBgMaskInput(e: Event) {
+  const n = Number((e.target as HTMLInputElement).value)
+  appearance.bgMask = Math.max(0, Math.min(80, Number.isFinite(n) ? Math.round(n / 5) * 5 : 35))
+}
+
+function readFileAsDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(String(reader.result || ''))
+    reader.onerror = () => reject(new Error('read failed'))
+    reader.readAsDataURL(file)
+  })
+}
+
+function loadImageElement(src: string): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const img = new Image()
+    img.onload = () => resolve(img)
+    img.onerror = () => reject(new Error('decode failed'))
+    img.src = src
+  })
+}
+
+/** 等比缩放并转为 JPEG，控制体积保证能写入 localStorage */
+async function compressBgImage(file: File, maxEdge: number, quality: number): Promise<string> {
+  const dataUrl = await readFileAsDataUrl(file)
+  const img = await loadImageElement(dataUrl)
+  const scale = Math.min(1, maxEdge / Math.max(img.naturalWidth, img.naturalHeight, 1))
+  const w = Math.max(1, Math.round(img.naturalWidth * scale))
+  const h = Math.max(1, Math.round(img.naturalHeight * scale))
+  const canvas = document.createElement('canvas')
+  canvas.width = w
+  canvas.height = h
+  const ctx = canvas.getContext('2d')
+  if (!ctx) return dataUrl
+  ctx.fillStyle = '#ffffff'
+  ctx.fillRect(0, 0, w, h)
+  ctx.drawImage(img, 0, 0, w, h)
+  return canvas.toDataURL('image/jpeg', quality)
+}
+
+async function onBgFileChange(e: Event) {
+  const input = e.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (!file || bgUploading.value) return
+  if (!file.type.startsWith('image/')) {
+    toast(t('profile.bgInvalidType'))
+    return
+  }
+  if (file.size > BG_MAX_SOURCE) {
+    toast(t('profile.bgTooLarge'))
+    return
+  }
+  bgUploading.value = true
+  try {
+    let url = await compressBgImage(file, 1920, 0.84)
+    if (url.length > 1_600_000) url = await compressBgImage(file, 1440, 0.78)
+    if (url.length > 1_900_000) {
+      toast(t('profile.bgTooLarge'))
+      return
+    }
+    appearance.bgImage = url
+    appearance.bgPreset = 'custom'
+    await nextTick()
+    // 背景图体积较大时 localStorage 可能写入失败：回滚并提示改用预设或更小图片
+    if (!persistAppearance()) {
+      appearance.bgImage = ''
+      appearance.bgPreset = 'none'
+      await nextTick()
+      toast(t('profile.bgStorageFull'))
+      return
+    }
+    toast(t('profile.bgUploaded'))
+  } catch {
+    toast(t('profile.bgUploadFailed'))
+  } finally {
+    bgUploading.value = false
+  }
 }
 
 /* ===== 账号与安全 ===== */
@@ -707,6 +799,109 @@ onBeforeUnmount(() => {
               </span>
               <span class="theme-name">{{ t('profile.themeCustom') }}</span>
             </label>
+          </div>
+        </div>
+      </div>
+
+      <!-- 背景图 -->
+      <div class="p-card">
+        <div class="p-card-head">
+          <div class="p-card-ico p-ico-blue">🖼️</div>
+          <div class="p-card-head-text">
+            <div class="p-card-title">{{ t('profile.bgTitle') }}</div>
+            <div class="p-card-sub">{{ t('profile.bgDesc') }}</div>
+          </div>
+        </div>
+        <div class="p-card-body">
+          <div class="bg-presets" role="radiogroup" :aria-label="t('profile.bgTitle')">
+            <button
+              v-for="b in BG_PRESETS"
+              :key="b.key"
+              type="button"
+              role="radio"
+              :aria-checked="appearance.bgPreset === b.key"
+              class="bg-preset"
+              :class="{ active: appearance.bgPreset === b.key }"
+              @click="selectBgPreset(b.key)"
+            >
+              <span
+                class="bg-thumb"
+                :class="{ 'bg-thumb-none': b.key === 'none' }"
+                :style="b.css ? { backgroundImage: b.css } : undefined"
+              >{{ b.key === 'none' ? '🚫' : '' }}</span>
+              <span class="bg-preset-name">{{ t(b.labelKey) }}</span>
+              <span v-if="appearance.bgPreset === b.key" class="bg-check">✓</span>
+            </button>
+            <button
+              v-if="bgCustomAvailable"
+              type="button"
+              role="radio"
+              :aria-checked="appearance.bgPreset === 'custom'"
+              class="bg-preset"
+              :class="{ active: appearance.bgPreset === 'custom' }"
+              @click="selectCustomBg"
+            >
+              <span class="bg-thumb" :style="{ backgroundImage: `url(${appearance.bgImage})` }"></span>
+              <span class="bg-preset-name">{{ t('profile.bgCustom') }}</span>
+              <span v-if="appearance.bgPreset === 'custom'" class="bg-check">✓</span>
+            </button>
+          </div>
+
+          <div class="bg-upload-row">
+            <label class="btn btn-ghost btn-sm bg-upload-btn" :class="{ disabled: bgUploading }">
+              <input type="file" accept="image/*" :disabled="bgUploading" @change="onBgFileChange" />
+              <span>{{ bgUploading ? t('profile.bgUploading') : `🖼️ ${t('profile.bgUpload')}` }}</span>
+            </label>
+            <button
+              v-if="bgCustomAvailable"
+              type="button"
+              class="btn btn-ghost btn-sm"
+              :disabled="bgUploading"
+              @click="removeCustomBg"
+            >
+              {{ t('profile.bgRemove') }}
+            </button>
+            <span class="bg-upload-hint">{{ t('profile.bgHint') }}</span>
+          </div>
+
+          <div class="p-divider"></div>
+
+          <div class="p-section-title">{{ t('profile.bgScopeTitle') }}</div>
+          <div
+            class="seg-row seg-row-3"
+            style="margin-top: 10px"
+            role="radiogroup"
+            :aria-label="t('profile.bgScopeTitle')"
+          >
+            <button
+              v-for="sc in BG_SCOPES"
+              :key="sc.key"
+              type="button"
+              role="radio"
+              :aria-checked="appearance.bgScope === sc.key"
+              class="seg-btn"
+              :class="{ active: appearance.bgScope === sc.key }"
+              @click="appearance.bgScope = sc.key"
+            >
+              <span class="seg-aa">{{ sc.ico }}</span>
+              <span>{{ t(sc.labelKey) }}</span>
+            </button>
+          </div>
+
+          <div class="p-section-title" style="margin-top: 16px">{{ t('profile.bgMaskTitle') }}</div>
+          <div class="p-section-desc">{{ t('profile.bgMaskDesc') }}</div>
+          <div class="bg-mask-row">
+            <input
+              class="ap-range"
+              type="range"
+              min="0"
+              max="80"
+              step="5"
+              :value="appearance.bgMask"
+              :aria-label="t('profile.bgMaskTitle')"
+              @input="onBgMaskInput"
+            />
+            <span class="bg-mask-val">{{ appearance.bgMask }}%</span>
           </div>
         </div>
       </div>

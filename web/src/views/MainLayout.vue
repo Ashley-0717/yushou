@@ -6,6 +6,7 @@ import { useUser } from '../composables/useUser'
 import UserAvatar from '../components/UserAvatar.vue'
 import { api } from '../api/http'
 import { LOCALES, useI18n, type Locale } from '../composables/useI18n'
+import { primaryRoleLabel, roleLabels } from '../utils/labels'
 
 const route = useRoute()
 const router = useRouter()
@@ -24,6 +25,14 @@ const sceneMenus = computed(() => [
   { path: '/calendar', ico: '📅', label: t('nav.calendar') },
   { path: '/docs', ico: '📄', label: t('nav.docs') },
 ])
+
+/** 顶栏身份徽标：主身份取权限最高角色，悬停展示全部角色 */
+const identityLabel = computed(() => primaryRoleLabel(user.value?.roles) || t('profile.noRole'))
+const identityTooltip = computed(() => {
+  const list = roleLabels(user.value?.roles)
+  const sep = locale.value === 'en-US' ? ', ' : '、'
+  return t('shell.identityTooltip', { roles: (list.length ? list : [t('profile.noRole')]).join(sep) })
+})
 
 const pageTitle = computed(() => {
   const key = route.meta.titleKey as string | undefined
@@ -49,13 +58,13 @@ const notifOpen = ref(false)
 const notifications = ref<any[]>([])
 let notifTimer: ReturnType<typeof setInterval> | null = null
 
-const MESSAGE_TYPE_LABELS: Record<string, string> = {
-  TASK_PROGRESS: '任务进度',
-  CONFIRM_REQUIRED: '待我确认',
-  TASK_SUCCEEDED: '任务完成',
-  TASK_FAILED: '任务失败',
-  REMINDER: '日程提醒',
-  SYSTEM: '系统通知',
+const MESSAGE_TYPE_KEY: Record<string, string> = {
+  TASK_PROGRESS: 'shell.msgTaskProgress',
+  CONFIRM_REQUIRED: 'shell.msgConfirmRequired',
+  TASK_SUCCEEDED: 'shell.msgTaskSucceeded',
+  TASK_FAILED: 'shell.msgTaskFailed',
+  REMINDER: 'shell.msgReminder',
+  SYSTEM: 'shell.msgSystem',
 }
 
 function isActive(path: string) {
@@ -91,7 +100,7 @@ async function loadNotifications() {
     notifications.value = (d?.list || []).map((n: any) => {
       const type = String(n.messageType || '')
       return {
-        tag: MESSAGE_TYPE_LABELS[type] || type || t('shell.fallbackNotif'),
+        tag: (type && MESSAGE_TYPE_KEY[type] ? t(MESSAGE_TYPE_KEY[type]) : type) || t('shell.fallbackNotif'),
         tagClass: n.readStatus === 'UNREAD' ? 'tag-orange' : 'tag-gray',
         title: n.title || n.content || t('shell.fallbackNotif'),
         meta: `${n.content || n.bizType || t('shell.system')} · ${n.createdAt || ''}`,
@@ -216,9 +225,24 @@ onBeforeUnmount(() => {
         <button class="icon-btn" :title="t('shell.notifications')" @click.stop="toggleNotif">
           🔔<span class="badge-dot"></span>
         </button>
-        <button class="topbar-avatar-btn" :title="t('nav.profile')" @click.stop="goProfile">
-          <UserAvatar :name="userName" :url="user?.avatarUrl" :size="32" />
-        </button>
+        <div class="topbar-identity" role="status" :title="identityTooltip" :aria-label="identityTooltip">
+          <svg
+            class="topbar-identity-ico"
+            viewBox="0 0 24 24"
+            width="15"
+            height="15"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M12 3l7 3v5c0 4.5-2.9 7.9-7 9-4.1-1.1-7-4.5-7-9V6l7-3z" />
+            <path d="M9 12l2 2 4-4" />
+          </svg>
+          <span class="topbar-identity-text">{{ identityLabel }}</span>
+        </div>
 
         <div v-if="notifOpen" class="notif-panel" @click.stop>
           <div class="notif-head">

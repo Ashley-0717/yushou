@@ -2,6 +2,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { toast } from '../composables/useToast'
 import { api } from '../api/http'
+import { t } from '../i18n'
 
 interface KbOption {
   kbId: string
@@ -39,8 +40,8 @@ const uploadingAttachment = ref(false)
 const attachInput = ref<HTMLInputElement | null>(null)
 
 const kbScopeText = computed(() => {
-  if (!selectedKbs.value.length) return '全部可见知识库'
-  return `已选 ${selectedKbs.value.length} 个知识库`
+  if (!selectedKbs.value.length) return t('kb.scopeAll')
+  return t('kb.scopeSelected', { count: selectedKbs.value.length })
 })
 
 function now() {
@@ -75,7 +76,7 @@ async function loadKbs() {
   try {
     const d = await api.get('/knowledge_bases', { pageNum: 1, pageSize: 100, enabled: true })
     kbs.value = (d?.list || [])
-      .map((k: any) => ({ kbId: String(k?.kbId || ''), name: k?.name || '未命名知识库' }))
+      .map((k: any) => ({ kbId: String(k?.kbId || ''), name: k?.name || t('kb.unnamedKb') }))
       .filter((k: KbOption) => !!k.kbId)
   } catch {
     kbs.value = []
@@ -108,7 +109,7 @@ async function waitForAnswer(assistantId: string): Promise<{ content: string; ci
         const content = typeof msg.content === 'string' ? msg.content : ''
         const citations = Array.isArray(msg.citations) ? msg.citations : []
         if (['FAILED', 'ERROR'].includes(status)) {
-          return { content: msg.error?.message || content || '（回答生成失败，请稍后重试）', citations: [] }
+          return { content: msg.error?.message || content || t('kb.answerFailed'), citations: [] }
         }
         if (content && (status === '' || ['COMPLETED', 'SUCCEEDED', 'DONE'].includes(status))) {
           return { content, citations }
@@ -118,7 +119,7 @@ async function waitForAnswer(assistantId: string): Promise<{ content: string; ci
       /* 单次轮询失败则继续重试 */
     }
   }
-  return { content: '（回答生成时间较长，请稍后在会话中查看）', citations: [] }
+  return { content: t('kb.answerTimeout'), citations: [] }
 }
 
 /** 附件上传：POST /api/files（bizType=ATTACHMENT），拿到 fileId 后随消息提交 */
@@ -128,11 +129,11 @@ async function onAttachChange(e: Event) {
   target.value = ''
   if (!file) return
   if (attachments.value.length >= 10) {
-    toast('单条消息最多附带 10 个附件')
+    toast(t('kb.maxAttach'))
     return
   }
   if (file.size > 200 * 1024 * 1024) {
-    toast('附件不能超过 200MB')
+    toast(t('kb.attachTooLarge'))
     return
   }
   uploadingAttachment.value = true
@@ -143,7 +144,7 @@ async function onAttachChange(e: Event) {
     const meta = await api.upload('/files', form, true)
     const fileId = String(meta?.fileId || '')
     if (!fileId) {
-      toast('附件上传失败，请重试')
+      toast(t('kb.attachUploadFailed'))
       return
     }
     attachments.value.push({
@@ -172,19 +173,19 @@ async function send() {
   const attachNames = pending.map((a) => a.name)
   messages.value.push({
     role: 'user',
-    content: text || `已发送 ${pending.length} 个附件`,
+    content: text || t('kb.sentAttachments', { count: pending.length }),
     time: now(),
     attachments: attachNames.length ? attachNames : undefined,
   })
   sending.value = true
   const idx = messages.value.length
-  messages.value.push({ role: 'assistant', content: '正在思考…', time: '' })
+  messages.value.push({ role: 'assistant', content: t('kb.thinking'), time: '' })
   await scrollBottom()
   const kbScope = selectedKbs.value.slice()
   try {
     if (!conversationId.value) {
       const createBody: Record<string, any> = {
-        title: (text || attachNames[0] || '知识问答').slice(0, 30),
+        title: (text || attachNames[0] || t('kb.defaultTitle')).slice(0, 30),
         primaryScene: 'KNOWLEDGE_QA',
       }
       if (kbScope.length) createBody.knowledgeBaseIds = kbScope
@@ -206,11 +207,11 @@ async function send() {
       messages.value[idx].citations = res.citations
       messages.value[idx].time = now()
     } else {
-      messages.value[idx].content = '（未获取到回答，请稍后重试）'
+      messages.value[idx].content = t('kb.noAnswer')
       messages.value[idx].time = now()
     }
   } catch (e) {
-    messages.value[idx].content = `（请求失败：${(e as Error).message || '请稍后重试'}）`
+    messages.value[idx].content = t('kb.requestFailedWith', { reason: (e as Error).message || t('kb.retryLater') })
     messages.value[idx].time = now()
   } finally {
     sending.value = false
@@ -221,12 +222,12 @@ async function send() {
 /** 提交回答反馈 */
 async function feedback(type: string) {
   if (!lastMessageId.value) {
-    toast('请先发送一条问题，拿到回答后再反馈')
+    toast(t('kb.feedbackFirst'))
     return
   }
   try {
     await api.post(`/messages/${lastMessageId.value}/feedbacks`, { feedbackType: type }, true)
-    toast('反馈已提交')
+    toast(t('kb.feedbackSubmitted'))
   } catch {
     /* 错误提示由请求拦截器统一给出 */
   }
@@ -245,33 +246,33 @@ onMounted(() => {
       <div class="qa-scope-bar">
         <div class="qa-scope-picker">
           <button class="btn btn-ghost btn-sm" @click="showKbPicker = !showKbPicker">
-            📚 知识库范围：{{ kbScopeText }} {{ showKbPicker ? '▴' : '▾' }}
+            {{ t('kb.scopeLabel') }}{{ kbScopeText }} {{ showKbPicker ? '▴' : '▾' }}
           </button>
           <div v-if="showKbPicker" class="qa-kb-panel">
-            <div class="qa-kb-panel-head">选择用于回答的知识库（可多选；不选则检索全部可见知识库）</div>
-            <div v-if="!kbs.length" class="empty-hint" style="padding: 12px">暂无可选知识库</div>
+            <div class="qa-kb-panel-head">{{ t('kb.scopePanelHead') }}</div>
+            <div v-if="!kbs.length" class="empty-hint" style="padding: 12px">{{ t('kb.noKbAvailable') }}</div>
             <label v-for="k in kbs" :key="k.kbId" class="qa-kb-row">
               <input type="checkbox" :checked="selectedKbs.includes(k.kbId)" @change="toggleKb(k.kbId)" />
               <span class="qa-kb-name">{{ k.name }}</span>
               <span class="qa-sub">{{ k.kbId }}</span>
             </label>
             <div class="qa-kb-panel-foot">
-              <span class="qa-sub">{{ kbs.length }} 个可用知识库</span>
+              <span class="qa-sub">{{ t('kb.availableKbs', { count: kbs.length }) }}</span>
               <div style="flex: 1"></div>
-              <button class="btn btn-ghost btn-sm" :disabled="!selectedKbs.length" @click="clearKbs">清空选择</button>
-              <button class="btn btn-primary btn-sm" @click="showKbPicker = false">完成</button>
+              <button class="btn btn-ghost btn-sm" :disabled="!selectedKbs.length" @click="clearKbs">{{ t('kb.clearSelection') }}</button>
+              <button class="btn btn-primary btn-sm" @click="showKbPicker = false">{{ t('kb.done') }}</button>
             </div>
           </div>
         </div>
         <span v-for="kbId in selectedKbs" :key="kbId" class="tag tag-blue qa-kb-chip">
           {{ kbName(kbId) }}
-          <span class="qa-remove" title="移除" @click="toggleKb(kbId)">✕</span>
+          <span class="qa-remove" :title="t('kb.remove')" @click="toggleKb(kbId)">✕</span>
         </span>
       </div>
 
       <div ref="scrollEl" class="chat-scroll">
         <div v-if="!messages.length" class="empty-hint" style="text-align: center; padding: 48px 0">
-          向企业知识库提问，回答会显示在这里
+          {{ t('kb.emptyHint') }}
         </div>
 
         <div
@@ -286,18 +287,18 @@ onMounted(() => {
             <div v-if="m.attachments?.length" class="qa-msg-attach">
               <span v-for="(a, ai) in m.attachments" :key="ai">📎 {{ a }}</span>
             </div>
-            <div v-if="m.time" class="msg-meta">{{ m.role === 'user' ? '我' : '御助手' }} · {{ m.time }}</div>
+            <div v-if="m.time" class="msg-meta">{{ m.role === 'user' ? t('home.me') : t('app.name') }} · {{ m.time }}</div>
             <div v-if="m.role === 'assistant' && m.citations?.length" class="qa-cites">
-              <div class="qa-sub" style="margin-bottom: 4px">引用来源（{{ m.citations.length }}）</div>
+              <div class="qa-sub" style="margin-bottom: 4px">{{ t('kb.citations', { count: m.citations.length }) }}</div>
               <div v-for="(c, ci) in m.citations" :key="ci" class="source-card">
                 <div class="src-name">
                   <span class="cite">{{ c.index ?? ci + 1 }}</span>
-                  {{ c.documentName || '文档' }}
+                  {{ c.documentName || t('kb.document') }}
                 </div>
                 <div class="src-meta">
                   P{{ c.pageNo ?? '—' }}
                   <span v-if="c.sectionPath"> · {{ c.sectionPath }}</span>
-                  <span v-if="c.effectiveDate"> · 生效日期 {{ c.effectiveDate }}</span>
+                  <span v-if="c.effectiveDate"> · {{ t('kb.effectiveDate', { date: c.effectiveDate }) }}</span>
                 </div>
                 <div style="margin-top: 4px; color: var(--text-2)">{{ c.quote || '' }}</div>
               </div>
@@ -307,8 +308,8 @@ onMounted(() => {
               class="kb-actions"
               style="margin-top: 8px"
             >
-              <button class="btn btn-ghost btn-sm" @click="feedback('HELPFUL')">👍 有帮助</button>
-              <button class="btn btn-ghost btn-sm" @click="feedback('NOT_ACCURATE')">👎 不准确</button>
+              <button class="btn btn-ghost btn-sm" @click="feedback('HELPFUL')">{{ t('kb.helpful') }}</button>
+              <button class="btn btn-ghost btn-sm" @click="feedback('NOT_ACCURATE')">{{ t('kb.notAccurate') }}</button>
             </div>
           </div>
         </div>
@@ -318,15 +319,15 @@ onMounted(() => {
         <div v-if="attachments.length || uploadingAttachment" class="qa-attach-bar">
           <span v-for="(a, i) in attachments" :key="a.fileId" class="tag tag-gray qa-attach-chip">
             📎 {{ a.name }}
-            <span class="qa-remove" title="移除附件" @click="removeAttachment(i)">✕</span>
+            <span class="qa-remove" :title="t('kb.removeAttach')" @click="removeAttachment(i)">✕</span>
           </span>
-          <span v-if="uploadingAttachment" class="qa-sub">附件上传中…</span>
+          <span v-if="uploadingAttachment" class="qa-sub">{{ t('kb.uploadingAttach') }}</span>
         </div>
         <div class="chat-input-inner">
           <input ref="attachInput" type="file" style="display: none" @change="onAttachChange" />
           <button
             class="tool-btn"
-            title="添加附件（单条消息最多 10 个）"
+            :title="t('kb.addAttachTitle')"
             :disabled="uploadingAttachment || sending"
             @click="attachInput?.click()"
           >
@@ -335,7 +336,7 @@ onMounted(() => {
           <textarea
             v-model="input"
             class="chat-input"
-            placeholder="向企业知识库提问…（可添加附件，Enter 发送）"
+            :placeholder="t('kb.inputPh')"
             rows="1"
             @keydown.enter.exact.prevent="send"
           ></textarea>

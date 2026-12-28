@@ -4,6 +4,7 @@ import { useRouter } from 'vue-router'
 import UserAvatar from '../UserAvatar.vue'
 import { toast } from '../../composables/useToast'
 import { api } from '../../api/http'
+import { t } from '../../i18n'
 import {
   durationMinutes,
   gmtToLocalInfo,
@@ -86,14 +87,14 @@ async function loadRooms() {
 }
 
 const current = computed<any>(() => detail.value || props.item || {})
-const title = computed(() => current.value.title || '日程详情')
+const title = computed(() => current.value.title || t('cal.detailTitle'))
 const status = computed(() => String(current.value.status || 'ACTIVE'))
 const effectivePriority = computed(() => normalizePriority(current.value.priority))
 const hasDescription = computed(() => !!detail.value && Object.prototype.hasOwnProperty.call(detail.value, 'description'))
 const relatedMeetingId = computed(() => String(detail.value?.relatedMeetingId || ''))
 const attendees = computed<any[]>(() => (Array.isArray(detail.value?.attendees) ? detail.value.attendees : []))
 
-const statusLabel = computed(() => (status.value === 'CANCELLED' ? '已取消' : '生效中'))
+const statusLabel = computed(() => (status.value === 'CANCELLED' ? t('labels.workCancelled') : t('cal.statusActive')))
 const statusClass = computed(() => (status.value === 'CANCELLED' ? 'tag-gray' : 'tag-green'))
 
 const timeText = computed(() => {
@@ -103,8 +104,10 @@ const timeText = computed(() => {
   const range = s.date === e.date ? `${s.date} ${s.time} – ${e.time}` : `${s.date} ${s.time} – ${e.date} ${e.time}`
   const mins = durationMinutes(current.value.startTime, current.value.endTime)
   if (!mins) return range
-  const dur = mins >= 60 ? `${Math.floor(mins / 60)} 小时${mins % 60 ? ` ${mins % 60} 分钟` : ''}` : `${mins} 分钟`
-  return `${range}（${dur}）`
+  const h = Math.floor(mins / 60)
+  const m = mins % 60
+  const dur = mins >= 60 ? (m ? t('cal.durationHM', { h, m }) : t('cal.durationH', { h })) : t('cal.durationM', { m: mins })
+  return t('cal.timeWithDuration', { range, dur })
 })
 
 const locationText = computed(() => {
@@ -117,8 +120,8 @@ const locationText = computed(() => {
 const reminderText = computed(() => {
   const list = detail.value?.reminderMinutes
   // 旧日程未配置提醒时按默认提前 20 分钟展示
-  if (!Array.isArray(list) || !list.length) return '提前 20 分钟'
-  return `提前 ${list.join(' / ')} 分钟`
+  if (!Array.isArray(list) || !list.length) return t('cal.reminder20')
+  return t('cal.remindBefore', { list: list.join(' / ') })
 })
 
 const orgName = computed(() => current.value.organizerName || '—')
@@ -208,10 +211,10 @@ async function submitEdit() {
   if (!detail.value || submitting.value) return
   const startTime = localInputToGmt(form.start)
   const endTime = localInputToGmt(form.end)
-  if (!startTime || !endTime) return toast('请填写完整的开始与结束时间')
-  if (endTime <= startTime) return toast('结束时间必须晚于开始时间')
+  if (!startTime || !endTime) return toast(t('cal.startEndRequired'))
+  if (endTime <= startTime) return toast(t('cal.endAfterStart'))
   const reminder = currentReminderMinutes()
-  if (reminder === null) return toast('提前提醒请填写 0～1440 之间的整数（分钟）')
+  if (reminder === null) return toast(t('cal.reminderInvalid'))
 
   const payload: Record<string, any> = {
     version: detail.value.version,
@@ -226,7 +229,7 @@ async function submitEdit() {
   submitting.value = true
   try {
     const r = await api.put(`/schedules/${encodeURIComponent(props.scheduleId)}`, payload, true)
-    toast(`改期确认单已生成${r?.confirmationId ? `：${r.confirmationId}` : ''}，请在日程管理「待我确认」中确认`)
+    toast(t('cal.rescheduleCreated', { suffix: r?.confirmationId ? t('common.withId', { id: r.confirmationId }) : '' }))
     emit('submitted', { type: 'update', confirmationId: String(r?.confirmationId || '') })
   } catch {
     /* 错误提示由请求拦截器统一给出 */
@@ -237,11 +240,11 @@ async function submitEdit() {
 
 async function cancelSchedule() {
   if (!detail.value || submitting.value) return
-  if (!window.confirm(`确定取消日程「${detail.value.title || ''}」吗？将生成取消确认单，需在「待我确认」中批准后生效。`)) return
+  if (!window.confirm(t('cal.cancelConfirm', { title: detail.value.title || '' }))) return
   submitting.value = true
   try {
     const r = await api.del(`/schedules/${encodeURIComponent(props.scheduleId)}`, true)
-    toast(`取消日程确认单已生成${r?.confirmationId ? `：${r.confirmationId}` : ''}，请在日程管理「待我确认」中确认`)
+    toast(t('cal.cancelCreated', { suffix: r?.confirmationId ? t('common.withId', { id: r.confirmationId }) : '' }))
     emit('submitted', { type: 'cancel', confirmationId: String(r?.confirmationId || '') })
   } catch {
     /* 错误提示由请求拦截器统一给出 */
@@ -264,69 +267,69 @@ function viewMeeting() {
         <div class="pop-title">{{ title }}</div>
         <div class="pop-tags">
           <span class="tag" :class="statusClass">{{ statusLabel }}</span>
-          <span class="tag priority-tag" :class="priorityClass(effectivePriority)">优先级 {{ priorityLabel(effectivePriority) }}</span>
+          <span class="tag priority-tag" :class="priorityClass(effectivePriority)">{{ t('cal.priorityText', { level: priorityLabel(effectivePriority) }) }}</span>
           <span v-if="detail?.version !== undefined" class="tag tag-gray">v{{ detail.version }}</span>
         </div>
       </div>
-      <button type="button" class="pop-close" aria-label="关闭" @click="emit('close')">✕</button>
+      <button type="button" class="pop-close" :aria-label="t('common.close')" @click="emit('close')">✕</button>
     </div>
 
     <div class="pop-scroll">
-      <div v-if="loading" class="pop-loading">正在加载完整详情…</div>
+      <div v-if="loading" class="pop-loading">{{ t('cal.loadingDetail') }}</div>
       <div v-else-if="loadError" class="pop-loading">
-        完整详情加载失败
-        <button type="button" class="link-btn" @click="load">重试</button>
+        {{ t('cal.detailLoadFailed') }}
+        <button type="button" class="link-btn" @click="load">{{ t('common.retry') }}</button>
       </div>
 
       <div class="pop-body">
         <div class="pop-row">
-          <span class="pop-label">时间</span>
+          <span class="pop-label">{{ t('cal.lblTime') }}</span>
           <span class="pop-value">{{ timeText }}</span>
         </div>
         <div class="pop-row">
-          <span class="pop-label">发起人</span>
+          <span class="pop-label">{{ t('cal.lblOrganizer') }}</span>
           <span class="pop-value pop-org">
             <UserAvatar :name="orgName" :size="22" />
             <span>{{ orgName }}</span>
           </span>
         </div>
         <div class="pop-row">
-          <span class="pop-label">参与人</span>
+          <span class="pop-label">{{ t('cal.lblAttendees') }}</span>
           <div class="pop-value">
             <template v-if="attendees.length">
               <div class="pop-attendees">
                 <span v-for="(a, i) in attendees" :key="`${a.userId || a.name}-${i}`" class="attendee-chip">
-                  {{ a.name || a.userId || '成员' }}
+                  {{ a.name || a.userId || t('common.member') }}
                   <em v-if="a.status">{{ attendeeStatusLabel(a.status) }}</em>
                 </span>
               </div>
-              <div class="pop-sub">共 {{ attendeeCount }} 人</div>
+              <div class="pop-sub">{{ t('cal.attendeeCount', { count: attendeeCount }) }}</div>
             </template>
-            <template v-else>共 {{ attendeeCount }} 人<template v-if="!detail">（详情加载后显示名单）</template></template>
+            <template v-else>{{ t('cal.attendeeCount', { count: attendeeCount }) }}<template v-if="!detail">{{ t('cal.attendeesHint') }}</template></template>
           </div>
         </div>
         <div class="pop-row">
-          <span class="pop-label">地点</span>
+          <span class="pop-label">{{ t('cal.lblLocation') }}</span>
           <span class="pop-value">{{ locationText }}</span>
         </div>
         <div class="pop-row">
-          <span class="pop-label">提醒</span>
+          <span class="pop-label">{{ t('cal.lblReminder') }}</span>
           <span class="pop-value">{{ reminderText }}</span>
         </div>
         <div class="pop-row">
-          <span class="pop-label">来源</span>
+          <span class="pop-label">{{ t('cal.lblSource') }}</span>
           <span class="pop-value">
             {{ scheduleSourceLabel(current.source) }} · {{ scheduleSyncLabel(current.syncStatus) }}
           </span>
         </div>
         <div v-if="hasDescription && detail?.description" class="pop-row">
-          <span class="pop-label">描述</span>
+          <span class="pop-label">{{ t('cal.lblDescription') }}</span>
           <span class="pop-value pop-desc">{{ detail.description }}</span>
         </div>
         <div v-if="relatedMeetingId" class="pop-row">
-          <span class="pop-label">会议</span>
+          <span class="pop-label">{{ t('cal.lblMeeting') }}</span>
           <span class="pop-value">
-            <button type="button" class="link-btn" @click="viewMeeting">查看会议纪要 →</button>
+            <button type="button" class="link-btn" @click="viewMeeting">{{ t('cal.viewMeeting') }}</button>
           </span>
         </div>
       </div>
@@ -335,40 +338,40 @@ function viewMeeting() {
       <div v-if="editing" class="pop-edit">
         <div class="form-row" style="margin-bottom: 8px">
           <div class="form-item">
-            <label>开始时间</label>
+            <label>{{ t('cal.startTime') }}</label>
             <input v-model="form.start" type="datetime-local" />
           </div>
           <div class="form-item">
-            <label>结束时间</label>
+            <label>{{ t('cal.endTime') }}</label>
             <input v-model="form.end" type="datetime-local" />
           </div>
         </div>
         <div class="form-row" style="margin-bottom: 8px">
           <div class="form-item">
-            <label>会议位置</label>
+            <label>{{ t('cal.roomLabel') }}</label>
             <select v-model="form.location">
-              <option value="">不指定</option>
+              <option value="">{{ t('cal.unset') }}</option>
               <option v-for="name in locationOptions" :key="name" :value="name">{{ name }}</option>
             </select>
           </div>
           <div class="form-item">
-            <label>优先级</label>
+            <label>{{ t('common.priority') }}</label>
             <select v-model="form.priority">
-              <option value="LOW">低</option>
-              <option value="MEDIUM">中</option>
-              <option value="HIGH">高</option>
-              <option value="URGENT">紧急</option>
+              <option value="LOW">{{ t('labels.priLow') }}</option>
+              <option value="MEDIUM">{{ t('labels.priMedium') }}</option>
+              <option value="HIGH">{{ t('labels.priHigh') }}</option>
+              <option value="URGENT">{{ t('labels.priUrgent') }}</option>
             </select>
           </div>
         </div>
         <div class="form-item" style="margin-bottom: 8px">
-          <label>提前提醒</label>
+          <label>{{ t('cal.reminderTitle') }}</label>
           <div style="display: flex; gap: 8px; align-items: center">
             <select v-model="form.reminderChoice" style="flex: 1">
-              <option value="10">提前 10 分钟</option>
-              <option value="15">提前 15 分钟</option>
-              <option value="20">提前 20 分钟</option>
-              <option value="custom">自定义</option>
+              <option value="10">{{ t('cal.reminder10') }}</option>
+              <option value="15">{{ t('cal.reminder15') }}</option>
+              <option value="20">{{ t('cal.reminder20') }}</option>
+              <option value="custom">{{ t('cal.reminderCustomOpt') }}</option>
             </select>
             <input
               v-if="form.reminderChoice === 'custom'"
@@ -376,33 +379,33 @@ function viewMeeting() {
               type="number"
               min="0"
               max="1440"
-              placeholder="分钟数"
+              :placeholder="t('cal.reminderMinutesPh')"
               style="width: 100px"
             />
           </div>
         </div>
         <div v-if="hasDescription" class="form-item" style="margin-bottom: 8px">
-          <label>描述</label>
-          <textarea v-model="form.description" class="chat-input" style="width: 100%; min-height: 52px; padding: 8px 10px" maxlength="1000" placeholder="日程描述（可选）"></textarea>
+          <label>{{ t('common.description') }}</label>
+          <textarea v-model="form.description" class="chat-input" style="width: 100%; min-height: 52px; padding: 8px 10px" maxlength="1000" :placeholder="t('cal.descOptional')"></textarea>
         </div>
         <div class="pop-edit-actions">
           <button type="button" class="btn btn-primary btn-sm" :disabled="submitting" @click="submitEdit">
-            {{ submitting ? '提交中…' : '提交改期' }}
+            {{ submitting ? t('common.submitting') : t('cal.submitReschedule') }}
           </button>
-          <button type="button" class="btn btn-ghost btn-sm" :disabled="submitting" @click="editing = false">取消</button>
+          <button type="button" class="btn btn-ghost btn-sm" :disabled="submitting" @click="editing = false">{{ t('common.cancel') }}</button>
         </div>
-        <div class="pop-hint">提交后生成确认单，请到右侧「待我确认」批准后生效。</div>
+        <div class="pop-hint">{{ t('cal.editHint') }}</div>
       </div>
 
       <div v-else class="pop-actions">
-        <button type="button" class="btn btn-ghost btn-sm" :disabled="!detail" @click="startEdit">改期 / 编辑</button>
+        <button type="button" class="btn btn-ghost btn-sm" :disabled="!detail" @click="startEdit">{{ t('cal.rescheduleEdit') }}</button>
         <button
           type="button"
           class="btn btn-danger-ghost btn-sm"
           :disabled="!detail || status === 'CANCELLED' || submitting"
           @click="cancelSchedule"
         >
-          取消日程
+          {{ t('cal.cancelEvent') }}
         </button>
       </div>
     </div>
