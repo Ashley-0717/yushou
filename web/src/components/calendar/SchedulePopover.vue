@@ -46,6 +46,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   (e: 'close'): void
   (e: 'submitted', payload: { type: 'update' | 'cancel'; confirmationId: string }): void
+  (e: 'deleted'): void
 }>()
 
 const router = useRouter()
@@ -257,6 +258,21 @@ async function cancelSchedule() {
   }
 }
 
+async function deleteSchedule() {
+  if (!detail.value || submitting.value) return
+  if (!window.confirm(t('cal.deleteEventConfirm', { title: detail.value.title || '' }))) return
+  submitting.value = true
+  try {
+    await api.del(`/schedules/${encodeURIComponent(props.scheduleId)}/permanent`, true)
+    toast(t('cal.deleteEventDone'))
+    emit('deleted')
+  } catch {
+    /* 错误提示由请求拦截器统一给出 */
+  } finally {
+    submitting.value = false
+  }
+}
+
 function viewMeeting() {
   if (!relatedMeetingId.value) return
   emit('close')
@@ -410,6 +426,14 @@ function viewMeeting() {
           @click="cancelSchedule"
         >
           {{ t('cal.cancelEvent') }}
+        </button>
+        <button
+          type="button"
+          class="btn btn-danger btn-sm"
+          :disabled="!detail || submitting"
+          @click="deleteSchedule"
+        >
+          {{ t('cal.deleteEvent') }}
         </button>
       </div>
     </div>

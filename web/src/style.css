@@ -414,6 +414,8 @@ tr:hover td{background:#fafbfc}
 .link-btn:hover{text-decoration:underline}
 .btn-danger-ghost{background:#fff;border:1px solid #fecaca;color:var(--red)}
 .btn-danger-ghost:hover{border-color:var(--red);background:var(--red-bg)}
+.btn-danger{background:var(--red);border:1px solid var(--red);color:#fff}
+.btn-danger:hover{filter:brightness(.92)}
 
 /* 待办详情抽屉 */
 .wi-head{margin-bottom:12px}
