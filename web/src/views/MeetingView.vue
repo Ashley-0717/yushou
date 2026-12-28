@@ -416,7 +416,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onGuideKey))
       <div v-else-if="step === 2">
         <div style="display: flex; align-items: center; gap: 10px; margin-bottom: 14px; flex-wrap: wrap">
           <span v-if="transcripts.length" class="tag tag-green">转写结果</span>
-          <span v-if="transcripts.length" style="font-size: 12.5px; color: var(--text-2)">
+          <span v-if="transcripts.length" style="font-size:calc(12.5px * var(--fs, 1)); color: var(--text-2)">
             共 {{ transcripts.length }} 个片段
           </span>
           <div style="flex: 1"></div>
@@ -438,7 +438,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onGuideKey))
         </div>
         <div style="display: flex; justify-content: flex-end; margin-top: 16px; gap: 8px">
           <button class="btn btn-ghost" @click="go(1)">上一步</button>
-          <span v-if="!canGenerateMinutes" style="font-size: 12px; color: var(--text-3); align-self: center">转写尚未完成，完成后方可生成纪要</span>
+          <span v-if="!canGenerateMinutes" style="font-size:calc(12px * var(--fs, 1)); color: var(--text-3); align-self: center">转写尚未完成，完成后方可生成纪要</span>
           <button class="btn btn-primary" :disabled="!canGenerateMinutes" @click="generateMinutes">生成纪要 →</button>
         </div>
       </div>
@@ -502,10 +502,10 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onGuideKey))
           <div class="rb-desc">请返回上一步生成纪要，生成完成后再确认分发。</div>
         </div>
         <div style="margin: 16px 0">
-          <label style="font-size: 12.5px; color: var(--text-2)">发送对象</label>
+          <label style="font-size:calc(12.5px * var(--fs, 1)); color: var(--text-2)">发送对象</label>
           <div style="display: flex; gap: 8px; margin-top: 8px; flex-wrap: wrap; align-items: center">
             <span v-for="p in recipientNames" :key="p" class="tag tag-blue">{{ p }}</span>
-            <span v-if="!recipientNames.length" style="font-size: 12.5px; color: var(--text-3)">暂无发送对象</span>
+            <span v-if="!recipientNames.length" style="font-size:calc(12.5px * var(--fs, 1)); color: var(--text-3)">暂无发送对象</span>
           </div>
         </div>
         <div class="form-row">
@@ -515,7 +515,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onGuideKey))
           </div>
           <div class="form-item">
             <label>发送渠道</label>
-            <div style="font-size: 13px; color: var(--text-2); padding-top: 6px">飞书 IM 卡片</div>
+            <div style="font-size:calc(13px * var(--fs, 1)); color: var(--text-2); padding-top: 6px">飞书 IM 卡片</div>
           </div>
         </div>
         <div style="display: flex; justify-content: flex-end; margin-top: 8px; gap: 8px">
@@ -592,36 +592,36 @@ bizType=MEETING_AUDIO</pre>
 <style scoped>
 .title-actions{margin-left:auto;display:flex;align-items:center;gap:14px}
 .title-actions .more{margin-left:0}
-.guide-entry{font-size:12px;color:var(--primary);cursor:pointer;font-weight:400}
+.guide-entry{font-size:calc(12px * var(--fs, 1));color:var(--primary);cursor:pointer;font-weight:400}
 .guide-entry:hover{text-decoration:underline}
 .label-line{display:flex;align-items:center;gap:8px;margin-bottom:6px}
 .label-line label{margin-bottom:0}
-.link-inline{border:0;background:none;padding:0;color:var(--primary);font-size:12px;cursor:pointer;font-family:inherit}
+.link-inline{border:0;background:none;padding:0;color:var(--primary);font-size:calc(12px * var(--fs, 1));cursor:pointer;font-family:inherit}
 .link-inline:hover{text-decoration:underline}
-.field-hint{font-size:11.5px;color:var(--text-3);line-height:1.5;margin-top:5px}
+.field-hint{font-size:calc(11.5px * var(--fs, 1));color:var(--text-3);line-height:calc(1.5 * var(--lh, 1));margin-top:5px}
 .modal-mask{position:fixed;inset:0;background:rgba(15,23,42,.45);display:flex;align-items:center;justify-content:center;z-index:2000;padding:20px}
 .guide-card{width:700px;max-width:100%;max-height:86vh;display:flex;flex-direction:column;padding:0;overflow:hidden}
 .guide-head{display:flex;align-items:center;padding:16px 20px;border-bottom:1px solid var(--border);flex-shrink:0}
-.guide-title{font-size:15px;font-weight:600}
-.guide-close{margin-left:auto;border:0;background:none;font-size:15px;color:var(--text-3);cursor:pointer;line-height:1;padding:4px}
+.guide-title{font-size:calc(15px * var(--fs, 1));font-weight:600}
+.guide-close{margin-left:auto;border:0;background:none;font-size:calc(15px * var(--fs, 1));color:var(--text-3);cursor:pointer;line-height:1;padding:4px}
 .guide-close:hover{color:var(--text)}
 .guide-body{padding:16px 20px;overflow-y:auto;flex:1}
 .guide-sec{margin-bottom:16px}
 .guide-sec:last-child{margin-bottom:0}
-.guide-sec h4{font-size:13.5px;font-weight:600;margin:0 0 8px}
-.guide-steps{margin:0;padding-left:20px;font-size:13px;color:var(--text-2);line-height:1.85}
+.guide-sec h4{font-size:calc(13.5px * var(--fs, 1));font-weight:600;margin:0 0 8px}
+.guide-steps{margin:0;padding-left:20px;font-size:calc(13px * var(--fs, 1));color:var(--text-2);line-height:calc(1.85 * var(--lh, 1))}
 .guide-steps b{color:var(--text)}
 .guide-demo{background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:10px 12px;margin-bottom:8px}
-.demo-row{font-size:12.5px;color:var(--text);line-height:1.9}
+.demo-row{font-size:calc(12.5px * var(--fs, 1));color:var(--text);line-height:calc(1.9 * var(--lh, 1))}
 .demo-row span{display:inline-block;width:72px;color:var(--text-3)}
-.demo-expect{font-size:12.5px;color:var(--text-2);line-height:1.8;margin-bottom:6px}
+.demo-expect{font-size:calc(12.5px * var(--fs, 1));color:var(--text-2);line-height:calc(1.8 * var(--lh, 1));margin-bottom:6px}
 .demo-expect b{color:var(--text)}
-.demo-tip{font-size:12px;color:var(--text-3);line-height:1.6}
-.guide-sec p{font-size:12.5px;color:var(--text-2);line-height:1.8;margin:0 0 8px}
-.guide-sec code{background:var(--bg);border:1px solid var(--border);border-radius:4px;padding:0 4px;font-size:11.5px;color:var(--text)}
-.guide-code{background:#0f172a;color:#e2e8f0;border-radius:8px;padding:10px 12px;font-size:11.5px;line-height:1.7;overflow-x:auto;margin:0 0 8px;white-space:pre-wrap;word-break:break-all}
+.demo-tip{font-size:calc(12px * var(--fs, 1));color:var(--text-3);line-height:calc(1.6 * var(--lh, 1))}
+.guide-sec p{font-size:calc(12.5px * var(--fs, 1));color:var(--text-2);line-height:calc(1.8 * var(--lh, 1));margin:0 0 8px}
+.guide-sec code{background:var(--bg);border:1px solid var(--border);border-radius:4px;padding:0 4px;font-size:calc(11.5px * var(--fs, 1));color:var(--text)}
+.guide-code{background:#0f172a;color:#e2e8f0;border-radius:8px;padding:10px 12px;font-size:calc(11.5px * var(--fs, 1));line-height:calc(1.7 * var(--lh, 1));overflow-x:auto;margin:0 0 8px;white-space:pre-wrap;word-break:break-all}
 .guide-warn{background:var(--orange-bg);border:1px solid #fde68a;border-radius:8px;padding:10px 12px}
-.warn-title{font-size:12.5px;font-weight:600;color:var(--orange);margin-bottom:4px}
-.guide-warn ul{margin:0;padding-left:18px;font-size:12.5px;color:var(--text-2);line-height:1.8}
+.warn-title{font-size:calc(12.5px * var(--fs, 1));font-weight:600;color:var(--orange);margin-bottom:4px}
+.guide-warn ul{margin:0;padding-left:18px;font-size:calc(12.5px * var(--fs, 1));color:var(--text-2);line-height:calc(1.8 * var(--lh, 1))}
 .guide-actions{display:flex;justify-content:flex-end;gap:8px;padding:12px 20px;border-top:1px solid var(--border);flex-shrink:0}
 </style>

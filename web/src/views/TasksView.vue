@@ -142,7 +142,7 @@ onMounted(load)
         <tr v-for="t in tasks" :key="t.code || t.name">
           <td>
             <b>{{ t.name }}</b><br />
-            <span style="font-size: 11.5px; color: var(--text-3)">{{ t.code }}</span>
+            <span style="font-size:calc(11.5px * var(--fs, 1)); color: var(--text-3)">{{ t.code }}</span>
           </td>
           <td><span class="tag" :class="t.sceneClass">{{ t.scene }}</span></td>
           <td>{{ t.agent }}</td>

@@ -310,7 +310,7 @@ onMounted(() => {
         <div class="flex-row" style="justify-content: flex-end; margin-bottom: 12px">
           <button class="btn btn-ghost btn-sm" @click="loadRequests">刷新申请</button>
         </div>
-        <table v-if="requests.length" style="width: 100%; border-collapse: collapse; font-size: 13px">
+        <table v-if="requests.length" style="width: 100%; border-collapse: collapse; font-size:calc(13px * var(--fs, 1))">
           <thead>
             <tr style="text-align: left; color: var(--text-3); border-bottom: 1px solid var(--border)">
               <th style="padding: 8px 6px">姓名</th>
@@ -404,7 +404,7 @@ onMounted(() => {
           <div class="card-title" style="margin: 0">本租户成员目录</div>
           <button class="btn btn-ghost btn-sm" @click="loadUsers">刷新</button>
         </div>
-        <table v-if="users.length" style="width: 100%; border-collapse: collapse; font-size: 13px">
+        <table v-if="users.length" style="width: 100%; border-collapse: collapse; font-size:calc(13px * var(--fs, 1))">
           <thead>
             <tr style="text-align: left; color: var(--text-3); border-bottom: 1px solid var(--border)">
               <th style="padding: 8px 6px">姓名</th>
@@ -491,7 +491,7 @@ onMounted(() => {
   align-items: center;
   gap: 4px;
   margin: 0;
-  font-size: 13px;
+  font-size:calc(13px * var(--fs, 1));
 }
 .modal-mask {
   position: fixed;

@@ -1417,7 +1417,7 @@ onMounted(() => {
   border: 1px solid var(--border);
   border-radius: 8px;
   padding: 0 12px;
-  font-size: 13px;
+  font-size:calc(13px * var(--fs, 1));
   outline: none;
   background: #fff;
 }
@@ -1429,7 +1429,7 @@ onMounted(() => {
   border: 1px solid var(--border);
   border-radius: 8px;
   padding: 0 8px;
-  font-size: 12.5px;
+  font-size:calc(12.5px * var(--fs, 1));
   background: #fff;
   outline: none;
 }
@@ -1437,11 +1437,11 @@ onMounted(() => {
   flex: 1;
 }
 .kb-sub {
-  font-size: 11.5px;
+  font-size:calc(11.5px * var(--fs, 1));
   color: var(--text-3);
 }
 .kb-id {
-  font-size: 11px;
+  font-size:calc(11px * var(--fs, 1));
   color: var(--text-3);
   font-family: monospace;
 }
@@ -1471,7 +1471,7 @@ onMounted(() => {
 }
 .kb-counter {
   margin-top: 4px;
-  font-size: 11.5px;
+  font-size:calc(11.5px * var(--fs, 1));
   color: var(--text-3);
   text-align: left;
 }
@@ -1482,7 +1482,7 @@ onMounted(() => {
 .form-item label {
   display: block;
   margin-bottom: 5px;
-  font-size: 12.5px;
+  font-size:calc(12.5px * var(--fs, 1));
   color: var(--text-2);
 }
 .form-item textarea {
@@ -1490,7 +1490,7 @@ onMounted(() => {
   border: 1px solid var(--border);
   border-radius: 8px;
   padding: 8px 12px;
-  font-size: 13px;
+  font-size:calc(13px * var(--fs, 1));
   resize: vertical;
   outline: none;
   font-family: inherit;
@@ -1505,7 +1505,7 @@ onMounted(() => {
   gap: 6px;
   cursor: pointer;
   margin-top: 4px;
-  font-size: 13px !important;
+  font-size:calc(13px * var(--fs, 1)) !important;
   color: var(--text) !important;
 }
 .kb-check-label input {
@@ -1513,9 +1513,9 @@ onMounted(() => {
   height: auto;
 }
 .kb-warn {
-  font-size: 12.5px;
+  font-size:calc(12.5px * var(--fs, 1));
   color: var(--text-2);
-  line-height: 1.8;
+  line-height:calc(1.8 * var(--lh, 1));
   background: var(--red-bg);
   border: 1px solid #fee2e2;
   border-radius: 8px;
@@ -1560,7 +1560,7 @@ onMounted(() => {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 10px 16px;
-  font-size: 12.5px;
+  font-size:calc(12.5px * var(--fs, 1));
   background: #fafbfc;
   border: 1px solid var(--border);
   border-radius: 8px;
@@ -1574,12 +1574,12 @@ onMounted(() => {
 }
 .kb-detail-label {
   display: block;
-  font-size: 11.5px;
+  font-size:calc(11.5px * var(--fs, 1));
   color: var(--text-3);
   margin-bottom: 3px;
 }
 .kb-section-title {
-  font-size: 13.5px;
+  font-size:calc(13.5px * var(--fs, 1));
   font-weight: 600;
   margin: 6px 0 10px;
   text-align: left;
@@ -1614,7 +1614,7 @@ onMounted(() => {
   min-width: 0;
 }
 .kb-pick-name {
-  font-size: 13px;
+  font-size:calc(13px * var(--fs, 1));
   font-weight: 500;
   overflow: hidden;
   text-overflow: ellipsis;
