@@ -55,4 +55,7 @@ public interface MeetingService {
 
     /** 10.11 分发纪要（两步确认，202；走 ConfirmationPort 创建 MINUTES_DISTRIBUTE 确认单） */
     ConfirmationRefVO distribute(String meetingId, DistributeMinutesRequest request);
+
+    /** 删除会议当前纪要及其历史版本（纪要列表删除按钮） */
+    void deleteMinutes(String meetingId);
 }
