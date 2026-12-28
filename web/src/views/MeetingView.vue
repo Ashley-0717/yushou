@@ -1139,7 +1139,7 @@ async function loadVersions() {
   const dirty = minutesSignature() !== savedMinutesSignature.value
   if (!minutes.value?.version || dirty) {
     const ok = await saveMinutes(true)
-    if (!ok) return
+    if (!ok) return toast(t('mt.minutesSaveFailed'))
   }
   if (!minutes.value?.version) return toast(t('mt.noMinutesToSend'))
   try {
@@ -1193,10 +1193,19 @@ async function scrollToMinutesList() {
 async function confirmSend() {
   if (!meetingId.value) return toast(t('mt.createOrSelect'))
   if (distributing.value) return
-  await loadMinutes()
-  if (!minutes.value?.version) return toast(t('mt.noMinutesToSend'))
   distributing.value = true
   try {
+    // 分发前必须把当前编辑的待办责任人/截止时间落库，否则确认单会沿用旧版纪要生成无责任人的待办
+    const dirty = minutesSignature() !== savedMinutesSignature.value
+    if (!minutes.value?.version || dirty) {
+      const ok = await saveMinutes(true)
+      if (!ok) {
+        toast(t('mt.minutesSaveFailed'))
+        return
+      }
+    }
+    await loadMinutes()
+    if (!minutes.value?.version) return toast(t('mt.noMinutesToSend'))
     const sentMeetingId = meetingId.value
     const d = await api.post(
       `/meetings/${sentMeetingId}/distributions`,
