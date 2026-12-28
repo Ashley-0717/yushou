@@ -112,7 +112,7 @@ async function parseDraft() {
     const conflictTip = conflicts.value.length ? `，冲突 ${conflicts.value.length} 项` : ''
     const unmatchedCount = draftAttendees.value.filter((a) => !a.matchedFlag).length
     const attendeeTip = unmatchedCount ? `，${unmatchedCount} 位参与人未匹配` : ''
-    toast(`已解析并覆盖表单${conflictTip}${attendeeTip}`)
+    toast(`已解析内容${conflictTip}${attendeeTip}`)
   } catch {
     /* 错误提示由请求拦截器统一给出 */
   } finally {
@@ -120,9 +120,10 @@ async function parseDraft() {
   }
 }
 
-/** 尚未生成草稿时：用当前表单内容（结构化字段）创建草稿并检测冲突 */
-async function createDraftFromForm() {
+/** 尚未生成草稿时：按表单结构化字段一步创建日程（内部生成草稿并检测冲突，READY 时直接提交创建） */
+async function createFromForm() {
   if (loading.value) return
+  if (draftId.value) return forceCreate()
   if (!draft.title.trim()) return toast('请输入日程标题')
   if (!draft.date || !draft.start || !draft.end) return toast('请填写完整的日期与起止时间')
   const startTime = localToGmt(draft.date, draft.start)
@@ -147,8 +148,13 @@ async function createDraftFromForm() {
       true,
     )
     applyDraft(d)
-    const conflictTip = conflicts.value.length ? `，冲突 ${conflicts.value.length} 项` : ''
-    toast(`草稿已生成并检测${conflictTip}`)
+    if (draftStatus.value !== 'READY') {
+      const conflictTip = conflicts.value.length ? `：冲突 ${conflicts.value.length} 项` : ''
+      const missingTip = missingFields.value.length ? `：缺少 ${missingFields.value.join('、')}` : ''
+      toast(`暂不能创建${conflictTip}${missingTip}，请调整后重试`)
+      return
+    }
+    await submitCreate()
   } catch {
     /* 错误提示由请求拦截器统一给出 */
   } finally {
@@ -211,11 +217,9 @@ async function adoptSuggested() {
   if (saved) toast(`已按建议时间（${s.date} ${s.time}～${e.time}）重新检测：${draftStatus.value}`)
 }
 
-/** 提交创建日程（返回确认单，到日程管理「待我确认」确认）：先保存当前编辑，再对未匹配参与人确认后提交 */
-async function forceCreate() {
-  if (!draftId.value) return toast('请先生成日程草稿')
-  const saved = await saveDraft(true)
-  if (!saved) return
+/** 提交创建日程（返回确认单，到日程管理「待我确认」确认）：对未匹配参与人确认后提交 */
+async function submitCreate() {
+  if (!draftId.value) return
   const unmatched = draftAttendees.value.filter((a) => !a.matchedFlag).map((a) => a.name || a.userId)
   if (unmatched.length) {
     const ok = window.confirm(
@@ -223,13 +227,25 @@ async function forceCreate() {
     )
     if (!ok) return
   }
+  const d = await api.post('/schedules', { draftId: draftId.value }, true)
+  toast(`创建日程确认单已生成${d?.confirmationId ? `：${d.confirmationId}` : ''}，请在日程管理「待我确认」中确认`)
+  emit('created', { confirmationId: String(d?.confirmationId || '') })
+  emit('close')
+}
+
+/** 已有草稿时：先保存当前编辑，再提交创建 */
+async function forceCreate() {
+  if (!draftId.value) return toast('请先填写日程信息')
+  if (loading.value) return
+  loading.value = true
   try {
-    const d = await api.post('/schedules', { draftId: draftId.value }, true)
-    toast(`创建日程确认单已生成${d?.confirmationId ? `：${d.confirmationId}` : ''}，请在日程管理「待我确认」中确认`)
-    emit('created', { confirmationId: String(d?.confirmationId || '') })
-    emit('close')
+    const saved = await saveDraft(true)
+    if (!saved) return
+    await submitCreate()
   } catch {
     /* 冲突或草稿状态不符合要求时后端会返回业务错误，拦截器已提示 */
+  } finally {
+    loading.value = false
   }
 }
 
@@ -296,7 +312,7 @@ onBeforeUnmount(() => {
 
       <div class="drawer-body">
         <div class="form-item" style="margin-bottom: 8px">
-          <label>智能解析（可选，解析结果将覆盖下方表单）</label>
+          <label>智能解析</label>
           <textarea
             v-model="draftText"
             class="chat-input"
@@ -311,11 +327,11 @@ onBeforeUnmount(() => {
           :disabled="loading"
           @click="parseDraft"
         >
-          {{ loading ? '解析中…' : '解析并覆盖表单' }}
+          {{ loading ? '解析中…' : '解析内容' }}
         </button>
 
         <div class="drawer-section-title">
-          {{ draftId ? '日程草稿 · 待确认' : '日程信息（可直接填写）' }}
+          {{ draftId ? '日程草稿 · 待确认' : '日程信息' }}
           <span v-if="draftId" class="draft-ver">{{ draftStatus }} · v{{ draftVersion }}</span>
         </div>
 
@@ -436,9 +452,9 @@ onBeforeUnmount(() => {
             class="btn btn-primary"
             style="width: 100%; margin-top: 12px"
             :disabled="loading"
-            @click="createDraftFromForm"
+            @click="createFromForm"
           >
-            {{ loading ? '检测中…' : '保存并检测冲突' }}
+            {{ loading ? '创建中…' : '创建日程' }}
           </button>
         </template>
       </div>
