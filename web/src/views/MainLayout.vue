@@ -99,12 +99,13 @@ async function loadNotifications() {
     const d = await api.get('/messages', { pageSize: 20 })
     notifications.value = (d?.list || []).map((n: any) => {
       const type = String(n.messageType || '')
+      const scheduleConfirm = type === 'CONFIRM_REQUIRED' && n.bizType === 'SCHEDULE'
       return {
-        tag: (type && MESSAGE_TYPE_KEY[type] ? t(MESSAGE_TYPE_KEY[type]) : type) || t('shell.fallbackNotif'),
+        tag: scheduleConfirm ? t('labels.confCalendarInvite') : ((type && MESSAGE_TYPE_KEY[type] ? t(MESSAGE_TYPE_KEY[type]) : type) || t('shell.fallbackNotif')),
         tagClass: n.readStatus === 'UNREAD' ? 'tag-orange' : 'tag-gray',
         title: n.title || n.content || t('shell.fallbackNotif'),
         meta: `${n.content || n.bizType || t('shell.system')} · ${n.createdAt || ''}`,
-        clickPath: type === 'REMINDER' && n.bizType === 'SCHEDULE' ? '/calendar' : '',
+        clickPath: (type === 'REMINDER' || type === 'CONFIRM_REQUIRED') && n.bizType === 'SCHEDULE' ? '/calendar' : '',
       }
     })
   } catch {
@@ -141,10 +142,11 @@ function closePanels() {
 onMounted(() => {
   document.addEventListener('click', closePanels)
   void initUser()
-  // 定时刷新消息通知，日程提醒等新消息无需刷新页面即可出现
+  // 定时刷新消息通知（每 5 秒），日程提醒、日程邀请等新消息无需刷新页面即可出现
   notifTimer = setInterval(() => {
+    if (document.hidden) return
     if (localStorage.getItem('yushou_token')) void loadNotifications()
-  }, 30000)
+  }, 5000)
 })
 onBeforeUnmount(() => {
   document.removeEventListener('click', closePanels)

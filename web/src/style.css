@@ -305,6 +305,11 @@ tr:hover td{background:#fafbfc}
 .cal-ev.pri-high{border-left-color:var(--orange);background:var(--orange-bg);color:#b45309}
 .cal-ev.pri-urgent{border-left-color:var(--red);background:var(--red-bg);color:#b91c1c}
 .cal-ev.cancelled{border-left-style:dashed;background:#fff;color:var(--text-3);text-decoration:line-through;opacity:.78}
+.cal-ev.pending{border-left-color:#d97706;background:#fffbeb;color:#92400e}
+.cal-ev.declined{border-left-color:#9ca3af;background:#f8fafc;color:#6b7280;opacity:.85}
+.cal-ev-pending{align-self:flex-start;display:inline-flex;align-items:center;gap:2px;margin-top:1px;padding:0 5px;border-radius:4px;background:#f59e0b;color:#fff;font-size:calc(12.5px * var(--fs, 1));font-weight:700;line-height:1.55;white-space:nowrap}
+.cal-ev-sm .cal-ev-pending{font-size:calc(11.5px * var(--fs, 1));padding:0 4px}
+.cal-ev-declined{align-self:flex-start;display:inline-flex;align-items:center;gap:2px;margin-top:1px;padding:0 4px;border-radius:4px;background:#e5e7eb;color:#4b5563;font-size:calc(10.5px * var(--fs, 1));font-weight:600;line-height:1.55;white-space:nowrap}
 .cal-more{border:none;background:transparent;color:var(--primary);font-size:calc(11px * var(--fs, 1));cursor:pointer;text-align:left;padding:2px 4px}
 .cal-more:hover{text-decoration:underline}
 .cal-due{align-self:flex-start;border:none;background:var(--orange-bg);color:var(--orange);font-size:calc(10.5px * var(--fs, 1));padding:2px 6px;border-radius:10px;cursor:pointer;white-space:nowrap}
