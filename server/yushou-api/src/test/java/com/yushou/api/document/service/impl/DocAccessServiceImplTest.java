@@ -6,9 +6,13 @@ import com.yushou.api.support.RoleBasedDataScope;
 import com.yushou.common.api.ErrorCode;
 import com.yushou.common.exception.BizException;
 import com.yushou.model.entity.Document;
+import com.yushou.model.entity.KnowledgeBase;
+import com.yushou.mapper.KnowledgeBaseDocumentMapper;
+import com.yushou.mapper.KnowledgeBaseMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import java.util.List;
 import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -18,6 +22,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 /**
  * 文档数据权限：数据范围为全租户（role.data_scope=ALL）可访问租户内全部文档；本人文档始终可见；
@@ -30,17 +35,23 @@ class DocAccessServiceImplTest {
     private static final long OTHER_ID = 201L;
 
     private KbAccessService kbAccess;
+    private KnowledgeBaseDocumentMapper linkMapper;
+    private KnowledgeBaseMapper kbMapper;
     private DocAccessServiceImpl access;
     private Document doc;
 
     @BeforeEach
     void setUp() {
         kbAccess = mock(KbAccessService.class);
-        access = new DocAccessServiceImpl(kbAccess, new RoleBasedDataScope());
+        linkMapper = mock(KnowledgeBaseDocumentMapper.class);
+        kbMapper = mock(KnowledgeBaseMapper.class);
+        access = new DocAccessServiceImpl(kbAccess, new RoleBasedDataScope(), linkMapper, kbMapper);
         doc = new Document();
         doc.setId(9001L);
         doc.setTenantId(TENANT_ID);
         doc.setOwnerId(OWNER_ID);
+        doc.setSensitivityLevel("L3");
+        when(linkMapper.selectActiveKbIdsByDocument(TENANT_ID, 9001L)).thenReturn(List.of());
     }
 
     private UserPrincipal user(long userId, Set<String> roles) {
@@ -76,6 +87,42 @@ class DocAccessServiceImplTest {
         assertThatThrownBy(() -> access.requireReadable(doc, employee))
                 .isInstanceOf(BizException.class)
                 .satisfies(e -> assertThat(((BizException) e).getErrorCode()).isEqualTo("A0302"));
+    }
+
+    @Test
+    void kbReaderCanAccessDocumentSharedViaVisibleKnowledgeBase() {
+        UserPrincipal employee = user(OTHER_ID, Set.of("EMPLOYEE"));
+        KnowledgeBase kb = new KnowledgeBase();
+        kb.setId(7001L);
+        kb.setTenantId(TENANT_ID);
+        kb.setOwnerId(OWNER_ID);
+        kb.setAclScope("ALL");
+        kb.setSensitivityLevel("L2");
+        when(linkMapper.selectActiveKbIdsByDocument(TENANT_ID, 9001L)).thenReturn(List.of(7001L));
+        when(kbMapper.selectActive(7001L, TENANT_ID)).thenReturn(kb);
+        when(kbAccess.hasPermission(employee, KbAccessService.PERM_READ)).thenReturn(true);
+        when(kbAccess.canRead(kb, employee)).thenReturn(true);
+
+        assertThat(access.canAccess(doc, employee)).isTrue();
+        assertThatCode(() -> access.requireReadable(doc, employee)).doesNotThrowAnyException();
+        // L3 文档经由共享知识库访问时需要脱敏
+        assertThat(access.requiresSensitivityMask(doc, employee)).isTrue();
+        // 所有者读取自己的 L3 文档不脱敏；其他访问者（含管理员）统一脱敏，与检索脱敏一致
+        assertThat(access.requiresSensitivityMask(doc, user(OWNER_ID, Set.of("EMPLOYEE")))).isFalse();
+        assertThat(access.requiresSensitivityMask(doc, user(OTHER_ID, Set.of("EXECUTIVE")))).isTrue();
+    }
+
+    @Test
+    void kbReaderWithoutKbReadPermissionCannotAccessSharedDocument() {
+        UserPrincipal employee = user(OTHER_ID, Set.of("EMPLOYEE"));
+        KnowledgeBase kb = new KnowledgeBase();
+        kb.setId(7001L);
+        kb.setTenantId(TENANT_ID);
+        when(linkMapper.selectActiveKbIdsByDocument(TENANT_ID, 9001L)).thenReturn(List.of(7001L));
+        when(kbMapper.selectActive(7001L, TENANT_ID)).thenReturn(kb);
+        when(kbAccess.hasPermission(employee, KbAccessService.PERM_READ)).thenReturn(false);
+
+        assertThat(access.canAccess(doc, employee)).isFalse();
     }
 
     @Test

@@ -9,6 +9,7 @@ public class DocumentSummaryRow {
 
     private Long documentId;
     private String name;
+    private Long fileId;
     private String fileType;
     private Long sizeBytes;
     private String sensitivityLevel;
@@ -22,6 +23,8 @@ public class DocumentSummaryRow {
     public void setDocumentId(Long documentId) { this.documentId = documentId; }
     public String getName() { return name; }
     public void setName(String name) { this.name = name; }
+    public Long getFileId() { return fileId; }
+    public void setFileId(Long fileId) { this.fileId = fileId; }
     public String getFileType() { return fileType; }
     public void setFileType(String fileType) { this.fileType = fileType; }
     public Long getSizeBytes() { return sizeBytes; }

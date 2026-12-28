@@ -1,6 +1,7 @@
 package com.yushou.api.document.service.impl;
 
 import com.yushou.api.document.service.DocAccessService;
+import com.yushou.api.document.support.SensitivityMasker;
 import com.yushou.api.document.support.DocAuditSupport;
 import com.yushou.api.document.service.DocumentTaskService;
 import com.yushou.api.document.render.DraftFileRenderer;
@@ -126,6 +127,7 @@ public class DocumentTaskServiceImpl implements DocumentTaskService {
             throw new BizException(ErrorCode.NOT_FOUND, "document not found: " + documentId);
         }
         docAccess.requireReadable(doc, user);
+        boolean maskSensitive = docAccess.requiresSensitivityMask(doc, user);
 
         String focus = request == null || request.focus() == null ? "" : request.focus().trim();
         if (focus.length() > 500) {
@@ -149,12 +151,13 @@ public class DocumentTaskServiceImpl implements DocumentTaskService {
                 String.valueOf(documentId), "task:" + taskId + ":" + focus);
 
         String traceId = TraceContext.currentOrNew();
-        submit(traceId, () -> runSummary(taskId, stepId, tenantId, userId, documentId, focus, templateId));
+        submit(traceId, () -> runSummary(taskId, stepId, tenantId, userId, documentId, focus, templateId,
+                maskSensitive));
         return new TaskAcceptedResponse(String.valueOf(taskId), "CREATED");
     }
 
     private void runSummary(long taskId, long stepId, long tenantId, long userId,
-                            long documentId, String focus, String templateId) {
+                            long documentId, String focus, String templateId, boolean maskSensitive) {
         try {
             taskExecution.markPlanning(taskId, tenantId, 10);
             taskExecution.markRunning(taskId, tenantId, 20, "GENERATE_SUMMARY");
@@ -168,7 +171,7 @@ public class DocumentTaskServiceImpl implements DocumentTaskService {
                 throw new AiTaskException("B0321", "document parse failed",
                         "文档解析失败，无法生成摘要，请重新上传文档。", true);
             }
-            List<ParseBlock> blocks = readBlocks(doc.getParseBlocks());
+            List<ParseBlock> blocks = SensitivityMasker.maskBlocks(readBlocks(doc.getParseBlocks()), maskSensitive);
             SummaryResult result = buildSummary(doc, blocks, focus);
 
             Map<String, Object> refs = new LinkedHashMap<>();
@@ -304,6 +307,7 @@ public class DocumentTaskServiceImpl implements DocumentTaskService {
         }
         List<Long> documentIds = new ArrayList<>(idSet);
         List<Document> docs = new ArrayList<>();
+        Map<Long, Boolean> maskByDocId = new LinkedHashMap<>();
         for (Long id : documentIds) {
             Document doc = documentMapper.selectActive(id, tenantId);
             if (doc == null) {
@@ -311,6 +315,7 @@ public class DocumentTaskServiceImpl implements DocumentTaskService {
             }
             docAccess.requireReadable(doc, user);
             docs.add(doc);
+            maskByDocId.put(id, docAccess.requiresSensitivityMask(doc, user));
         }
         List<String> dimensions = normalizeDimensions(request.dimensions());
         String instruction = request.instruction() == null ? "" : request.instruction().trim();
@@ -333,12 +338,14 @@ public class DocumentTaskServiceImpl implements DocumentTaskService {
                 "task:" + taskId + ":" + String.join("|", dimensions));
 
         String traceId = TraceContext.currentOrNew();
-        submit(traceId, () -> runComparison(taskId, stepId, tenantId, userId, documentIds, dimensions, instruction));
+        submit(traceId, () -> runComparison(taskId, stepId, tenantId, userId, documentIds, dimensions, instruction,
+                maskByDocId));
         return new TaskAcceptedResponse(String.valueOf(taskId), "CREATED");
     }
 
     private void runComparison(long taskId, long stepId, long tenantId, long userId,
-                               List<Long> documentIds, List<String> dimensions, String instruction) {
+                               List<Long> documentIds, List<String> dimensions, String instruction,
+                               Map<Long, Boolean> maskByDocId) {
         try {
             taskExecution.markPlanning(taskId, tenantId, 10);
             taskExecution.markRunning(taskId, tenantId, 20, "COMPARE_DOCUMENTS");
@@ -357,14 +364,16 @@ public class DocumentTaskServiceImpl implements DocumentTaskService {
                 }
                 docs.add(doc);
             }
-            List<String> dims = dimensions.isEmpty() ? autoDimensions(docs) : dimensions;
+            List<String> dims = dimensions.isEmpty() ? autoDimensions(docs, maskByDocId) : dimensions;
             List<Map<String, Object>> items = new ArrayList<>();
             for (String dim : dims) {
                 Set<String> dimTokens = tokens(dim);
                 List<Map<String, Object>> findings = new ArrayList<>();
                 int matched = 0;
                 for (Document doc : docs) {
-                    BlockMatch match = bestMatch(readBlocks(doc.getParseBlocks()), dim, dimTokens);
+                    boolean mask = Boolean.TRUE.equals(maskByDocId.get(doc.getId()));
+                    BlockMatch match = bestMatch(SensitivityMasker.maskBlocks(
+                            readBlocks(doc.getParseBlocks()), mask), dim, dimTokens);
                     Map<String, Object> finding = new LinkedHashMap<>();
                     finding.put("documentId", String.valueOf(doc.getId()));
                     finding.put("documentName", nullToEmpty(doc.getName()));
@@ -429,10 +438,11 @@ public class DocumentTaskServiceImpl implements DocumentTaskService {
         return new ArrayList<>(set);
     }
 
-    private List<String> autoDimensions(List<Document> docs) {
+    private List<String> autoDimensions(List<Document> docs, Map<Long, Boolean> maskByDocId) {
         LinkedHashSet<String> headings = new LinkedHashSet<>();
         for (Document doc : docs) {
-            for (ParseBlock block : readBlocks(doc.getParseBlocks())) {
+            boolean mask = Boolean.TRUE.equals(maskByDocId.get(doc.getId()));
+            for (ParseBlock block : SensitivityMasker.maskBlocks(readBlocks(doc.getParseBlocks()), mask)) {
                 String type = block.blockType();
                 if (block.text() != null && StringUtils.hasText(block.text())
                         && ("TITLE".equals(type) || "HEADING".equals(type))) {
@@ -529,6 +539,7 @@ public class DocumentTaskServiceImpl implements DocumentTaskService {
             throw new BizException(ErrorCode.PARAM_OUT_OF_RANGE, "instruction must be at most 2000 characters");
         }
         List<Long> referenceIds = new ArrayList<>();
+        Map<Long, Boolean> maskByDocId = new LinkedHashMap<>();
         if (request.referenceDocumentIds() != null && !request.referenceDocumentIds().isEmpty()) {
             if (request.referenceDocumentIds().size() > MAX_REFERENCE_DOCS) {
                 throw new BizException(ErrorCode.PARAM_OUT_OF_RANGE, "referenceDocumentIds must contain at most 5 ids");
@@ -544,6 +555,7 @@ public class DocumentTaskServiceImpl implements DocumentTaskService {
                     throw new BizException(ErrorCode.NOT_FOUND, "reference document not found: " + id);
                 }
                 docAccess.requireReadable(doc, user);
+                maskByDocId.put(id, docAccess.requiresSensitivityMask(doc, user));
             }
         }
         String templateId = request.templateId() == null ? "" : request.templateId().trim();
@@ -578,12 +590,13 @@ public class DocumentTaskServiceImpl implements DocumentTaskService {
 
         String traceId = TraceContext.currentOrNew();
         submit(traceId, () -> runDraft(taskId, stepId, tenantId, userId, instruction, referenceIds,
-                templateId, outputFormat, lengthHint));
+                templateId, outputFormat, lengthHint, maskByDocId));
         return new TaskAcceptedResponse(String.valueOf(taskId), "CREATED");
     }
 
     private void runDraft(long taskId, long stepId, long tenantId, long userId, String instruction,
-                          List<Long> referenceIds, String templateId, String outputFormat, String lengthHint) {
+                          List<Long> referenceIds, String templateId, String outputFormat, String lengthHint,
+                          Map<Long, Boolean> maskByDocId) {
         try {
             taskExecution.markPlanning(taskId, tenantId, 10);
             taskExecution.markRunning(taskId, tenantId, 20, "GENERATE_DRAFT");
@@ -603,7 +616,7 @@ public class DocumentTaskServiceImpl implements DocumentTaskService {
                 refs.add(doc);
             }
 
-            DraftContent content = buildDraftContent(instruction, refs, lengthHint, templateId);
+            DraftContent content = buildDraftContent(instruction, refs, lengthHint, templateId, maskByDocId);
             DraftFileRenderer.RenderedFile rendered = renderer.render(outputFormat, content.paragraphs());
 
             long draftDocumentId = SnowflakeIdGenerator.nextId();
@@ -702,13 +715,15 @@ public class DocumentTaskServiceImpl implements DocumentTaskService {
     }
 
     private DraftContent buildDraftContent(String instruction, List<Document> refs, String lengthHint,
-                                           String templateId) {
+                                           String templateId, Map<Long, Boolean> maskByDocId) {
         Set<String> instructionTokens = tokens(instruction);
         List<Map<String, Object>> citations = new ArrayList<>();
         List<String> excerpts = new ArrayList<>();
         int citationIndex = 0;
         for (Document doc : refs) {
-            List<BlockRef> blocks = textBlocks(readBlocks(doc.getParseBlocks()));
+            boolean mask = Boolean.TRUE.equals(maskByDocId.get(doc.getId()));
+            List<BlockRef> blocks = textBlocks(SensitivityMasker.maskBlocks(
+                    readBlocks(doc.getParseBlocks()), mask));
             if (blocks.isEmpty()) {
                 continue;
             }

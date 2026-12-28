@@ -29,6 +29,13 @@ public interface FileService {
 
     InputStream openContent(FileObject file);
 
+    /** 校验脱敏下载链接签名并生成脱敏副本内容（L3 敏感文档经由共享知识库下载时使用） */
+    MaskedDownload openMaskedDownload(Long fileId, long expires, String signature);
+
+    /** 脱敏下载副本 */
+    record MaskedDownload(String fileName, String mimeType, byte[] content) {
+    }
+
     /**
      * 5.8 更新资料时校验头像文件：存在（否则 A0420）、同租户且本人上传（否则 A0302）、
      * AVAILABLE、biz_type=AVATAR、≤2MB、MIME 为 png/jpeg/webp（否则 A0402）。

@@ -6,6 +6,7 @@ package com.yushou.api.knowledge.dto;
 public record DocumentSummary(
         String documentId,
         String name,
+        String fileId,
         String fileType,
         long sizeBytes,
         String sensitivityLevel,

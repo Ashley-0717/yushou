@@ -82,4 +82,28 @@ public class FileController {
                 .header(HttpHeaders.CONTENT_DISPOSITION, disposition.toString())
                 .body(new InputStreamResource(in));
     }
+
+    /**
+     * 敏感文档脱敏下载入口：L3 文档被共享知识库内的非所有者/非管理员下载时，
+     * 14.3 返回指向本端点的短时签名链接，由后端生成脱敏文本副本，原文件不外发。
+     */
+    @GetMapping("/{fileId}/masked_content")
+    public ResponseEntity<byte[]> maskedContent(@PathVariable Long fileId,
+                                                @RequestParam long expires,
+                                                @RequestParam String signature) {
+        FileService.MaskedDownload masked = fileService.openMaskedDownload(fileId, expires, signature);
+        MediaType mediaType = MediaType.parseMediaType(
+                masked.mimeType() == null || masked.mimeType().isBlank()
+                        ? "text/plain;charset=UTF-8" : masked.mimeType());
+        ContentDisposition disposition = ContentDisposition.attachment()
+                .filename(masked.fileName() == null ? "document-脱敏.txt" : masked.fileName(),
+                        StandardCharsets.UTF_8)
+                .build();
+        byte[] content = masked.content() == null ? new byte[0] : masked.content();
+        return ResponseEntity.ok()
+                .contentType(mediaType)
+                .contentLength(content.length)
+                .header(HttpHeaders.CONTENT_DISPOSITION, disposition.toString())
+                .body(content);
+    }
 }

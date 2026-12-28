@@ -10,6 +10,7 @@ import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
+import org.apache.ibatis.annotations.Update;
 import org.springframework.stereotype.Component;
 
 
@@ -39,6 +40,26 @@ public interface DocumentChunkMapper extends BaseMapper<DocumentChunk> {
 
     @Delete("DELETE FROM document_chunk WHERE tenant_id = #{tenantId} AND kb_id = #{kbId}")
     int deleteByKb(@Param("tenantId") long tenantId, @Param("kbId") long kbId);
+
+    /**
+     * 知识库密级变更后同步已有切片密级：按 max(文档密级, 知识库密级) 重算，
+     * 避免库从 L2 上调到 L3 后旧切片仍按低密级返回（检索脱敏失效）。
+     */
+    @Update("""
+            UPDATE document_chunk dc
+               SET sensitivity_level = COALESCE((
+                     SELECT CASE
+                              WHEN d.sensitivity_level = 'L3' OR #{kbLevel} = 'L3' THEN 'L3'
+                              WHEN d.sensitivity_level = 'L2' OR #{kbLevel} = 'L2' THEN 'L2'
+                              ELSE 'L1'
+                            END
+                     FROM document d
+                     WHERE d.id = dc.document_id AND d.tenant_id = dc.tenant_id
+                   ), 'L2')
+             WHERE dc.tenant_id = #{tenantId} AND dc.kb_id = #{kbId} AND dc.deleted_at IS NULL
+            """)
+    int updateSensitivityByKb(@Param("tenantId") long tenantId, @Param("kbId") long kbId,
+                              @Param("kbLevel") String kbLevel);
 
     /** 重建执行前清理目标版本的残留切片（上一次失败回滚/重试留下的残渣），保证重建可重入 */
     @Delete("""

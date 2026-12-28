@@ -1,6 +1,7 @@
 package com.yushou.api.knowledge.service.impl;
 
 import com.yushou.api.admin.support.ReauthGuard;
+import com.yushou.api.document.service.DocAccessService;
 import com.yushou.api.knowledge.service.KbAccessService;
 import com.yushou.api.knowledge.service.KbIndexService;
 import com.yushou.api.knowledge.service.KnowledgeBaseService;
@@ -55,6 +56,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 
 /**
@@ -87,6 +89,7 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
     private final KbIndexService indexService;
     private final ReauthGuard reauthGuard;
     private final ObjectMapper objectMapper;
+    private final DocAccessService docAccess;
 
     public KnowledgeBaseServiceImpl(KbAccessService access,
                                 KnowledgeBaseMapper kbMapper,
@@ -99,7 +102,8 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
                                 AuditLogMapper auditRecordMapper,
                                 KbIndexService indexService,
                                 ReauthGuard reauthGuard,
-                                ObjectMapper objectMapper) {
+                                ObjectMapper objectMapper,
+                                DocAccessService docAccess) {
         this.access = access;
         this.kbMapper = kbMapper;
         this.aclMapper = aclMapper;
@@ -112,6 +116,7 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
         this.indexService = indexService;
         this.reauthGuard = reauthGuard;
         this.objectMapper = objectMapper;
+        this.docAccess = docAccess;
     }
 
     // ------------------------------------------------------------------ 7.1 列表
@@ -289,6 +294,7 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
         }
 
         ValidatedAcl acl = null;
+        String previousSensitivity = kb.getSensitivityLevel();
         if (request.name() != null) {
             kb.setName(validateName(request.name()));
         }
@@ -321,6 +327,11 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
             // ACL 变更立即生效：先清空明细再按新范围重建（检索实时读取 ACL，无缓存延迟）
             aclMapper.deleteByKb(tenantId, kbId);
             replaceAcl(tenantId, kbId, acl);
+        }
+        if (request.sensitivityLevel() != null
+                && !Objects.equals(previousSensitivity, kb.getSensitivityLevel())) {
+            // 密级变更立即生效：同步重算本库已有切片的有效密级，保证检索脱敏与库密级一致
+            chunkMapper.updateSensitivityByKb(tenantId, kbId, kb.getSensitivityLevel());
         }
         KnowledgeBase saved = kbMapper.selectActive(kbId, tenantId);
         return toView(saved, aclMapper.selectByKb(tenantId, kbId));
@@ -421,6 +432,7 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
                 .map(r -> new DocumentSummary(
                         String.valueOf(r.getDocumentId()),
                         nullToEmpty(r.getName()),
+                        r.getFileId() == null ? "" : String.valueOf(r.getFileId()),
                         nullToEmpty(r.getFileType()),
                         r.getSizeBytes() == null ? 0L : r.getSizeBytes(),
                         nullToEmpty(r.getSensitivityLevel()),
@@ -455,6 +467,11 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
         Map<Long, Document> docById = new LinkedHashMap<>();
         for (Document doc : docs) {
             docById.put(doc.getId(), doc);
+        }
+        // 只能把当前用户自己可见范围内的文档加入知识库：防止部门主管等通过文档 ID 把他人不可见文档
+        // 加入知识库后再经由检索/下载读取内容
+        for (Long docId : ids) {
+            docAccess.requireReadable(docById.get(docId), user);
         }
 
         long startNanos = System.nanoTime();
