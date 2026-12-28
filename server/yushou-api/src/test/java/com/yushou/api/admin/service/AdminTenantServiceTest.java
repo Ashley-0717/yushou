@@ -25,6 +25,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class AdminTenantServiceTest {
@@ -99,6 +101,40 @@ class AdminTenantServiceTest {
         assertThatThrownBy(() -> service.update("1", request))
                 .isInstanceOf(BizException.class)
                 .satisfies(e -> assertThat(((BizException) e).getErrorCode()).isEqualTo("A0430"));
+    }
+
+    @Test
+    void cannotSuspendOrCloseCurrentTenant() {
+        long selfTenantId = Long.parseLong(TENANT);
+        Tenant existing = tenant(selfTenantId, "当前租户");
+        when(tenantMapper.selectById(selfTenantId)).thenReturn(existing);
+        AdminRequests.TenantUpdateRequest request = new AdminRequests.TenantUpdateRequest();
+        request.setVersion(0);
+        request.setStatus("SUSPENDED");
+
+        assertThatThrownBy(() -> service.update(TENANT, request))
+                .isInstanceOf(BizException.class)
+                .satisfies(e -> {
+                    assertThat(((BizException) e).getErrorCode()).isEqualTo("A0430");
+                    assertThat(((BizException) e).getUserTip()).contains("不能停用或注销当前登录账号所属的租户");
+                });
+        verify(tenantMapper, never()).updateById(any(Tenant.class));
+    }
+
+    @Test
+    void renamingCurrentTenantWithoutChangingStatusIsAllowed() {
+        long selfTenantId = Long.parseLong(TENANT);
+        Tenant existing = tenant(selfTenantId, "旧名称");
+        when(tenantMapper.selectById(selfTenantId)).thenReturn(existing);
+        when(appUserMapper.selectCount(any())).thenReturn(0L);
+        AdminRequests.TenantUpdateRequest request = new AdminRequests.TenantUpdateRequest();
+        request.setVersion(0);
+        request.setName("新名称");
+
+        AdminDtos.TenantVO vo = service.update(TENANT, request);
+
+        assertThat(vo.getName()).isEqualTo("新名称");
+        assertThat(vo.getStatus()).isEqualTo("ACTIVE");
     }
 
     private static Tenant tenant(long id, String name) {
