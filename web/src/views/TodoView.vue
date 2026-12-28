@@ -90,6 +90,8 @@ async function load() {
         source: '待我确认', sourceClass: 'tag-orange',
         meta: `类型 ${c.confirmationType || '—'} · 过期 ${c.expiresAt || '—'}`,
         done: false, confirmationId: String(c.confirmationId || c.id || ''),
+        version: Number(c.version ?? 0),
+        status: c.status,
       })
     }
     for (const n of msg?.list || []) {
@@ -155,8 +157,11 @@ async function toggle(t: TodoItem) {
       t.status = target
       toast(t.done ? `已完成：${t.title}` : `已恢复：${t.title}`)
     } else if (t.confirmationId) {
-      await api.post(`/confirmations/${t.confirmationId}/decisions`, { decision: 'APPROVE' }, true)
+      // 乐观锁：回传列表实时 version，缺省会被后端 400 / A0401「version is required」拒绝
+      await api.post(`/confirmations/${t.confirmationId}/decisions`,
+        { decision: 'APPROVE', version: t.version ?? 0 }, true)
       toast('确认已提交')
+      await load()
     } else if (t.notificationId && t.done) {
       await api.put('/messages/read_flags', { readStatus: 'READ', notificationIds: [t.notificationId] }, true)
       toast('已标记为已读')

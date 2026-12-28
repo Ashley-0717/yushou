@@ -116,7 +116,7 @@ class AuthServiceImplReauthTest {
         ArgumentCaptor<String> stateCaptor = ArgumentCaptor.forClass(String.class);
         verify(feishuAuthService).buildAuthorizeUrl(stateCaptor.capture());
         String state = stateCaptor.getValue();
-        assertThat(state).isNotBlank();
+        assertThat(state).isNotBlank().startsWith("reauth-");
         verify(valueOps).set(eq("feishu:reauth:state:" + state), eq(TENANT_ID + ":" + USER_ID),
                 eq(Duration.ofMinutes(5)));
         verify(tokenService, never()).issueReauthToken(USER_ID);
