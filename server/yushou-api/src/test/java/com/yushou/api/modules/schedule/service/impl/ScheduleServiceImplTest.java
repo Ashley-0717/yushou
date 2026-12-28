@@ -1383,6 +1383,59 @@ class ScheduleServiceImplTest {
     }
 
     // =====================================================================
+    // 11.13 删除日程
+    // =====================================================================
+
+    @Test
+    void deleteSchedule_successDeletesLocalAndFeishuEvent() {
+        when(scheduleMapper.selectByIdAndTenant(7001L, TENANT_ID)).thenReturn(schedule());
+        when(feishuCalendarPort.deleteEvent(eq("evt_1"), anyString()))
+                .thenReturn(new FeishuCalendarPort.DeletedEvent("evt_1", true));
+
+        service.deleteSchedule("7001");
+
+        verify(feishuCalendarPort).deleteEvent(eq("evt_1"), anyString());
+        verify(scheduleMapper).deleteByIdAndTenant(7001L, TENANT_ID);
+        verify(auditPort).record(any());
+    }
+
+    @Test
+    void deleteSchedule_withoutExternalEventDeletesLocalOnly() {
+        Schedule schedule = schedule();
+        schedule.setExternalEventId("");
+        when(scheduleMapper.selectByIdAndTenant(7001L, TENANT_ID)).thenReturn(schedule);
+
+        service.deleteSchedule("7001");
+
+        verifyNoInteractions(feishuCalendarPort);
+        verify(scheduleMapper).deleteByIdAndTenant(7001L, TENANT_ID);
+    }
+
+    @Test
+    void deleteSchedule_nonOrganizerReturnsA0302() {
+        Schedule schedule = schedule();
+        schedule.setOrganizerId(OTHER_USER_ID);
+        when(scheduleMapper.selectByIdAndTenant(7001L, TENANT_ID)).thenReturn(schedule);
+        assertBiz(() -> service.deleteSchedule("7001"), "A0302");
+        verify(scheduleMapper, never()).deleteByIdAndTenant(anyLong(), anyLong());
+    }
+
+    @Test
+    void deleteSchedule_notFoundReturnsA0420() {
+        when(scheduleMapper.selectByIdAndTenant(7001L, TENANT_ID)).thenReturn(null);
+        assertBiz(() -> service.deleteSchedule("7001"), "A0420");
+    }
+
+    @Test
+    void deleteSchedule_feishuDeleteFailureKeepsLocalRecord() {
+        when(scheduleMapper.selectByIdAndTenant(7001L, TENANT_ID)).thenReturn(schedule());
+        when(feishuCalendarPort.deleteEvent(eq("evt_1"), anyString()))
+                .thenReturn(new FeishuCalendarPort.DeletedEvent("evt_1", false));
+        assertBiz(() -> service.deleteSchedule("7001"), "C0201");
+        verify(scheduleMapper, never()).deleteByIdAndTenant(anyLong(), anyLong());
+    }
+
+    // =====================================================================
     // 11.8 忙闲查询
     // =====================================================================
 

@@ -801,6 +801,40 @@ public class ScheduleServiceImpl implements ScheduleService {
     }
 
     // =====================================================================
+    // 11.13 删除日程（详情页删除：物理删除本地记录，已同步飞书的先删除外部事件）
+    // =====================================================================
+
+    @Override
+    @Transactional
+    public void deleteSchedule(String scheduleId) {
+        UserPrincipal principal = AuthContext.require();
+        long tenantId = principalTenantId(principal);
+        long userId = principalUserId(principal);
+        Schedule schedule = requireSchedule(tenantId, scheduleId);
+        if (!canManage(schedule, userId, principal)) {
+            throw BizException.of(ErrorCode.DATA_FORBIDDEN,
+                    "only organizer or tenant admin can delete schedule: " + scheduleId);
+        }
+        String eventId = nullToEmpty(schedule.getExternalEventId());
+        if (StringUtils.hasText(eventId)) {
+            FeishuCalendarPort.DeletedEvent deleted;
+            try {
+                deleted = feishuCalendarPort.deleteEvent(eventId,
+                        "schedule-delete-" + schedule.getId() + "-" + (schedule.getVersion() == null ? 0 : schedule.getVersion()));
+            } catch (BizException e) {
+                throw BizException.of(ErrorCode.FEISHU_API_ERROR,
+                        e.getMessage() == null ? "feishu calendar deleteEvent failed" : e.getMessage());
+            }
+            if (deleted == null || !deleted.cancelledFlag()) {
+                throw BizException.of(ErrorCode.FEISHU_API_ERROR, "feishu calendar deleteEvent did not apply");
+            }
+        }
+        scheduleMapper.deleteByIdAndTenant(schedule.getId(), tenantId);
+        audit(principal, "schedule.delete", String.valueOf(schedule.getId()),
+                AuditOutcome.success("externalEventId=" + eventId));
+    }
+
+    // =====================================================================
     // 11.8 忙闲查询（只返回占用时段；飞书日历忙闲接口，缓存 60 秒）
     // =====================================================================
 

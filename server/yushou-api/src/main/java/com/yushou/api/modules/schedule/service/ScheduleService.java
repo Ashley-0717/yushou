@@ -45,6 +45,9 @@ public interface ScheduleService {
     /** 11.7 取消日程（两步确认 202；CALENDAR_DELETE，不直接删） */
     ConfirmationRefVO cancel(String scheduleId);
 
+    /** 11.13 删除日程（物理删除；同步删除飞书日历事件） */
+    void deleteSchedule(String scheduleId);
+
     /** 11.8 忙闲查询（只返回占用时段） */
     FreeBusyVO freeBusy(FreeBusyQuery query);
 

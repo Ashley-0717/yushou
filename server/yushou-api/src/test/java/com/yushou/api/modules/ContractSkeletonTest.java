@@ -52,6 +52,7 @@ class ContractSkeletonTest {
             "GET /api/schedules/{scheduleId}",
             "PUT /api/schedules/{scheduleId}",
             "DELETE /api/schedules/{scheduleId}",
+            "DELETE /api/schedules/{scheduleId}/permanent",
             "GET /api/free_busy",
             "GET /api/meeting_rooms/availability",
             "GET /api/meeting_rooms",
@@ -131,7 +132,7 @@ class ContractSkeletonTest {
             }
         }
 
-        assertThat(all).hasSize(35);
+        assertThat(all).hasSize(36);
         Set<String> expected = new LinkedHashSet<>();
         expected.addAll(MEETING_ENDPOINTS);
         expected.addAll(SCHEDULE_ENDPOINTS);

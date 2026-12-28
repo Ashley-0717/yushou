@@ -5,6 +5,7 @@ import com.yushou.mapper.condition.ScheduleCalendarCondition;
 import com.yushou.mapper.condition.ScheduleListCondition;
 import com.yushou.mapper.condition.ScheduleOverlapQuery;
 import com.yushou.model.entity.Schedule;
+import org.apache.ibatis.annotations.Delete;
 import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
@@ -180,6 +181,10 @@ public interface ScheduleMapper extends BaseMapper<Schedule> {
             """)
     int markCancelled(@Param("id") long id, @Param("tenantId") long tenantId,
                       @Param("now") OffsetDateTime now);
+
+    /** 物理删除日程（详情页删除按钮使用；组织者/管理员可删）。 */
+    @Delete("DELETE FROM schedule WHERE id = #{id} AND tenant_id = #{tenantId}")
+    int deleteByIdAndTenant(@Param("id") long id, @Param("tenantId") long tenantId);
 
     /** 飞书写操作失败：仅更新同步状态为 SYNC_FAILED，保留日程可重试。 */
     @Update("""
