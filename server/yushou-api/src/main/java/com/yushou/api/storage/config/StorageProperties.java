@@ -57,4 +57,16 @@ public class StorageProperties {
 
     /** 下载链接有效期（秒），接口约定 600 秒。 */
     private long downloadUrlTtlSeconds = 600;
+
+    /** 头像上传大小上限，默认 2MB（接口设计文档 5.8 / 14.1）。 */
+    private long avatarMaxUploadBytes = 2L * 1024 * 1024;
+
+    /** 头像允许的扩展名（小写，不含点）；仅 png/jpg/jpeg/webp。 */
+    private List<String> avatarAllowedExtensions = List.of("png", "jpg", "jpeg", "webp");
+
+    /** 头像允许的 MIME 类型；拒绝 svg/gif 等。 */
+    private List<String> avatarAllowedMimeTypes = List.of("image/png", "image/jpeg", "image/webp");
+
+    /** 头像签名地址有效期（秒），接口约定 ≥ 1 小时，默认 3600。 */
+    private long avatarUrlTtlSeconds = 3600;
 }

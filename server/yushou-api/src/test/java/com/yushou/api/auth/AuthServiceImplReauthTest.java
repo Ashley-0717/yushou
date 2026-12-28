@@ -8,6 +8,7 @@ import com.yushou.api.auth.service.FeishuAuthService;
 import com.yushou.api.auth.service.TokenService;
 import com.yushou.api.auth.service.impl.AuthServiceImpl;
 import com.yushou.api.auth.support.ProvisionRequestStore;
+import com.yushou.api.auth.support.UserProfileAssembler;
 import com.yushou.api.framework.auth.AuthContext;
 import com.yushou.api.framework.auth.AuthProperties;
 import com.yushou.api.framework.auth.UserPrincipal;
@@ -77,8 +78,9 @@ class AuthServiceImplReauthTest {
         redis = mock(StringRedisTemplate.class);
         when(redis.opsForValue()).thenReturn(valueOps);
         feishuAuthService = mock(FeishuAuthService.class);
-        service = new AuthServiceImpl(provisionRequestStore, appUserMapper, tenantMapper, departmentMapper,
-                roleMapper, identityMapper, feishuOAuthClient, tokenService, props, redis, feishuAuthService);
+        service = new AuthServiceImpl(provisionRequestStore, appUserMapper, tenantMapper,
+                roleMapper, identityMapper, feishuOAuthClient, tokenService, props, redis, feishuAuthService,
+                mock(UserProfileAssembler.class));
         AuthContext.set(new UserPrincipal(String.valueOf(USER_ID), String.valueOf(TENANT_ID), "",
                 "管理员", "", null, null, 0));
     }

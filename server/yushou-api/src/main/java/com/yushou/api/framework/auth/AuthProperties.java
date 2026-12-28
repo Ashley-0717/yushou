@@ -32,7 +32,9 @@ public class AuthProperties {
             "/api/auth/refreshs",
             "/api/webhooks/**",
             "/api/health",
-            "/api/health/**"
+            "/api/health/**",
+            // 5.9 头像读取：<img> 无法携带 Authorization，以签名 URL 作为凭证（签名校验在接口内完成）
+            "/api/users/*/avatar"
     ));
 
     /** accessToken 有效期（秒），接口文档 2.8：2 小时 */

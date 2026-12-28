@@ -22,10 +22,9 @@ import com.yushou.api.auth.dto.UserProfile;
 import com.yushou.api.auth.service.FeishuAuthService;
 import com.yushou.api.auth.support.ProvisionRequestStore;
 import com.yushou.api.auth.support.ReauthFlow;
-import com.yushou.model.entity.Department;
+import com.yushou.api.auth.support.UserProfileAssembler;
 import com.yushou.model.entity.Tenant;
 import com.yushou.model.entity.UserIdentity;
-import com.yushou.mapper.DepartmentMapper;
 import com.yushou.mapper.RoleMapper;
 import com.yushou.mapper.TenantMapper;
 import com.yushou.mapper.UserIdentityMapper;
@@ -62,7 +61,6 @@ public class AuthServiceImpl implements AuthService {
     private final ProvisionRequestStore provisionRequestStore;
     private final AppUserMapper appUserMapper;
     private final TenantMapper tenantMapper;
-    private final DepartmentMapper departmentMapper;
     private final RoleMapper roleMapper;
     private final UserIdentityMapper identityMapper;
     private final FeishuOAuthClient feishuOAuthClient;
@@ -70,22 +68,22 @@ public class AuthServiceImpl implements AuthService {
     private final AuthProperties props;
     private final StringRedisTemplate redisTemplate;
     private final FeishuAuthService feishuAuthService;
+    private final UserProfileAssembler profileAssembler;
 
     public AuthServiceImpl(ProvisionRequestStore provisionRequestStore,
                        AppUserMapper appUserMapper,
                        TenantMapper tenantMapper,
-                       DepartmentMapper departmentMapper,
                        RoleMapper roleMapper,
                        UserIdentityMapper identityMapper,
                        FeishuOAuthClient feishuOAuthClient,
                        TokenService tokenService,
                        AuthProperties props,
                        StringRedisTemplate redisTemplate,
-                       FeishuAuthService feishuAuthService) {
+                       FeishuAuthService feishuAuthService,
+                       UserProfileAssembler profileAssembler) {
         this.provisionRequestStore = provisionRequestStore;
         this.appUserMapper = appUserMapper;
         this.tenantMapper = tenantMapper;
-        this.departmentMapper = departmentMapper;
         this.roleMapper = roleMapper;
         this.identityMapper = identityMapper;
         this.feishuOAuthClient = feishuOAuthClient;
@@ -93,6 +91,7 @@ public class AuthServiceImpl implements AuthService {
         this.props = props;
         this.redisTemplate = redisTemplate;
         this.feishuAuthService = feishuAuthService;
+        this.profileAssembler = profileAssembler;
     }
 
     /** 5.1 飞书登录 */
@@ -337,25 +336,7 @@ public class AuthServiceImpl implements AuthService {
     }
 
     private UserProfile buildProfile(AppUser user, Tenant tenant, List<String> roles, List<String> permissions) {
-        String deptName = "";
-        if (user.getDeptId() != null) {
-            Department dept = departmentMapper.selectById(user.getDeptId());
-            if (dept != null && user.getTenantId().equals(dept.getTenantId())) {
-                deptName = nullToEmpty(dept.getName());
-            }
-        }
-        return new UserProfile(
-                String.valueOf(user.getId()),
-                nullToEmpty(user.getName()),
-                nullToEmpty(user.getAvatarUrl()),
-                nullToEmpty(user.getEmail()),
-                String.valueOf(tenant.getId()),
-                nullToEmpty(tenant.getName()),
-                user.getDeptId() == null ? "" : String.valueOf(user.getDeptId()),
-                deptName,
-                roles,
-                permissions,
-                sessionVersion(user));
+        return profileAssembler.assemble(user, tenant, roles, permissions);
     }
 
     private int sessionVersion(AppUser user) {
