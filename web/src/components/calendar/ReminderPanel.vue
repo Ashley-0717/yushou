@@ -194,7 +194,7 @@ onMounted(() => {
           <div v-if="c.payloadSummary || c.summary" class="rem-desc">{{ c.payloadSummary || c.summary }}</div>
           <div class="rem-actions">
             <button class="btn btn-primary btn-sm" :disabled="decidingId === String(c.confirmationId)" @click="decide(c, 'APPROVE')">
-              {{ decidingId === String(c.confirmationId) ? '提交中…' : '批准' }}
+              {{ decidingId === String(c.confirmationId) ? '提交中…' : (c.confirmationType === 'CALENDAR_INVITE' ? '接受' : '批准') }}
             </button>
             <button class="btn btn-ghost btn-sm" :disabled="decidingId === String(c.confirmationId)" @click="decide(c, 'REJECT')">
               拒绝

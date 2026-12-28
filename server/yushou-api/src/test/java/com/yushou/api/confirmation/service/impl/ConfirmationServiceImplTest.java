@@ -3,6 +3,7 @@ package com.yushou.api.confirmation.service.impl;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.yushou.api.audit.service.AuditService;
 import com.yushou.api.confirmation.dto.ConfirmationSummaryView;
+import com.yushou.api.confirmation.dto.DecisionRequest;
 import com.yushou.api.confirmation.service.ConfirmationExecutionService;
 import com.yushou.api.framework.auth.UserPrincipal;
 import com.yushou.api.knowledge.service.KbAccessService;
@@ -28,7 +29,9 @@ import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
@@ -42,6 +45,7 @@ class ConfirmationServiceImplTest {
 
     private ConfirmationMapper confirmationMapper;
     private KbAccessService kbAccess;
+    private ConfirmationExecutionService executionService;
     private ConfirmationServiceImpl service;
     private final ObjectMapper objectMapper = new ObjectMapper();
 
@@ -51,7 +55,7 @@ class ConfirmationServiceImplTest {
         TaskMapper taskMapper = mock(TaskMapper.class);
         TaskStepMapper stepMapper = mock(TaskStepMapper.class);
         TaskExecutionService taskExecution = mock(TaskExecutionService.class);
-        ConfirmationExecutionService executionService = mock(ConfirmationExecutionService.class);
+        executionService = mock(ConfirmationExecutionService.class);
         kbAccess = mock(KbAccessService.class);
         AuditService audit = mock(AuditService.class);
         service = new ConfirmationServiceImpl(confirmationMapper, taskMapper, stepMapper, taskExecution,
@@ -118,5 +122,19 @@ class ConfirmationServiceImplTest {
 
         assertThat(page.getList()).extracting(ConfirmationSummaryView::relatedId)
                 .containsExactly("5001", "");
+    }
+
+    @Test
+    void decide_rejectCalendarInviteNotifiesInvitationHandler() {
+        Confirmation invite = confirmation(1L, Map.of("scheduleId", "7001"));
+        invite.setConfirmationType("CALENDAR_INVITE");
+        invite.setRequestedBy(USER_ID);
+        invite.setExpiresAt(OffsetDateTime.now(ZoneOffset.UTC).plusHours(24));
+        when(confirmationMapper.selectCenterById(1L, TENANT_ID)).thenReturn(invite);
+        when(confirmationMapper.markRejected(eq(1L), eq(TENANT_ID), anyString(), eq(1))).thenReturn(1);
+
+        service.decide("1", new DecisionRequest("REJECT", "不参加", null, 1));
+
+        verify(executionService).handleInvitationRejected(1L, TENANT_ID);
     }
 }
