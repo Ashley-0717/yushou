@@ -7,6 +7,7 @@ import { useUser } from '../../composables/useUser'
 import { markAuditQuery } from '../../composables/useAuditStatus'
 import { roleLabels } from '../../utils/labels'
 import { formatGmtLocal, localInputToGmt } from '../../utils/date'
+import { triggerDownload } from '../../utils/download'
 
 interface AuditLog {
   auditId: string
@@ -150,16 +151,6 @@ function activeFilterOptions(): Record<string, string> {
     if (s) options[k] = s
   })
   return options
-}
-
-function triggerDownload(url: string) {
-  const a = document.createElement('a')
-  a.href = url
-  a.target = '_blank'
-  a.rel = 'noopener'
-  document.body.appendChild(a)
-  a.click()
-  a.remove()
 }
 
 async function waitExportDone(exportId: string): Promise<ExportTaskResp> {

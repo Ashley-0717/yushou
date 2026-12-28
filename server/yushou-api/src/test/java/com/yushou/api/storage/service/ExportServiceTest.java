@@ -5,7 +5,6 @@ import com.yushou.api.audit.service.AuditService;
 import com.yushou.api.framework.auth.AuthContext;
 import com.yushou.api.framework.auth.PermissionProvider;
 import com.yushou.api.framework.auth.UserPrincipal;
-import com.yushou.api.storage.config.StorageProperties;
 import com.yushou.api.storage.dto.ExportCreateRequest;
 import com.yushou.api.storage.dto.ExportCreateResponse;
 import com.yushou.api.storage.dto.ExportTaskResponse;
@@ -21,7 +20,6 @@ import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.ObjectProvider;
 
-import java.time.Duration;
 import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
@@ -47,9 +45,8 @@ class ExportServiceTest {
 
     private ExportTaskMapper taskMapper;
     private FileObjectMapper fileMapper;
-    private FileStorageService storage;
+    private FileService fileService;
     private ExportTaskService processor;
-    private StorageProperties properties;
     private ObjectMapper objectMapper;
     @SuppressWarnings("unchecked")
     private ObjectProvider<PermissionProvider> permissionProvider;
@@ -61,14 +58,12 @@ class ExportServiceTest {
     void setUp() {
         taskMapper = mock(ExportTaskMapper.class);
         fileMapper = mock(FileObjectMapper.class);
-        storage = mock(FileStorageService.class);
+        fileService = mock(FileService.class);
         processor = mock(ExportTaskService.class);
         permissionProvider = mock(ObjectProvider.class);
-        properties = new StorageProperties();
-        properties.setDownloadUrlTtlSeconds(600);
         objectMapper = new ObjectMapper();
         auditService = mock(AuditService.class);
-        service = new ExportServiceImpl(taskMapper, fileMapper, storage, processor, properties, objectMapper,
+        service = new ExportServiceImpl(taskMapper, fileMapper, fileService, processor, objectMapper,
                 permissionProvider, auditService);
         login(Set.of("meeting:read", "task:read", "document:read", "work_item:read", "export:create", "audit:export"));
     }
@@ -209,8 +204,8 @@ class ExportServiceTest {
         file.setName("task-123.xlsx");
         file.setObjectKey("1000/202612/777");
         when(fileMapper.selectById(777L)).thenReturn(file);
-        when(storage.createDownloadUrl(eq(777L), eq("1000/202612/777"), eq("task-123.xlsx"),
-                eq(Duration.ofSeconds(600)))).thenReturn("https://example.com/signed");
+        when(fileService.createSignedDownloadUrl(eq(file), eq("task-123.xlsx")))
+                .thenReturn("https://example.com/api/files/777/content?expires=1&signature=s");
 
         ExportTaskResponse response = service.get(9001L);
 
@@ -218,7 +213,7 @@ class ExportServiceTest {
         assertThat(response.sourceId()).isEqualTo("123");
         assertThat(response.fileId()).isEqualTo("777");
         assertThat(response.status()).isEqualTo("SUCCEEDED");
-        assertThat(response.downloadUrl()).isEqualTo("https://example.com/signed");
+        assertThat(response.downloadUrl()).isEqualTo("https://example.com/api/files/777/content?expires=1&signature=s");
         assertThat(response.error()).isEmpty();
         assertThat(response.createdAt()).isEqualTo(LocalDateTime.of(2026, 12, 24, 2, 0, 0));
         assertThat(response.finishedAt()).isEqualTo(LocalDateTime.of(2026, 12, 24, 2, 0, 5));
@@ -253,7 +248,7 @@ class ExportServiceTest {
         assertThat(response.status()).isEqualTo("FAILED");
         assertThat(response.downloadUrl()).isEmpty();
         assertThat(response.error()).containsEntry("errorCode", "B0321");
-        verify(storage, never()).createDownloadUrl(anyLong(), any(), any(), any());
+        verify(fileService, never()).createSignedDownloadUrl(any(), any());
     }
 
     @Test

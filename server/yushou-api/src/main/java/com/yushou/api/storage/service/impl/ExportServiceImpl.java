@@ -2,7 +2,7 @@ package com.yushou.api.storage.service.impl;
 
 import com.yushou.api.storage.service.ExportService;
 import com.yushou.api.storage.service.ExportTaskService;
-import com.yushou.api.storage.service.FileStorageService;
+import com.yushou.api.storage.service.FileService;
 import com.baomidou.mybatisplus.core.toolkit.IdWorker;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -10,7 +10,6 @@ import com.yushou.api.audit.service.AuditService;
 import com.yushou.api.framework.auth.AuthContext;
 import com.yushou.api.framework.auth.PermissionProvider;
 import com.yushou.api.framework.auth.UserPrincipal;
-import com.yushou.api.storage.config.StorageProperties;
 import com.yushou.api.storage.dto.ExportCreateRequest;
 import com.yushou.api.storage.dto.ExportCreateResponse;
 import com.yushou.api.storage.dto.ExportTaskResponse;
@@ -29,7 +28,6 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
 
-import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.Collections;
@@ -51,9 +49,8 @@ public class ExportServiceImpl implements ExportService {
 
     private final ExportTaskMapper exportTaskMapper;
     private final FileObjectMapper fileObjectMapper;
-    private final FileStorageService storageService;
+    private final FileService fileService;
     private final ExportTaskService exportTaskService;
-    private final StorageProperties properties;
     private final ObjectMapper objectMapper;
     private final ObjectProvider<PermissionProvider> permissionProvider;
     private final AuditService auditService;
@@ -152,9 +149,10 @@ public class ExportServiceImpl implements ExportService {
         if ("SUCCEEDED".equals(task.getStatus()) && task.getFileId() != null) {
             FileObject file = fileObjectMapper.selectById(task.getFileId());
             if (file != null && file.getDeletedAt() == null) {
-                downloadUrl = storageService.createDownloadUrl(file.getId(), file.getObjectKey(),
-                        task.getFileName() == null || task.getFileName().isBlank() ? file.getName() : task.getFileName(),
-                        Duration.ofSeconds(properties.getDownloadUrlTtlSeconds()));
+                String fileName = task.getFileName() == null || task.getFileName().isBlank()
+                        ? file.getName() : task.getFileName();
+                // 与文档下载一致统一走 /api/files/{id}/content 签名端点，兼容 local 与 MinIO 存储
+                downloadUrl = fileService.createSignedDownloadUrl(file, fileName);
             }
         }
         return new ExportTaskResponse(

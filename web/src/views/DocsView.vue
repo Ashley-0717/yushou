@@ -3,6 +3,7 @@ import { computed, onMounted, ref } from 'vue'
 import { toast } from '../composables/useToast'
 import { api } from '../api/http'
 import { t } from '../i18n'
+import { triggerDownload } from '../utils/download'
 
 interface DocRow {
   documentId: string
@@ -610,7 +611,7 @@ async function downloadDoc(fileId: string) {
       toast(t('doc.noDownloadUrl'))
       return
     }
-    window.open(url, '_blank', 'noopener')
+    triggerDownload(url)
   } catch {
     /* 错误提示由请求拦截器统一给出 */
   }
