@@ -307,6 +307,9 @@ tr:hover td{background:#fafbfc}
 .cal-ev.cancelled{border-left-style:dashed;background:#fff;color:var(--text-3);text-decoration:line-through;opacity:.78}
 .cal-ev.pending{border-left-color:#d97706;background:#fffbeb;color:#92400e}
 .cal-ev.declined{border-left-color:#9ca3af;background:#f8fafc;color:#6b7280;opacity:.85}
+.cal-ev.completed{border-left-color:#94a3b8;background:#f8fafc;color:#64748b}
+.cal-ev-done{align-self:flex-start;display:inline-flex;align-items:center;gap:2px;margin-top:1px;padding:0 5px;border-radius:4px;background:#e2e8f0;color:#475569;font-size:calc(10.5px * var(--fs, 1));font-weight:600;line-height:1.55;white-space:nowrap}
+.cal-ev-sm .cal-ev-done{font-size:calc(10px * var(--fs, 1));padding:0 4px}
 .cal-ev-pending{align-self:flex-start;display:inline-flex;align-items:center;gap:2px;margin-top:1px;padding:0 5px;border-radius:4px;background:#f59e0b;color:#fff;font-size:calc(12.5px * var(--fs, 1));font-weight:700;line-height:1.55;white-space:nowrap}
 .cal-ev-sm .cal-ev-pending{font-size:calc(11.5px * var(--fs, 1));padding:0 4px}
 .cal-ev-declined{align-self:flex-start;display:inline-flex;align-items:center;gap:2px;margin-top:1px;padding:0 4px;border-radius:4px;background:#e5e7eb;color:#4b5563;font-size:calc(10.5px * var(--fs, 1));font-weight:600;line-height:1.55;white-space:nowrap}
@@ -426,6 +429,7 @@ tr:hover td{background:#fafbfc}
 .attendee-chip{display:inline-flex;align-items:center;gap:4px;background:#f1f5f9;border-radius:12px;padding:2px 8px;font-size:calc(11.5px * var(--fs, 1));color:var(--text-2)}
 .attendee-chip em{font-style:normal;font-size:calc(10px * var(--fs, 1));color:var(--text-3)}
 .pop-sub{font-size:calc(11px * var(--fs, 1));color:var(--text-3);margin-top:4px}
+.pop-unconfirmed{color:#b45309;background:var(--orange-bg);border-radius:6px;padding:2px 6px;display:inline-block}
 .pop-desc{white-space:pre-wrap}
 .pop-actions{display:flex;gap:8px;margin-top:12px;padding-top:10px;border-top:1px solid var(--border);flex-wrap:wrap}
 .pop-edit{margin-top:10px;padding-top:10px;border-top:1px solid var(--border)}

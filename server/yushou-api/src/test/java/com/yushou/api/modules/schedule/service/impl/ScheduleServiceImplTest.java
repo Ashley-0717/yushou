@@ -2055,6 +2055,7 @@ class ScheduleServiceImplTest {
         ScheduleCalendarVO asInvitee = service.calendar("WEEK", "2026-12-28", "Asia/Shanghai");
         assertThat(asInvitee.getItems()).hasSize(1);
         assertThat(asInvitee.getItems().get(0).getInviteStatus()).isEqualTo("INVITED");
+        assertThat(asInvitee.getItems().get(0).getUnconfirmedCount()).isEqualTo(1);
 
         AuthContext.set(new UserPrincipal(OTHER, TENANT, "d-3", "王五", "wangwu@example.com",
                 Set.of("EMPLOYEE"), Set.of("schedule:read"), 1));

@@ -612,46 +612,69 @@ public class ConfirmationExecutionServiceImpl implements ConfirmationExecutionSe
                 if (!StringUtils.hasText(title)) {
                     continue;
                 }
-                try {
-                    WorkItem existing = findExistingMinutesWorkItem(tenantId, meetingId, title);
-                    long workItemId;
-                    boolean alreadyExists = existing != null;
-                    if (alreadyExists) {
-                        workItemId = existing.getId();
-                    } else {
-                        WorkItem item = new WorkItem();
-                        item.setId(SnowflakeIdGenerator.nextId());
-                        item.setTenantId(tenantId);
-                        item.setTitle(truncate(title, 120));
-                        item.setDescription(truncate(stringValue(actionItem.get("description")), 2000));
-                        item.setStatus("TODO");
-                        String priority = stringValue(actionItem.get("priority")).toUpperCase(Locale.ROOT);
-                        item.setPriority(PRIORITIES.contains(priority) ? priority : "MEDIUM");
-                        Long ownerId = parseLong(actionItem.get("ownerId"));
-                        item.setOwnerId(ownerId);
-                        item.setOwnerName(truncate(stringValue(actionItem.get("ownerName")), 64));
-                        item.setCreatorId(requestedBy);
-                        item.setCreatorName(truncate(creatorName, 64));
-                        item.setDueTime(parseTime(actionItem.get("dueTime")));
-                        item.setSourceType("MEETING_MINUTES");
-                        item.setSourceId(meetingId);
-                        item.setExternalTaskId("");
-                        item.setSyncStatus("NOT_SYNCED");
-                        item.setCompletedAt(null);
-                        item.setVersion(0);
-                        item.setCreatedAt(now);
-                        item.setUpdatedAt(now);
-                        item.setDeletedAt(null);
-                        workItemMapper.insertWorkItem(item);
-                        workItemId = item.getId();
+                // 支持一条待办多个责任人：每个责任人各生成一条待办任务；无责任人时仍生成一条
+                List<String> ownerIds = stringList(actionItem.get("ownerIds"));
+                List<String> ownerNames = stringList(actionItem.get("ownerNames"));
+                if (ownerIds.isEmpty() && StringUtils.hasText(stringValue(actionItem.get("ownerId")))) {
+                    ownerIds.add(stringValue(actionItem.get("ownerId")).trim());
+                }
+                if (ownerNames.isEmpty() && StringUtils.hasText(stringValue(actionItem.get("ownerName")))) {
+                    ownerNames.add(stringValue(actionItem.get("ownerName")).trim());
+                }
+                while (ownerIds.size() < ownerNames.size()) {
+                    ownerIds.add("");
+                }
+                while (ownerNames.size() < ownerIds.size()) {
+                    ownerNames.add("");
+                }
+                if (ownerIds.isEmpty()) {
+                    ownerIds.add("");
+                    ownerNames.add("");
+                }
+                for (int oi = 0; oi < ownerIds.size(); oi++) {
+                    Long ownerId = parseLong(ownerIds.get(oi));
+                    String ownerName = truncate(ownerNames.get(oi), 64);
+                    try {
+                        WorkItem existing = findExistingMinutesWorkItem(tenantId, meetingId, title, ownerId);
+                        long workItemId;
+                        boolean alreadyExists = existing != null;
+                        if (alreadyExists) {
+                            workItemId = existing.getId();
+                        } else {
+                            WorkItem item = new WorkItem();
+                            item.setId(SnowflakeIdGenerator.nextId());
+                            item.setTenantId(tenantId);
+                            item.setTitle(truncate(title, 120));
+                            item.setDescription(truncate(stringValue(actionItem.get("description")), 2000));
+                            item.setStatus("TODO");
+                            String priority = stringValue(actionItem.get("priority")).toUpperCase(Locale.ROOT);
+                            item.setPriority(PRIORITIES.contains(priority) ? priority : "MEDIUM");
+                            item.setOwnerId(ownerId);
+                            item.setOwnerName(ownerName);
+                            item.setCreatorId(requestedBy);
+                            item.setCreatorName(truncate(creatorName, 64));
+                            item.setDueTime(parseTime(actionItem.get("dueTime")));
+                            item.setSourceType("MEETING_MINUTES");
+                            item.setSourceId(meetingId);
+                            item.setExternalTaskId("");
+                            item.setSyncStatus("NOT_SYNCED");
+                            item.setCompletedAt(null);
+                            item.setVersion(0);
+                            item.setCreatedAt(now);
+                            item.setUpdatedAt(now);
+                            item.setDeletedAt(null);
+                            workItemMapper.insertWorkItem(item);
+                            workItemId = item.getId();
+                        }
+                        Map<String, Object> row = new LinkedHashMap<>();
+                        row.put("workItemId", String.valueOf(workItemId));
+                        row.put("title", title);
+                        row.put("ownerName", ownerName);
+                        row.put("existing", alreadyExists);
+                        createdWorkItems.add(row);
+                    } catch (Exception e) {
+                        failures.add(failure("work-item:" + title, errorCode(e), errorMessage(e)));
                     }
-                    Map<String, Object> row = new LinkedHashMap<>();
-                    row.put("workItemId", String.valueOf(workItemId));
-                    row.put("title", title);
-                    row.put("existing", alreadyExists);
-                    createdWorkItems.add(row);
-                } catch (Exception e) {
-                    failures.add(failure("work-item:" + title, errorCode(e), errorMessage(e)));
                 }
             }
         }
@@ -673,12 +696,14 @@ public class ConfirmationExecutionServiceImpl implements ConfirmationExecutionSe
         return ExecutionOutcome.ok(result);
     }
 
-    private WorkItem findExistingMinutesWorkItem(long tenantId, long meetingId, String title) {
+    private WorkItem findExistingMinutesWorkItem(long tenantId, long meetingId, String title, Long ownerId) {
         List<WorkItem> existing = workItemMapper.selectList(Wrappers.<WorkItem>lambdaQuery()
                 .eq(WorkItem::getTenantId, tenantId)
                 .eq(WorkItem::getSourceType, "MEETING_MINUTES")
                 .eq(WorkItem::getSourceId, meetingId)
                 .eq(WorkItem::getTitle, truncate(title, 120))
+                .eq(ownerId != null, WorkItem::getOwnerId, ownerId)
+                .isNull(ownerId == null, WorkItem::getOwnerId)
                 .last("LIMIT 1"));
         return existing == null || existing.isEmpty() ? null : existing.get(0);
     }

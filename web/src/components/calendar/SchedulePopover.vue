@@ -11,6 +11,7 @@ import {
   gmtToLocalInfo,
   gmtToLocalInput,
   localInputToGmt,
+  parseGmt,
 } from '../../utils/date'
 import {
   attendeeStatusLabel,
@@ -99,8 +100,29 @@ const hasDescription = computed(() => !!detail.value && Object.prototype.hasOwnP
 const relatedMeetingId = computed(() => String(detail.value?.relatedMeetingId || ''))
 const attendees = computed<any[]>(() => (Array.isArray(detail.value?.attendees) ? detail.value.attendees : []))
 
-const statusLabel = computed(() => (status.value === 'CANCELLED' ? t('labels.workCancelled') : t('cal.statusActive')))
-const statusClass = computed(() => (status.value === 'CANCELLED' ? 'tag-gray' : 'tag-green'))
+/** 已过结束时间的有效日程展示为已完成 */
+const completed = computed(() => {
+  if (status.value === 'CANCELLED') return false
+  const end = parseGmt(current.value.endTime)
+  return !!end && end.getTime() < Date.now()
+})
+
+/** 未确认（尚未回复）的参会人姓名，用于详情展示 xxx 成员未确认 */
+const unconfirmedNames = computed(() =>
+  attendees.value
+    .filter((a: any) => {
+      const st = String(a?.status || '').trim().toUpperCase()
+      return !st || (st !== 'ACCEPTED' && st !== 'DECLINED')
+    })
+    .map((a: any) => String(a?.name || a?.userId || '').trim())
+    .filter(Boolean),
+)
+
+const statusLabel = computed(() => {
+  if (status.value === 'CANCELLED') return t('labels.workCancelled')
+  return completed.value ? t('cal.statusCompleted') : t('cal.statusActive')
+})
+const statusClass = computed(() => (status.value === 'CANCELLED' || completed.value ? 'tag-gray' : 'tag-green'))
 
 const timeText = computed(() => {
   const s = gmtToLocalInfo(current.value.startTime)
@@ -324,6 +346,9 @@ function viewMeeting() {
                 </span>
               </div>
               <div class="pop-sub">{{ t('cal.attendeeCount', { count: attendeeCount }) }}</div>
+              <div v-if="unconfirmedNames.length" class="pop-sub pop-unconfirmed">
+                {{ t('cal.unconfirmedMembers', { names: unconfirmedNames.join('、') }) }}
+              </div>
             </template>
             <template v-else>{{ t('cal.attendeeCount', { count: attendeeCount }) }}<template v-if="!detail">{{ t('cal.attendeesHint') }}</template></template>
           </div>

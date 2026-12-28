@@ -25,4 +25,6 @@ public class CalendarScheduleItemVO {
     private Integer attendeeCount = 0;
     /** 当前用户作为参会人的回复状态：INVITED（待确认）/ ACCEPTED / DECLINED；非参会人为空 */
     private String inviteStatus = "";
+    /** 尚未回复（未确认）的受邀人数：不含已接受/已拒绝 */
+    private Integer unconfirmedCount = 0;
 }
