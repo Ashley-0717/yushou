@@ -634,12 +634,31 @@ public class ConfirmationExecutionServiceImpl implements ConfirmationExecutionSe
                 for (int oi = 0; oi < ownerIds.size(); oi++) {
                     Long ownerId = parseLong(ownerIds.get(oi));
                     String ownerName = truncate(ownerNames.get(oi), 64);
+                    // 旧纪要/手填姓名可能只有姓名没有 userId：按姓名唯一匹配同租户平台用户后补绑责任人
+                    if (ownerId == null && StringUtils.hasText(ownerName)) {
+                        Long resolvedId = resolveOwnerByName(String.valueOf(tenantId), ownerName);
+                        if (resolvedId != null) {
+                            ownerId = resolvedId;
+                            ownerName = truncate(resolveUserName(tenantId, resolvedId), 64);
+                        }
+                    }
                     try {
                         WorkItem existing = findExistingMinutesWorkItem(tenantId, meetingId, title, ownerId);
                         long workItemId;
                         boolean alreadyExists = existing != null;
                         if (alreadyExists) {
                             workItemId = existing.getId();
+                            // 历史无责任人/责任人变更的待办需同步更新，避免旧记录挡住新责任人
+                            if (ownerId != null && !ownerId.equals(existing.getOwnerId())) {
+                                WorkItem patch = new WorkItem();
+                                patch.setId(existing.getId());
+                                patch.setOwnerId(ownerId);
+                                patch.setOwnerName(ownerName);
+                                patch.setUpdatedAt(now);
+                                workItemMapper.updateById(patch);
+                                existing.setOwnerId(ownerId);
+                                existing.setOwnerName(ownerName);
+                            }
                         } else {
                             WorkItem item = new WorkItem();
                             item.setId(SnowflakeIdGenerator.nextId());
@@ -706,6 +725,27 @@ public class ConfirmationExecutionServiceImpl implements ConfirmationExecutionSe
                 .isNull(ownerId == null, WorkItem::getOwnerId)
                 .last("LIMIT 1"));
         return existing == null || existing.isEmpty() ? null : existing.get(0);
+    }
+
+    /** 按姓名解析同租户唯一 ACTIVE 用户，用于手填姓名/旧纪要待办补绑责任人 */
+    private Long resolveOwnerByName(String tenantIdText, String ownerName) {
+        if (!StringUtils.hasText(ownerName)) {
+            return null;
+        }
+        try {
+            List<UserDirectoryPort.UserMatch> matches = userDirectoryPort.resolveByTokens(
+                    tenantIdText, List.of(ownerName.trim()));
+            if (matches == null || matches.isEmpty()) {
+                return null;
+            }
+            UserDirectoryPort.UserMatch match = matches.get(0);
+            if (match.status() == UserDirectoryPort.MatchStatus.MATCHED && match.user() != null) {
+                return parseLong(match.user().userId());
+            }
+        } catch (Exception e) {
+            log.warn("resolve minutes owner by name failed, name={}", ownerName, e);
+        }
+        return null;
     }
 
     // ================================================================== 任务联动

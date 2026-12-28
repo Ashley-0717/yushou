@@ -497,6 +497,73 @@ class ConfirmationExecutionServiceImplTest {
         assertThat(captor.getAllValues()).extracting(WorkItem::getOwnerId).containsExactly(3001L, 3002L);
     }
 
+    @Test
+    void minutesDistribute_fillsOwnerOnExistingUnassignedWorkItem() {
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("meetingId", "6001");
+        payload.put("minutesId", "6101");
+        payload.put("minutesVersion", 2);
+        payload.put("actionItems", List.of(Map.of("title", "输出需求清单",
+                "ownerId", "3001", "ownerName", "张三", "priority", "HIGH")));
+        payload.put("createWorkItems", true);
+        confirmation("MINUTES_DISTRIBUTE", payload);
+
+        MeetingMinute minute = new MeetingMinute();
+        minute.setId(6101L);
+        minute.setTenantId(TENANT_ID);
+        minute.setVersion(2);
+        when(minuteMapper.selectMinuteById(TENANT_ID, 6101L)).thenReturn(minute);
+        WorkItem legacy = new WorkItem();
+        legacy.setId(6201L);
+        legacy.setTitle("输出需求清单");
+        legacy.setOwnerId(null);
+        legacy.setOwnerName("");
+        when(workItemMapper.selectList(any())).thenReturn(new ArrayList<>(List.of(legacy)));
+
+        service.executeAsync(CONFIRMATION_ID, TENANT_ID, null);
+        runAndCaptureResult("EXECUTED");
+
+        verify(workItemMapper, never()).insertWorkItem(any());
+        ArgumentCaptor<WorkItem> patch = ArgumentCaptor.forClass(WorkItem.class);
+        verify(workItemMapper).updateById(patch.capture());
+        assertThat(patch.getValue().getId()).isEqualTo(6201L);
+        assertThat(patch.getValue().getOwnerId()).isEqualTo(3001L);
+        assertThat(patch.getValue().getOwnerName()).isEqualTo("张三");
+    }
+
+    @Test
+    void minutesDistribute_resolvesOwnerByNameWhenIdMissing() {
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("meetingId", "6001");
+        payload.put("minutesId", "6101");
+        payload.put("minutesVersion", 2);
+        payload.put("actionItems", List.of(Map.of("title", "输出需求清单",
+                "ownerName", "张三", "priority", "HIGH")));
+        payload.put("createWorkItems", true);
+        confirmation("MINUTES_DISTRIBUTE", payload);
+
+        MeetingMinute minute = new MeetingMinute();
+        minute.setId(6101L);
+        minute.setTenantId(TENANT_ID);
+        minute.setVersion(2);
+        when(minuteMapper.selectMinuteById(TENANT_ID, 6101L)).thenReturn(minute);
+        when(workItemMapper.selectList(any())).thenReturn(new ArrayList<>());
+        UserDirectoryPort.UserInfo user = new UserDirectoryPort.UserInfo(
+                "3001", String.valueOf(TENANT_ID), "张三", "", "D1", "ACTIVE");
+        when(userDirectoryPort.resolveByTokens(eq(String.valueOf(TENANT_ID)), any()))
+                .thenReturn(List.of(UserDirectoryPort.UserMatch.matched("张三", user)));
+        when(userDirectoryPort.findById(String.valueOf(TENANT_ID), "3001"))
+                .thenReturn(Optional.of(user));
+
+        service.executeAsync(CONFIRMATION_ID, TENANT_ID, null);
+        runAndCaptureResult("EXECUTED");
+
+        ArgumentCaptor<WorkItem> captor = ArgumentCaptor.forClass(WorkItem.class);
+        verify(workItemMapper).insertWorkItem(captor.capture());
+        assertThat(captor.getValue().getOwnerId()).isEqualTo(3001L);
+        assertThat(captor.getValue().getOwnerName()).isEqualTo("张三");
+    }
+
     // ===================== 日程邀请：飞书 open_id 映射 + 平台待确认邀请 =====================
 
     private UserIdentity feishuIdentity(long userId, String openId) {
