@@ -47,6 +47,16 @@ async function switchLocale(next: Locale) {
 
 const notifOpen = ref(false)
 const notifications = ref<any[]>([])
+let notifTimer: ReturnType<typeof setInterval> | null = null
+
+const MESSAGE_TYPE_LABELS: Record<string, string> = {
+  TASK_PROGRESS: '任务进度',
+  CONFIRM_REQUIRED: '待我确认',
+  TASK_SUCCEEDED: '任务完成',
+  TASK_FAILED: '任务失败',
+  REMINDER: '日程提醒',
+  SYSTEM: '系统通知',
+}
 
 function isActive(path: string) {
   return route.path === path
@@ -78,12 +88,16 @@ async function initUser() {
 async function loadNotifications() {
   try {
     const d = await api.get('/messages', { pageSize: 20 })
-    notifications.value = (d?.list || []).map((n: any) => ({
-      tag: n.messageType || t('shell.fallbackNotif'),
-      tagClass: n.readStatus === 'UNREAD' ? 'tag-orange' : 'tag-gray',
-      title: n.title || n.content || t('shell.fallbackNotif'),
-      meta: `${n.bizType || t('shell.system')} · ${n.createdAt || ''}`,
-    }))
+    notifications.value = (d?.list || []).map((n: any) => {
+      const type = String(n.messageType || '')
+      return {
+        tag: MESSAGE_TYPE_LABELS[type] || type || t('shell.fallbackNotif'),
+        tagClass: n.readStatus === 'UNREAD' ? 'tag-orange' : 'tag-gray',
+        title: n.title || n.content || t('shell.fallbackNotif'),
+        meta: `${n.content || n.bizType || t('shell.system')} · ${n.createdAt || ''}`,
+        clickPath: type === 'REMINDER' && n.bizType === 'SCHEDULE' ? '/calendar' : '',
+      }
+    })
   } catch {
     notifications.value = []
   }
@@ -105,6 +119,12 @@ function toggleNotif() {
   if (notifOpen.value) void loadNotifications()
 }
 
+function onNotifClick(n: any) {
+  if (!n?.clickPath) return
+  notifOpen.value = false
+  router.push(n.clickPath)
+}
+
 function closePanels() {
   notifOpen.value = false
 }
@@ -112,8 +132,15 @@ function closePanels() {
 onMounted(() => {
   document.addEventListener('click', closePanels)
   void initUser()
+  // 定时刷新消息通知，日程提醒等新消息无需刷新页面即可出现
+  notifTimer = setInterval(() => {
+    if (localStorage.getItem('yushou_token')) void loadNotifications()
+  }, 30000)
 })
-onBeforeUnmount(() => document.removeEventListener('click', closePanels))
+onBeforeUnmount(() => {
+  document.removeEventListener('click', closePanels)
+  if (notifTimer) clearInterval(notifTimer)
+})
 </script>
 
 <template>
@@ -200,7 +227,14 @@ onBeforeUnmount(() => document.removeEventListener('click', closePanels))
           </div>
           <div class="notif-list">
             <div v-if="!notifications.length" class="empty-hint" style="padding: 20px 16px">{{ t('shell.noNotifications') }}</div>
-            <div v-for="(n, i) in notifications" :key="i" class="todo-item" style="padding: 10px 16px">
+            <div
+              v-for="(n, i) in notifications"
+              :key="i"
+              class="todo-item"
+              style="padding: 10px 16px"
+              :style="n.clickPath ? 'cursor: pointer' : ''"
+              @click="onNotifClick(n)"
+            >
               <span class="tag" :class="n.tagClass">{{ n.tag }}</span>
               <div>
                 <div class="todo-title">{{ n.title }}</div>

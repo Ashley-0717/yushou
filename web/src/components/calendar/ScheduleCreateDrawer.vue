@@ -40,6 +40,9 @@ const draft = reactive({
   description: '',
   location: '',
   roomId: '',
+  /** 提前提醒：默认 10 分钟，可选 15 / 20，或选“自定义”手填分钟数 */
+  reminderChoice: '10',
+  reminderCustom: '',
 })
 /** 会议位置下拉选项（来自 meeting_room 字典） */
 const roomOptions = ref<RoomOption[]>([])
@@ -96,8 +99,36 @@ function applyDraft(d: any) {
     matchedFlag: Boolean(a?.matchedFlag),
     ambiguous: Boolean(a?.ambiguous),
   }))
+  const reminderList: number[] = Array.isArray(d?.reminderMinutes)
+    ? d.reminderMinutes.filter((v: any) => Number.isInteger(v) && v >= 0 && v <= 1440)
+    : []
+  // 解析未包含提醒时保留当前选择（新建默认 10 分钟）
+  if (reminderList.length) setReminderFromMinutes(reminderList[0])
   peopleKeyword.value = ''
   peopleCandidates.value = []
+}
+
+/** 将提醒分钟数回显到“提前提醒”下拉/自定义输入 */
+function setReminderFromMinutes(minutes: number) {
+  if (minutes === 10 || minutes === 15 || minutes === 20) {
+    draft.reminderChoice = String(minutes)
+    draft.reminderCustom = ''
+  } else {
+    draft.reminderChoice = 'custom'
+    draft.reminderCustom = String(minutes)
+  }
+}
+
+/** 读取当前表单的提前提醒分钟数（0~1440 整数），非法返回 null */
+function currentReminderMinutes(): number | null {
+  if (draft.reminderChoice === 'custom') {
+    const raw = String(draft.reminderCustom ?? '').trim()
+    if (!/^\d{1,4}$/.test(raw)) return null
+    const n = Number(raw)
+    return n >= 0 && n <= 1440 ? n : null
+  }
+  const n = Number(draft.reminderChoice)
+  return Number.isInteger(n) && n >= 0 && n <= 1440 ? n : null
 }
 
 function matchedAttendeeIds(): string[] {
@@ -135,6 +166,8 @@ async function createFromForm() {
   if (draftId.value) return forceCreate()
   if (!draft.title.trim()) return toast('请输入日程标题')
   if (!draft.date || !draft.start || !draft.end) return toast('请填写完整的日期与起止时间')
+  const reminderMinutes = currentReminderMinutes()
+  if (reminderMinutes === null) return toast('提前提醒请填写 0～1440 之间的整数（分钟）')
   const startTime = localToGmt(draft.date, draft.start)
   const endTime = localToGmt(draft.date, draft.end)
   if (!startTime || !endTime || endTime <= startTime) {
@@ -152,6 +185,7 @@ async function createFromForm() {
         description: draft.description,
         location: draft.location.trim(),
         roomId: draft.roomId || '',
+        reminderMinutes: [reminderMinutes],
         attendeeUserIds: matchedAttendeeIds(),
         timeZone: browserTimeZone(),
       },
@@ -175,6 +209,8 @@ async function createFromForm() {
 /** 由草稿编辑表单构造 PUT 请求体：标题 / 时间（GMT）/ 已匹配参与人 / 优先级 / 描述 / 地点 */
 function buildDraftPayload(): Record<string, any> | null {
   if (!draft.date || !draft.start || !draft.end) return null
+  const reminderMinutes = currentReminderMinutes()
+  if (reminderMinutes === null) return null
   const startTime = localToGmt(draft.date, draft.start)
   const endTime = localToGmt(draft.date, draft.end)
   if (!startTime || !endTime || endTime <= startTime) return null
@@ -188,6 +224,7 @@ function buildDraftPayload(): Record<string, any> | null {
     description: draft.description,
     location: draft.location,
     roomId: draft.roomId || '',
+    reminderMinutes: [reminderMinutes],
   }
 }
 
@@ -199,7 +236,11 @@ async function saveDraft(silent = false): Promise<boolean> {
   }
   const payload = buildDraftPayload()
   if (!payload) {
-    toast('请填写完整的日期与起止时间（结束时间需晚于开始时间）')
+    if (currentReminderMinutes() === null) {
+      toast('提前提醒请填写 0～1440 之间的整数（分钟）')
+    } else {
+      toast('请填写完整的日期与起止时间（结束时间需晚于开始时间）')
+    }
     return false
   }
   try {
@@ -403,6 +444,26 @@ onBeforeUnmount(() => {
             <option value="">不指定</option>
             <option v-for="r in roomOptions" :key="r.roomId" :value="r.roomId">{{ r.name }}</option>
           </select>
+        </div>
+        <div class="form-item" style="margin-bottom: 10px">
+          <label>提前提醒</label>
+          <div style="display: flex; gap: 8px; align-items: center">
+            <select v-model="draft.reminderChoice" style="flex: 1">
+              <option value="10">提前 10 分钟</option>
+              <option value="15">提前 15 分钟</option>
+              <option value="20">提前 20 分钟</option>
+              <option value="custom">自定义</option>
+            </select>
+            <input
+              v-if="draft.reminderChoice === 'custom'"
+              v-model="draft.reminderCustom"
+              type="number"
+              min="0"
+              max="1440"
+              placeholder="分钟数"
+              style="width: 110px"
+            />
+          </div>
         </div>
         <div class="form-item" style="margin-bottom: 10px">
           <label>描述 / 备注（可选）</label>
