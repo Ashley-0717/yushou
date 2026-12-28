@@ -12,7 +12,6 @@ const { user, userName, canManageUsers, loadMe } = useUser()
 
 const mainMenus = [
   { path: '/', ico: '🏠', label: '工作台' },
-  { path: '/chat', ico: '💬', label: '对话任务' },
   { path: '/tasks', ico: '📋', label: '任务中心' },
 ]
 
