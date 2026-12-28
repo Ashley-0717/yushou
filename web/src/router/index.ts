@@ -86,6 +86,12 @@ const router = createRouter({
           meta: { title: '会议纪要' },
         },
         {
+          path: 'knowledge',
+          name: 'knowledge',
+          component: () => import('../views/KnowledgeBaseView.vue'),
+          meta: { title: '知识库管理' },
+        },
+        {
           path: 'kb',
           name: 'kb',
           component: () => import('../views/KbView.vue'),
