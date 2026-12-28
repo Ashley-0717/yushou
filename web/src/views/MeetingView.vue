@@ -144,21 +144,79 @@ const keyPoints = computed(() =>
 const minutesLoaded = ref(false)
 const savingMinutes = ref(false)
 
-const recipientIds = computed(() => {
-  const ids = participants.value
-    .filter((p: any) => p && p.userId)
-    .map((p: any) => String(p.userId))
-  if (ids.length) return ids
-  return currentUserId.value ? [currentUserId.value] : []
-})
+const recipientIds = computed(() => selectedRecipients.value.map((r) => r.userId))
 
-const recipientNames = computed(() => {
-  const names = participants.value
+interface Recipient {
+  userId: string
+  name: string
+  email: string
+}
+const selectedRecipients = ref<Recipient[]>([])
+const peopleKeyword = ref('')
+const peopleCandidates = ref<Recipient[]>([])
+const searchingPeople = ref(false)
+let peopleTimer: ReturnType<typeof setTimeout> | null = null
+
+/** 默认接收人：会议参与人；没有参与人时默认当前登录用户（可继续搜索添加/删除） */
+function setDefaultRecipients() {
+  const fromParticipants: Recipient[] = participants.value
     .filter((p: any) => p && p.userId)
-    .map((p: any) => p.name || p.userId)
-  if (names.length) return names
-  return currentUserName.value ? [currentUserName.value] : []
-})
+    .map((p: any) => ({
+      userId: String(p.userId),
+      name: String(p.name || p.userName || p.email || p.userId),
+      email: String(p.email || ''),
+    }))
+  if (fromParticipants.length) {
+    selectedRecipients.value = fromParticipants
+    return
+  }
+  selectedRecipients.value = currentUserId.value
+    ? [{ userId: currentUserId.value, name: currentUserName.value || currentUserId.value, email: '' }]
+    : []
+}
+
+function onPeopleInput() {
+  if (peopleTimer) clearTimeout(peopleTimer)
+  peopleTimer = setTimeout(() => {
+    void searchPeople()
+  }, 300)
+}
+
+async function searchPeople() {
+  const kw = peopleKeyword.value.trim()
+  if (!kw) {
+    peopleCandidates.value = []
+    return
+  }
+  searchingPeople.value = true
+  try {
+    const list = await api.get('/directory/users', { keyword: kw, size: 10 })
+    peopleCandidates.value = (Array.isArray(list) ? list : []).map((u: any) => ({
+      userId: String(u?.userId || ''),
+      name: String(u?.name || u?.email || ''),
+      email: String(u?.email || ''),
+    })).filter((u: Recipient) => u.userId)
+  } catch {
+    peopleCandidates.value = []
+  } finally {
+    searchingPeople.value = false
+  }
+}
+
+function addRecipient(u: Recipient) {
+  if (!u.userId) return
+  if (selectedRecipients.value.some((r) => r.userId === u.userId)) {
+    return toast(t('mt.recipientExists'))
+  }
+  if (selectedRecipients.value.length >= 50) return toast(t('cal.maxAttendees'))
+  selectedRecipients.value.push({ userId: u.userId, name: u.name || u.email || u.userId, email: u.email || '' })
+  peopleKeyword.value = ''
+  peopleCandidates.value = []
+}
+
+function removeRecipient(index: number) {
+  selectedRecipients.value.splice(index, 1)
+}
 
 /** 转写完成才可生成纪要（BUG-R17-001：无转写时禁用按钮，避免无效 409） */
 const canGenerateMinutes = computed(() => transcript.value?.status === 'COMPLETED')
@@ -311,6 +369,7 @@ async function loadDetail(id?: string) {
     summaryText.value = ''
     keyPointsText.value = ''
     todos.value = []
+    setDefaultRecipients()
     toast(t('mt.detailLoaded', { title: d.title || target }))
     await loadTranscript()
   } catch {
@@ -600,6 +659,7 @@ async function loadVersions() {
 /** 分发纪要（生成确认单，到日程管理「待我确认」确认） */
 async function confirmSend() {
   if (!meetingId.value) return toast(t('mt.createOrSelect'))
+  if (!selectedRecipients.value.length) return toast(t('mt.chooseRecipient'))
   if (!currentUserId.value) await loadCurrentUser()
   await loadMinutes()
   if (!minutes.value?.version) return toast(t('mt.noMinutesToSend'))
@@ -628,6 +688,7 @@ async function loadCurrentUser() {
     const d = await api.get('/auth/me')
     currentUserId.value = String(d?.user?.userId || '')
     currentUserName.value = String(d?.user?.name || '')
+    if (!selectedRecipients.value.length) setDefaultRecipients()
   } catch {
     /* 错误提示由请求拦截器统一给出 */
   }
@@ -672,6 +733,7 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onGuideKey)
+  if (peopleTimer) clearTimeout(peopleTimer)
   stopTranscriptPolling()
   stopMinutesPolling()
 })
@@ -903,10 +965,39 @@ onBeforeUnmount(() => {
         </div>
         <div style="margin: 16px 0">
           <label style="font-size:calc(12.5px * var(--fs, 1)); color: var(--text-2)">{{ t('mt.recipients') }}</label>
-          <div style="display: flex; gap: 8px; margin-top: 8px; flex-wrap: wrap; align-items: center">
-            <span v-for="p in recipientNames" :key="p" class="tag tag-blue">{{ p }}</span>
-            <span v-if="!recipientNames.length" style="font-size:calc(12.5px * var(--fs, 1)); color: var(--text-3)">{{ t('mt.noRecipients') }}</span>
+          <div v-if="selectedRecipients.length" class="attendee-list" style="margin-top: 8px">
+            <span
+              v-for="(r, i) in selectedRecipients"
+              :key="r.userId"
+              class="tag tag-blue"
+              :title="r.email || r.name"
+            >
+              {{ r.name || r.userId }}
+              <span v-if="canManage" class="chip-x" @click="removeRecipient(i)">✕</span>
+            </span>
           </div>
+          <div v-else style="font-size:calc(12.5px * var(--fs, 1)); color: var(--text-3); margin-top: 8px">{{ t('mt.noRecipients') }}</div>
+          <template v-if="canManage">
+            <div style="display: flex; gap: 6px; margin-top: 8px">
+              <input
+                v-model="peopleKeyword"
+                :placeholder="t('mt.recipientSearchPh')"
+                style="flex: 1"
+                @input="onPeopleInput"
+                @keyup.enter="searchPeople"
+              />
+              <button type="button" class="btn btn-ghost btn-sm" :disabled="searchingPeople" @click="searchPeople">
+                {{ searchingPeople ? t('common.searching') : t('common.search') }}
+              </button>
+            </div>
+            <div v-if="peopleCandidates.length" class="people-candidates card">
+              <div v-for="u in peopleCandidates" :key="u.userId" class="people-candidate" @click="addRecipient(u)">
+                <span>{{ u.name || u.email }} <span style="color: var(--text-3)">{{ u.email }}</span></span>
+                <span style="color: var(--primary)">＋</span>
+              </div>
+            </div>
+            <div class="field-hint">{{ t('mt.recipientsHint') }}</div>
+          </template>
         </div>
         <div class="form-row">
           <div class="form-item">
