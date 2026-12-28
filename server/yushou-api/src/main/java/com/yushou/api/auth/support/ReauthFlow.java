@@ -1,6 +1,7 @@
 package com.yushou.api.auth.support;
 
 import java.time.Duration;
+import java.util.UUID;
 
 /**
  * 5.5 二次验证「飞书弹窗授权」流程的 Redis state 约定。
@@ -12,8 +13,20 @@ public final class ReauthFlow {
 
     public static final String STATE_PREFIX = "feishu:reauth:state:";
     public static final Duration STATE_TTL = Duration.ofMinutes(5);
+    /** 二次验证 state 标记前缀：与登录 state（纯 UUID）区分，回调里即使 state 已过期也能识别为二次验证流程 */
+    public static final String STATE_MARK = "reauth-";
 
     private ReauthFlow() {
+    }
+
+    /** 生成带二次验证标记的一次性 state。 */
+    public static String newState() {
+        return STATE_MARK + UUID.randomUUID().toString().replace("-", "");
+    }
+
+    /** state 是否属于二次验证流程（按标记前缀判断，不依赖 Redis 记录是否仍在）。 */
+    public static boolean isReauthState(String state) {
+        return state != null && state.startsWith(STATE_MARK);
     }
 
     public static String encode(long tenantId, long userId) {

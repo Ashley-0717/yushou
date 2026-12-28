@@ -157,6 +157,55 @@ class FeishuAuthControllerTest {
     }
 
     @Test
+    void reauthDeniedErrorRedirectsToReauthCallbackNotLogin() throws Exception {
+        // 弹窗授权点「拒绝」：state 带二次验证标记 → 必须回 /reauth/callback#reauth_error，不能走 login_error
+        String location = mockMvc.perform(get("/api/auth/feishu/callback")
+                        .param("error", "access_denied").param("state", "reauth-abcdef"))
+                .andExpect(status().isFound())
+                .andReturn().getResponse().getHeader("Location");
+        assertThat(location).startsWith("https://yushou.yanlei.fun/reauth/callback#reauth_error=");
+        assertThat(URLDecoder.decode(location, StandardCharsets.UTF_8))
+                .contains("飞书授权被拒绝: access_denied")
+                .doesNotContain("login_error");
+        verify(authService, never()).login(any());
+    }
+
+    @Test
+    void legacyUnmarkedReauthStateDeniedAlsoRedirectsToReauthCallback() throws Exception {
+        // 上线窗口内未带标记的旧二次验证 state（Redis 仍有记录）：同样回 reauth_error
+        String location = mockMvc.perform(get("/api/auth/feishu/callback")
+                        .param("error", "access_denied").param("state", "reauth-state"))
+                .andExpect(status().isFound())
+                .andReturn().getResponse().getHeader("Location");
+        assertThat(location).startsWith("https://yushou.yanlei.fun/reauth/callback#reauth_error=");
+        verify(authService, never()).login(any());
+    }
+
+    @Test
+    void loginDeniedStillRedirectsToLoginError() throws Exception {
+        // 普通登录授权被拒绝：仍走 /?login_error
+        String location = mockMvc.perform(get("/api/auth/feishu/callback")
+                        .param("error", "access_denied").param("state", "valid-state"))
+                .andExpect(status().isFound())
+                .andReturn().getResponse().getHeader("Location");
+        assertThat(location).contains("login_error=").doesNotContain("reauth/callback");
+        verify(authService, never()).login(any());
+    }
+
+    @Test
+    void expiredReauthStateRedirectsToReauthCallback() throws Exception {
+        // 二次验证 state 超过 5 分钟过期：按标记仍回 /reauth/callback#reauth_error（提示过期）
+        String location = mockMvc.perform(get("/api/auth/feishu/callback")
+                        .param("code", "reauth-code").param("state", "reauth-expired"))
+                .andExpect(status().isFound())
+                .andReturn().getResponse().getHeader("Location");
+        assertThat(location).startsWith("https://yushou.yanlei.fun/reauth/callback#reauth_error=");
+        assertThat(URLDecoder.decode(location, StandardCharsets.UTF_8)).contains("过期");
+        verify(authService, never()).login(any());
+        verify(authService, never()).confirmFeishuReauth(anyLong(), anyLong(), any());
+    }
+
+    @Test
     void loginFailureRedirectsWithChineseUserTip() throws Exception {
         when(authService.login(any()))
                 .thenThrow(new BizException(ErrorCode.SESSION_EXPIRED,

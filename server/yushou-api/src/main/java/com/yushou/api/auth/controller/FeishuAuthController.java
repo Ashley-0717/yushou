@@ -73,16 +73,27 @@ public class FeishuAuthController {
     public ResponseEntity<Void> callback(@RequestParam(required = false) String code,
                                          @RequestParam(required = false) String state,
                                          @RequestParam(required = false) String error) {
+        // 二次验证（5.5 弹窗授权）与登录共用同一回调地址：state 带 ReauthFlow.STATE_MARK 标记，
+        // 同时兼容上线窗口内未带标记但 Redis 仍有 reauth 记录的旧 state，互不串用
+        boolean reauth = ReauthFlow.isReauthState(state);
         if (error != null) {
+            // 用户拒绝授权 / 飞书返回错误：二次验证流程必须回 /reauth/callback#reauth_error，
+            // 不能落到 /?login_error（否则前端会按登录失败处理并清空现有登录态，BUG-R2-001）
+            if (reauth || consumeReauthState(state) != null) {
+                return redirectReauthError("飞书授权被拒绝: " + error);
+            }
             return redirectError("飞书授权被拒绝: " + error);
         }
         if (code == null || state == null) {
-            return redirectError("缺少授权码或 state");
+            return reauth ? redirectReauthError("缺少授权码或 state") : redirectError("缺少授权码或 state");
         }
-        // 二次验证（5.5 弹窗授权）与登录共用同一回调地址，靠独立 state 前缀区分，互不串用
-        String reauthSaved = redisTemplate.opsForValue().getAndDelete(ReauthFlow.STATE_PREFIX + state);
+        String reauthSaved = consumeReauthState(state);
         if (reauthSaved != null) {
             return completeReauth(code, state, reauthSaved);
+        }
+        if (reauth) {
+            // state 已过期 / 不存在，但按标记仍属二次验证流程
+            return redirectReauthError("二次验证 state 校验失败或已过期，请重新发起二次验证");
         }
         String saved = redisTemplate.opsForValue().getAndDelete(STATE_PREFIX + state);
         if (saved == null) {
@@ -138,6 +149,14 @@ public class FeishuAuthController {
             String tip = e.getUserTip() == null || e.getUserTip().isBlank() ? e.getMessage() : e.getUserTip();
             return redirectReauthError(tip);
         }
+    }
+
+    /** 消费二次验证 state（一次性）；无记录返回 null。 */
+    private String consumeReauthState(String state) {
+        if (state == null || state.isBlank()) {
+            return null;
+        }
+        return redisTemplate.opsForValue().getAndDelete(ReauthFlow.STATE_PREFIX + state);
     }
 
     private ResponseEntity<Void> redirectReauthError(String msg) {

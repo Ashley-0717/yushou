@@ -95,7 +95,7 @@ export function useReauth() {
           }
           finish(() => resolve(reauthState.token))
         } else {
-          finish(() => reject(new Error(data.error || '二次验证未通过')))
+          finish(() => reject(new Error(`二次验证失败：${data.error || '二次验证未通过'}`)))
         }
       }
       const closedTicker = window.setInterval(() => {

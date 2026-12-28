@@ -47,7 +47,6 @@ import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
-import java.util.UUID;
 
 /**
  * 第五章 认证与用户会话：5.1 登录、5.2 刷新、5.3 登出、5.4 当前用户、5.5 二次验证。
@@ -262,7 +261,7 @@ public class AuthServiceImpl implements AuthService {
         if (props.isMockEnabled()) {
             return new ReauthAuthorizeResponse(null, tokenService.issueReauthToken(userId), ttlSeconds);
         }
-        String state = UUID.randomUUID().toString().replace("-", "");
+        String state = ReauthFlow.newState();
         redisTemplate.opsForValue().set(ReauthFlow.STATE_PREFIX + state,
                 ReauthFlow.encode(tenantId, userId), ReauthFlow.STATE_TTL);
         log.info("feishu reauth authorize issued: tenantId={}, userId={}", tenantId, userId);

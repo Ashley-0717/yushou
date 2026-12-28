@@ -73,13 +73,13 @@ async function send() {
   await scrollBottom()
   try {
     if (!conversationId.value) {
-      const c = await api.post('/conversations', { title: text.slice(0, 30), primaryScene: 'KNOWLEDGE_QA' })
+      const c = await api.post('/conversations', { title: text.slice(0, 30), primaryScene: 'KNOWLEDGE_QA' }, true)
       conversationId.value = String(c?.conversationId || c?.id || '')
     }
     const d = await api.post(`/conversations/${conversationId.value}/messages`, {
       content: text,
       sceneHint: 'KNOWLEDGE_QA',
-    })
+    }, true)
     const assistantId = String(d?.assistantMessageId || '')
     lastMessageId.value = assistantId
     const answer = assistantId
@@ -103,7 +103,7 @@ async function feedback(type: string) {
     return
   }
   try {
-    await api.post(`/messages/${lastMessageId.value}/feedbacks`, { feedbackType: type })
+    await api.post(`/messages/${lastMessageId.value}/feedbacks`, { feedbackType: type }, true)
     toast('反馈已提交')
   } catch {
     /* 错误提示由请求拦截器统一给出 */

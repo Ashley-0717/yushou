@@ -51,10 +51,11 @@ const recipientNames = computed(() => {
   return currentUserName.value ? [currentUserName.value] : []
 })
 
-/** datetime-local（2026-12-23T14:00）→ 后端 LocalDateTime（2026-12-23T14:00:00） */
+/** datetime-local（2026-12-23T14:00）→ 后端契约 LocalDateTime 字符串（2026-12-23 14:00:00，空格分隔） */
 function toLdt(v: string) {
   if (!v) return ''
-  return v.length === 16 ? `${v}:00` : v
+  const s = v.length === 16 ? `${v}:00` : v
+  return s.replace('T', ' ')
 }
 function fmtMs(ms: number) {
   const total = Math.floor((ms || 0) / 1000)
