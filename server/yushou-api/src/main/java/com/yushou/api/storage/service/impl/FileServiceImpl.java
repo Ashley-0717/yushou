@@ -29,7 +29,6 @@ import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
-import java.time.Duration;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
@@ -194,11 +193,21 @@ public class FileServiceImpl implements FileService {
                     file.getTenantId(), principal.userId(), file.getId());
             return new DownloadUrlResponse(String.valueOf(file.getId()), maskedName, url, (int) ttlSeconds);
         }
-        String url = storageService.createDownloadUrl(file.getId(), file.getObjectKey(), file.getName(),
-                Duration.ofSeconds(ttlSeconds));
+        String url = createSignedDownloadUrl(file, file.getName());
         log.info("file download url issued: tenantId={}, userId={}, fileId={}",
                 file.getTenantId(), principal.userId(), file.getId());
         return new DownloadUrlResponse(String.valueOf(file.getId()), file.getName(), url, (int) ttlSeconds);
+    }
+
+    /** 统一经后端签名下载端点输出：MinIO 预签名地址指向内网/白名单 9000 端口，浏览器无法直接访问。 */
+    @Override
+    public String createSignedDownloadUrl(FileObject file, String fileName) {
+        long ttlSeconds = properties.getDownloadUrlTtlSeconds();
+        long expires = Instant.now().plusSeconds(ttlSeconds).getEpochSecond();
+        String signature = signContent(file.getId(), file.getObjectKey(), expires);
+        String encodedName = URLEncoder.encode(fileName == null ? "" : fileName, StandardCharsets.UTF_8);
+        return downloadBase() + "/api/files/" + file.getId() + "/content?expires=" + expires
+                + "&signature=" + signature + "&name=" + encodedName;
     }
 
     /** 校验脱敏下载链接签名并生成脱敏副本内容；链接由 14.3 签发，浏览器直接打开无需携带 JWT。 */
@@ -243,11 +252,12 @@ public class FileServiceImpl implements FileService {
                 + "&signature=" + signature + "&name=" + encodedName;
     }
 
-    /** 签名下载链接校验（本地存储签名或后台任务签名）；通过后交给 Controller 流式输出。 */
+    /** 签名下载链接校验（后端内容签名、旧本地存储签名或后台任务签名）；通过后交给 Controller 流式输出。 */
     @Override
     public FileObject verifySignedAccess(Long fileId, long expires, String signature) {
         FileObject file = requireFile(fileId);
-        boolean valid = storageService.verifyDownloadUrl(file.getId(), file.getObjectKey(), expires, signature)
+        boolean valid = verifyContent(file.getId(), file.getObjectKey(), expires, signature)
+                || storageService.verifyDownloadUrl(file.getId(), file.getObjectKey(), expires, signature)
                 || verifyTask(file.getId(), file.getObjectKey(), expires, signature);
         if (!valid) {
             throw BizException.dataForbidden("download link is invalid or expired");
@@ -279,23 +289,40 @@ public class FileServiceImpl implements FileService {
         }
     }
 
+    /** 浏览器/导出/文档下载公网签名：绑定 fileId + objectKey + 过期时间，所有存储适配器一致。 */
+    private String signContent(Long fileId, String objectKey, long expires) {
+        return sign("content", fileId, objectKey, expires);
+    }
+
+    private boolean verifyContent(Long fileId, String objectKey, long expires, String signature) {
+        return verify("content", fileId, objectKey, expires, signature);
+    }
+
     /** 后台任务（ASR 拉取录音）公网下载链接签名：绑定 fileId + objectKey + 过期时间。 */
     private String signTask(Long fileId, String objectKey, long expires) {
-        try {
-            Mac mac = Mac.getInstance("HmacSHA256");
-            mac.init(new SecretKeySpec(maskedSignKey, "HmacSHA256"));
-            String payload = "task:" + fileId + ":" + objectKey + ":" + expires;
-            return HexFormat.of().formatHex(mac.doFinal(payload.getBytes(StandardCharsets.UTF_8)));
-        } catch (Exception e) {
-            throw new IllegalStateException("failed to sign task download url", e);
-        }
+        return sign("task", fileId, objectKey, expires);
     }
 
     private boolean verifyTask(Long fileId, String objectKey, long expires, String signature) {
+        return verify("task", fileId, objectKey, expires, signature);
+    }
+
+    private String sign(String scope, Long fileId, String objectKey, long expires) {
+        try {
+            Mac mac = Mac.getInstance("HmacSHA256");
+            mac.init(new SecretKeySpec(maskedSignKey, "HmacSHA256"));
+            String payload = scope + ":" + fileId + ":" + objectKey + ":" + expires;
+            return HexFormat.of().formatHex(mac.doFinal(payload.getBytes(StandardCharsets.UTF_8)));
+        } catch (Exception e) {
+            throw new IllegalStateException("failed to sign download url", e);
+        }
+    }
+
+    private boolean verify(String scope, Long fileId, String objectKey, long expires, String signature) {
         if (expires < Instant.now().getEpochSecond() || signature == null || signature.isBlank()) {
             return false;
         }
-        String expected = signTask(fileId, objectKey, expires);
+        String expected = sign(scope, fileId, objectKey, expires);
         return MessageDigest.isEqual(expected.getBytes(StandardCharsets.UTF_8),
                 signature.getBytes(StandardCharsets.UTF_8));
     }

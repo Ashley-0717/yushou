@@ -5,6 +5,7 @@ import MultiSelectDropdown from '../components/MultiSelectDropdown.vue'
 import { api } from '../api/http'
 import { useReauth } from '../composables/useReauth'
 import { t } from '../i18n'
+import { triggerDownload } from '../utils/download'
 
 interface KbAcl {
   scope?: string
@@ -701,7 +702,7 @@ async function downloadDoc(fileId: string) {
       toast(t('doc.noDownloadUrl'))
       return
     }
-    window.open(url, '_blank', 'noopener')
+    triggerDownload(url)
   } catch {
     /* 错误提示由请求拦截器统一给出 */
   }

@@ -70,6 +70,20 @@ class JwtAuthFilterTest {
         }
     }
 
+    @RestController
+    @RequestMapping("/api/files")
+    static class SignedFileController {
+        @GetMapping("/{fileId}/content")
+        public ApiResponse<String> content() {
+            return ApiResponse.ok("content-ok");
+        }
+
+        @GetMapping("/{fileId}/masked_content")
+        public ApiResponse<String> maskedContent() {
+            return ApiResponse.ok("masked-ok");
+        }
+    }
+
     @BeforeEach
     void setUp() {
         jwtService = new JwtServiceImpl(SECRET, 1);
@@ -85,7 +99,8 @@ class JwtAuthFilterTest {
             when(providerHolder.getIfAvailable()).thenReturn(provider);
         }
         JwtAuthFilter jwtAuthFilter = new JwtAuthFilter(jwtService, authProperties, MAPPER);
-        mockMvc = MockMvcBuilders.standaloneSetup(new SecureController(), new PublicController())
+        mockMvc = MockMvcBuilders.standaloneSetup(new SecureController(), new PublicController(),
+                        new SignedFileController())
                 .setControllerAdvice(new GlobalExceptionHandler())
                 .addFilters(new TraceIdFilter(), jwtAuthFilter)
                 .addInterceptors(new AuthInterceptor(providerHolder))
@@ -133,6 +148,16 @@ class JwtAuthFilterTest {
                 .andExpect(jsonPath("$.errorCode").value("A0201"))
                 .andExpect(jsonPath("$.userTip").value("登录已过期，请重新登录。"))
                 .andExpect(jsonPath("$.traceId").isNotEmpty());
+    }
+
+    @Test
+    void signedFileDownloadEndpointsPassWithoutJwtWhenEnforced() throws Exception {
+        mockMvc.perform(get("/api/files/1/content").param("expires", "1").param("signature", "s"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.errorCode").value("00000"));
+        mockMvc.perform(get("/api/files/1/masked_content").param("expires", "1").param("signature", "s"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.errorCode").value("00000"));
     }
 
     @Test

@@ -93,7 +93,26 @@ class FileControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(content().contentTypeCompatibleWith(MediaType.TEXT_PLAIN))
                 .andExpect(content().string("hello"))
-                .andExpect(header().string("Content-Disposition", org.hamcrest.Matchers.containsString("notes.txt")));
+                .andExpect(header().string("Content-Disposition",
+                        org.hamcrest.Matchers.startsWith("attachment")))
+                .andExpect(header().string("Content-Disposition",
+                        org.hamcrest.Matchers.containsString("notes.txt")));
+    }
+
+    @Test
+    void maskedContentReturnsAttachmentForSensitiveDocument() throws Exception {
+        when(fileService.openMaskedDownload(1L, 9999999999L, "sig"))
+                .thenReturn(new com.yushou.api.storage.service.FileService.MaskedDownload(
+                        "产品评审会纪要-脱敏.txt", "text/plain;charset=UTF-8",
+                        "手机号 138****1234".getBytes(StandardCharsets.UTF_8)));
+
+        mockMvc.perform(get("/api/files/1/masked_content")
+                        .param("expires", "9999999999").param("signature", "sig"))
+                .andExpect(status().isOk())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.TEXT_PLAIN))
+                .andExpect(header().string("Content-Disposition",
+                        org.hamcrest.Matchers.startsWith("attachment")))
+                .andExpect(content().string("手机号 138****1234"));
     }
 
     @Test
