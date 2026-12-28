@@ -1039,59 +1039,80 @@ onMounted(() => {
     </div>
 
     <!-- 新建知识库弹窗：POST /api/knowledge_bases（需 kb:manage + Idempotency-Key） -->
-    <div v-if="showCreate" class="modal-mask" @click.self="showCreate = false">
-      <div class="card card-pad modal-card">
-        <div class="card-title" style="margin-bottom: 6px">{{ t('kbmanage.createTitle') }}</div>
-        <div class="empty-hint" style="margin-bottom: 14px; line-height: 1.7" v-html="t('kbmanage.createHintHtml')"></div>
-        <div class="form-item">
-          <label for="kb-name">{{ t('kbmanage.nameLabel') }} <span class="kb-required">*</span></label>
-          <input id="kb-name" v-model="form.name" maxlength="64" :placeholder="t('kbmanage.namePh')" />
-          <div class="kb-counter">{{ form.name.length }} / 64</div>
+    <div v-if="showCreate" class="modal-mask kb-modal-mask" role="dialog" aria-modal="true" @click.self="showCreate = false">
+      <div class="card modal-card kb-modal">
+        <div class="kb-modal-head">
+          <div class="kb-modal-title-row">
+            <div class="kb-modal-title">{{ t('kbmanage.createTitle') }}</div>
+            <button type="button" class="kb-modal-close" :aria-label="t('common.close')" @click="showCreate = false">×</button>
+          </div>
+          <div class="kb-modal-hint" v-html="t('kbmanage.createHintHtml')"></div>
         </div>
-        <div class="form-item">
-          <label for="kb-desc">{{ t('common.description') }}</label>
-          <textarea id="kb-desc" v-model="form.description" maxlength="500" rows="3" :placeholder="t('kbmanage.descPh')"></textarea>
-          <div class="kb-counter">{{ form.description.length }} / 500</div>
-        </div>
-        <div class="form-item">
-          <label for="kb-sens">{{ t('doc.sensitivity') }} <span class="kb-required">*</span></label>
-          <select id="kb-sens" v-model="form.sensitivityLevel">
-            <option value="L1">{{ t('doc.sensL1') }}</option>
-            <option value="L2">{{ t('doc.sensL2') }}</option>
-            <option value="L3">{{ t('doc.sensL3') }}</option>
-          </select>
-        </div>
-        <div class="form-item">
-          <label for="kb-scope">{{ t('kbmanage.aclLabel') }} <span class="kb-required">*</span></label>
-          <select id="kb-scope" v-model="form.scope">
-            <option value="ALL">{{ t('kbmanage.aclAll') }}</option>
-            <option value="DEPT">{{ t('kbmanage.aclDeptShort') }}</option>
-            <option value="ROLE">{{ t('kbmanage.aclRoleShort') }}</option>
-            <option value="USER">{{ t('kbmanage.aclUserShort') }}</option>
-          </select>
-        </div>
-        <div v-if="form.scope === 'DEPT'" class="form-item">
-          <label for="kb-dept">{{ t('kbmanage.deptIdLabel') }} <span class="kb-required">*</span></label>
-          <input id="kb-dept" v-model="form.deptIds" :placeholder="t('kbmanage.deptIdsPh')" />
-          <div class="kb-counter">{{ t('kbmanage.deptIdsHint') }}</div>
-        </div>
-        <div v-if="form.scope === 'ROLE'" class="form-item">
-          <label for="kb-role">{{ t('kbmanage.roleCodesLabel') }} <span class="kb-required">*</span></label>
-          <input id="kb-role" v-model="form.roleCodes" :placeholder="t('kbmanage.roleCodesPh')" />
-          <div class="kb-counter">{{ t('kbmanage.roleCodesHint') }}</div>
-        </div>
-        <div v-if="form.scope === 'USER'" class="form-item">
-          <label for="kb-user">{{ t('kbmanage.userIdsLabel') }} <span class="kb-required">*</span></label>
-          <input id="kb-user" v-model="form.userIds" :placeholder="t('kbmanage.userIdsPh')" />
-          <div class="kb-counter">{{ t('kbmanage.userIdsHint') }}</div>
-        </div>
-        <div class="form-item">
-          <label class="kb-check-label">
+        <div class="kb-modal-body">
+          <div class="form-item kb-field">
+            <div class="kb-field-head">
+              <label for="kb-name">{{ t('kbmanage.nameLabel') }} <span class="kb-required">*</span></label>
+              <span class="kb-counter">{{ form.name.length }} / 64</span>
+            </div>
+            <input id="kb-name" v-model="form.name" maxlength="64" :placeholder="t('kbmanage.namePh')" />
+          </div>
+          <div class="form-item kb-field">
+            <div class="kb-field-head">
+              <label for="kb-desc">{{ t('common.description') }}</label>
+              <span class="kb-counter">{{ form.description.length }} / 500</span>
+            </div>
+            <textarea id="kb-desc" v-model="form.description" maxlength="500" rows="3" :placeholder="t('kbmanage.descPh')"></textarea>
+          </div>
+          <div class="kb-form-grid">
+            <div class="form-item kb-field">
+              <div class="kb-field-head">
+                <label for="kb-sens">{{ t('doc.sensitivity') }} <span class="kb-required">*</span></label>
+              </div>
+              <select id="kb-sens" v-model="form.sensitivityLevel">
+                <option value="L1">{{ t('doc.sensL1') }}</option>
+                <option value="L2">{{ t('doc.sensL2') }}</option>
+                <option value="L3">{{ t('doc.sensL3') }}</option>
+              </select>
+            </div>
+            <div class="form-item kb-field">
+              <div class="kb-field-head">
+                <label for="kb-scope">{{ t('kbmanage.aclLabel') }} <span class="kb-required">*</span></label>
+              </div>
+              <select id="kb-scope" v-model="form.scope">
+                <option value="ALL">{{ t('kbmanage.aclAll') }}</option>
+                <option value="DEPT">{{ t('kbmanage.aclDeptShort') }}</option>
+                <option value="ROLE">{{ t('kbmanage.aclRoleShort') }}</option>
+                <option value="USER">{{ t('kbmanage.aclUserShort') }}</option>
+              </select>
+            </div>
+          </div>
+          <div v-if="form.scope === 'DEPT'" class="form-item kb-field">
+            <div class="kb-field-head">
+              <label for="kb-dept">{{ t('kbmanage.deptIdLabel') }} <span class="kb-required">*</span></label>
+            </div>
+            <input id="kb-dept" v-model="form.deptIds" :placeholder="t('kbmanage.deptIdsPh')" />
+            <div class="kb-field-hint">{{ t('kbmanage.deptIdsHint') }}</div>
+          </div>
+          <div v-if="form.scope === 'ROLE'" class="form-item kb-field">
+            <div class="kb-field-head">
+              <label for="kb-role">{{ t('kbmanage.roleCodesLabel') }} <span class="kb-required">*</span></label>
+            </div>
+            <input id="kb-role" v-model="form.roleCodes" :placeholder="t('kbmanage.roleCodesPh')" />
+            <div class="kb-field-hint">{{ t('kbmanage.roleCodesHint') }}</div>
+          </div>
+          <div v-if="form.scope === 'USER'" class="form-item kb-field">
+            <div class="kb-field-head">
+              <label for="kb-user">{{ t('kbmanage.userIdsLabel') }} <span class="kb-required">*</span></label>
+            </div>
+            <input id="kb-user" v-model="form.userIds" :placeholder="t('kbmanage.userIdsPh')" />
+            <div class="kb-field-hint">{{ t('kbmanage.userIdsHint') }}</div>
+          </div>
+          <label class="kb-check-card">
             <input v-model="form.enabled" type="checkbox" />
-            {{ t('kbmanage.enableOnCreate') }}
+            <span>{{ t('kbmanage.enableOnCreate') }}</span>
           </label>
         </div>
-        <div style="display: flex; gap: 10px; justify-content: flex-end; margin-top: 6px">
+        <div class="kb-modal-foot">
           <button class="btn btn-ghost" :disabled="creating" @click="showCreate = false">{{ t('common.cancel') }}</button>
           <button class="btn btn-primary" :disabled="creating" @click="submitCreate">
             {{ creating ? t('common.creating') : t('common.create') }}
@@ -1247,58 +1268,80 @@ onMounted(() => {
     </div>
 
     <!-- 7.4 编辑知识库弹窗 -->
-    <div v-if="showEdit && detail" class="modal-mask" @click.self="editing || (showEdit = false)">
-      <div class="card card-pad modal-card">
-        <div class="card-title" style="margin-bottom: 10px">{{ t('kbmanage.editTitle', { name: detail.name }) }}</div>
-        <div class="form-item">
-          <label for="kb-edit-name">{{ t('kbmanage.nameLabel') }} <span class="kb-required">*</span></label>
-          <input id="kb-edit-name" v-model="editForm.name" maxlength="64" :placeholder="t('kbmanage.kbNamePh')" />
-          <div class="kb-counter">{{ editForm.name.length }} / 64</div>
+    <div v-if="showEdit && detail" class="modal-mask kb-modal-mask" role="dialog" aria-modal="true" @click.self="editing || (showEdit = false)">
+      <div class="card modal-card kb-modal">
+        <div class="kb-modal-head">
+          <div class="kb-modal-title-row">
+            <div class="kb-modal-title">{{ t('kbmanage.editTitle', { name: detail.name }) }}</div>
+            <button type="button" class="kb-modal-close" :aria-label="t('common.close')" :disabled="editing" @click="showEdit = false">×</button>
+          </div>
         </div>
-        <div class="form-item">
-          <label for="kb-edit-desc">{{ t('common.description') }}</label>
-          <textarea id="kb-edit-desc" v-model="editForm.description" maxlength="500" rows="3" :placeholder="t('kbmanage.descPh')"></textarea>
-          <div class="kb-counter">{{ editForm.description.length }} / 500</div>
-        </div>
-        <div class="form-item">
-          <label for="kb-edit-sens">{{ t('doc.sensitivity') }} <span class="kb-required">*</span></label>
-          <select id="kb-edit-sens" v-model="editForm.sensitivityLevel">
-            <option value="L1">{{ t('doc.sensL1') }}</option>
-            <option value="L2">{{ t('doc.sensL2') }}</option>
-            <option value="L3">{{ t('doc.sensL3') }}</option>
-          </select>
-        </div>
-        <div class="form-item">
-          <label for="kb-edit-scope">{{ t('kbmanage.aclLabel') }} <span class="kb-required">*</span></label>
-          <select id="kb-edit-scope" v-model="editForm.scope">
-            <option value="ALL">{{ t('kbmanage.aclAll') }}</option>
-            <option value="DEPT">{{ t('kbmanage.aclDeptShort') }}</option>
-            <option value="ROLE">{{ t('kbmanage.aclRoleShort') }}</option>
-            <option value="USER">{{ t('kbmanage.aclUserShort') }}</option>
-          </select>
-        </div>
-        <div v-if="editForm.scope === 'DEPT'" class="form-item">
-          <label for="kb-edit-dept">{{ t('kbmanage.deptIdLabel') }} <span class="kb-required">*</span></label>
-          <input id="kb-edit-dept" v-model="editForm.deptIds" :placeholder="t('kbmanage.deptIdsPh')" />
-        </div>
-        <div v-if="editForm.scope === 'ROLE'" class="form-item">
-          <label for="kb-edit-role">{{ t('kbmanage.roleCodesLabel') }} <span class="kb-required">*</span></label>
-          <input id="kb-edit-role" v-model="editForm.roleCodes" :placeholder="t('kbmanage.roleCodesPh')" />
-        </div>
-        <div v-if="editForm.scope === 'USER'" class="form-item">
-          <label for="kb-edit-user">{{ t('kbmanage.userIdsLabel') }} <span class="kb-required">*</span></label>
-          <input id="kb-edit-user" v-model="editForm.userIds" :placeholder="t('kbmanage.userIdsPh')" />
-        </div>
-        <div class="form-item">
-          <label class="kb-check-label">
+        <div class="kb-modal-body">
+          <div class="form-item kb-field">
+            <div class="kb-field-head">
+              <label for="kb-edit-name">{{ t('kbmanage.nameLabel') }} <span class="kb-required">*</span></label>
+              <span class="kb-counter">{{ editForm.name.length }} / 64</span>
+            </div>
+            <input id="kb-edit-name" v-model="editForm.name" maxlength="64" :placeholder="t('kbmanage.kbNamePh')" />
+          </div>
+          <div class="form-item kb-field">
+            <div class="kb-field-head">
+              <label for="kb-edit-desc">{{ t('common.description') }}</label>
+              <span class="kb-counter">{{ editForm.description.length }} / 500</span>
+            </div>
+            <textarea id="kb-edit-desc" v-model="editForm.description" maxlength="500" rows="3" :placeholder="t('kbmanage.descPh')"></textarea>
+          </div>
+          <div class="kb-form-grid">
+            <div class="form-item kb-field">
+              <div class="kb-field-head">
+                <label for="kb-edit-sens">{{ t('doc.sensitivity') }} <span class="kb-required">*</span></label>
+              </div>
+              <select id="kb-edit-sens" v-model="editForm.sensitivityLevel">
+                <option value="L1">{{ t('doc.sensL1') }}</option>
+                <option value="L2">{{ t('doc.sensL2') }}</option>
+                <option value="L3">{{ t('doc.sensL3') }}</option>
+              </select>
+            </div>
+            <div class="form-item kb-field">
+              <div class="kb-field-head">
+                <label for="kb-edit-scope">{{ t('kbmanage.aclLabel') }} <span class="kb-required">*</span></label>
+              </div>
+              <select id="kb-edit-scope" v-model="editForm.scope">
+                <option value="ALL">{{ t('kbmanage.aclAll') }}</option>
+                <option value="DEPT">{{ t('kbmanage.aclDeptShort') }}</option>
+                <option value="ROLE">{{ t('kbmanage.aclRoleShort') }}</option>
+                <option value="USER">{{ t('kbmanage.aclUserShort') }}</option>
+              </select>
+            </div>
+          </div>
+          <div v-if="editForm.scope === 'DEPT'" class="form-item kb-field">
+            <div class="kb-field-head">
+              <label for="kb-edit-dept">{{ t('kbmanage.deptIdLabel') }} <span class="kb-required">*</span></label>
+            </div>
+            <input id="kb-edit-dept" v-model="editForm.deptIds" :placeholder="t('kbmanage.deptIdsPh')" />
+            <div class="kb-field-hint">{{ t('kbmanage.deptIdsHint') }}</div>
+          </div>
+          <div v-if="editForm.scope === 'ROLE'" class="form-item kb-field">
+            <div class="kb-field-head">
+              <label for="kb-edit-role">{{ t('kbmanage.roleCodesLabel') }} <span class="kb-required">*</span></label>
+            </div>
+            <input id="kb-edit-role" v-model="editForm.roleCodes" :placeholder="t('kbmanage.roleCodesPh')" />
+            <div class="kb-field-hint">{{ t('kbmanage.roleCodesHint') }}</div>
+          </div>
+          <div v-if="editForm.scope === 'USER'" class="form-item kb-field">
+            <div class="kb-field-head">
+              <label for="kb-edit-user">{{ t('kbmanage.userIdsLabel') }} <span class="kb-required">*</span></label>
+            </div>
+            <input id="kb-edit-user" v-model="editForm.userIds" :placeholder="t('kbmanage.userIdsPh')" />
+            <div class="kb-field-hint">{{ t('kbmanage.userIdsHint') }}</div>
+          </div>
+          <label class="kb-check-card">
             <input v-model="editForm.enabled" type="checkbox" />
-            {{ t('kbmanage.enableOnEdit') }}
+            <span>{{ t('kbmanage.enableOnEdit') }}</span>
           </label>
+          <div class="kb-modal-note">{{ t('kbmanage.optimisticNote', { version: detail.version }) }}</div>
         </div>
-        <div class="kb-counter" style="margin-bottom: 8px; text-align: left">
-          {{ t('kbmanage.optimisticNote', { version: detail.version }) }}
-        </div>
-        <div style="display: flex; gap: 10px; justify-content: flex-end; margin-top: 6px">
+        <div class="kb-modal-foot">
           <button class="btn btn-ghost" :disabled="editing" @click="showEdit = false">{{ t('common.cancel') }}</button>
           <button class="btn btn-primary" :disabled="editing" @click="submitEdit">
             {{ editing ? t('common.saving') : t('common.save') }}
@@ -1560,6 +1603,255 @@ onMounted(() => {
 .kb-detail-card {
   width: 920px;
   max-height: 88vh;
+}
+/* ===== 新建/编辑知识库弹窗 ===== */
+.kb-modal-mask {
+  background: rgba(15, 23, 42, 0.42);
+  backdrop-filter: blur(3px);
+}
+.kb-modal {
+  width: 580px;
+  max-height: 88vh;
+  padding: 0;
+  border-radius: 16px;
+  border: 1px solid rgba(226, 232, 240, 0.9);
+  box-shadow: 0 24px 64px rgba(15, 23, 42, 0.24), 0 2px 6px rgba(15, 23, 42, 0.08);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  animation: kbModalIn 0.18s ease-out;
+}
+@keyframes kbModalIn {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .kb-modal {
+    animation: none;
+  }
+}
+.kb-modal-head {
+  padding: 22px 24px 0;
+  flex-shrink: 0;
+}
+.kb-modal-title-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.kb-modal-title {
+  font-size: calc(17px * var(--fs, 1));
+  font-weight: 600;
+  color: var(--text);
+  line-height: 1.4;
+  letter-spacing: 0.01em;
+}
+.kb-modal-close {
+  width: 30px;
+  height: 30px;
+  margin: -3px -6px 0 0;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-3);
+  font-size: 20px;
+  line-height: 1;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 0.15s, color 0.15s;
+}
+.kb-modal-close:hover {
+  background: #f1f5f9;
+  color: var(--text);
+}
+.kb-modal-close:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+.kb-modal-hint {
+  margin-top: 10px;
+  padding: 9px 12px;
+  background: var(--primary-light);
+  border: 1px solid rgba(var(--primary-rgb), 0.14);
+  border-radius: 9px;
+  font-size: calc(12px * var(--fs, 1));
+  line-height: 1.65;
+  color: #475569;
+  text-align: left;
+}
+.kb-modal-hint :deep(code) {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.95em;
+  color: var(--primary-dark);
+  background: rgba(255, 255, 255, 0.75);
+  border: 1px solid rgba(var(--primary-rgb), 0.16);
+  border-radius: 5px;
+  padding: 1px 5px;
+}
+.kb-modal-body {
+  padding: 18px 24px 6px;
+  overflow-y: auto;
+  flex: 1;
+  min-height: 0;
+}
+.kb-modal .kb-field {
+  margin-bottom: 16px;
+}
+.kb-field-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.kb-field-head label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-bottom: 0;
+  font-size: calc(12.5px * var(--fs, 1));
+  font-weight: 500;
+  color: var(--text);
+}
+.kb-modal .kb-counter {
+  margin-top: 0;
+  font-size: calc(11.5px * var(--fs, 1));
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.kb-modal .kb-field input,
+.kb-modal .kb-field select,
+.kb-modal .kb-field textarea {
+  border: 1px solid #dbe2ea;
+  border-radius: 10px;
+  background: #fff;
+  color: var(--text);
+  font-size: calc(13.5px * var(--fs, 1));
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+.kb-modal .kb-field input,
+.kb-modal .kb-field select {
+  height: 40px;
+  padding: 0 12px;
+}
+.kb-modal .kb-field textarea {
+  padding: 10px 12px;
+  line-height: 1.6;
+  min-height: 84px;
+  border-radius: 10px;
+}
+.kb-modal .kb-field input::placeholder,
+.kb-modal .kb-field textarea::placeholder {
+  color: #a8b1bd;
+}
+.kb-modal .kb-field input:hover,
+.kb-modal .kb-field select:hover,
+.kb-modal .kb-field textarea:hover {
+  border-color: #c3ccd9;
+}
+.kb-modal .kb-field input:focus,
+.kb-modal .kb-field select:focus,
+.kb-modal .kb-field textarea:focus {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px rgba(var(--primary-rgb), 0.12);
+  outline: none;
+}
+.kb-modal .kb-field select {
+  appearance: none;
+  -webkit-appearance: none;
+  padding-right: 34px;
+  cursor: pointer;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath d='M2.5 4.5L6 8l3.5-3.5' fill='none' stroke='%236b7280' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 12px center;
+  background-size: 12px;
+}
+.kb-field-hint {
+  margin-top: 5px;
+  font-size: calc(11.5px * var(--fs, 1));
+  color: var(--text-3);
+  text-align: left;
+  line-height: 1.55;
+}
+.kb-form-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0 14px;
+}
+.kb-check-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 2px;
+  padding: 11px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: #f8fafc;
+  cursor: pointer;
+  font-size: calc(13px * var(--fs, 1));
+  color: var(--text);
+  text-align: left;
+  transition: border-color 0.15s, background 0.15s;
+}
+.kb-check-card:hover {
+  border-color: #cbd5e1;
+  background: #f4f7fb;
+}
+.kb-check-card input[type='checkbox'] {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--primary);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.kb-modal-note {
+  margin-top: 12px;
+  font-size: calc(11.5px * var(--fs, 1));
+  line-height: 1.65;
+  color: var(--text-3);
+  text-align: left;
+}
+.kb-modal-foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  padding: 14px 24px 18px;
+  border-top: 1px solid #eef1f6;
+  background: #fbfcfe;
+  flex-shrink: 0;
+}
+.kb-modal-foot .btn {
+  min-width: 88px;
+  height: 38px;
+  padding: 0 18px;
+  justify-content: center;
+  border-radius: 10px;
+  font-size: calc(13px * var(--fs, 1));
+}
+.kb-modal-foot .btn-primary {
+  box-shadow: 0 6px 16px rgba(var(--primary-rgb), 0.25);
+}
+@media (max-width: 560px) {
+  .kb-form-grid {
+    grid-template-columns: 1fr;
+  }
+  .kb-modal-head,
+  .kb-modal-body,
+  .kb-modal-foot {
+    padding-left: 18px;
+    padding-right: 18px;
+  }
 }
 .kb-detail-actions {
   display: flex;
