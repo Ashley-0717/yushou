@@ -3,7 +3,9 @@ package com.yushou.api.knowledge;
 import com.yushou.api.framework.idempotency.Idempotent;
 import com.yushou.api.framework.web.TraceIdFilter;
 import com.yushou.api.knowledge.controller.KnowledgeBaseController;
+import com.yushou.api.knowledge.dto.AclOptionsResponse;
 import com.yushou.api.knowledge.service.KbSearchService;
+import com.yushou.api.knowledge.service.KnowledgeBaseAclOptionService;
 import com.yushou.api.knowledge.service.KnowledgeBaseService;
 import com.yushou.common.api.PageResult;
 import org.junit.jupiter.api.BeforeEach;
@@ -26,13 +28,15 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class KnowledgeBaseControllerTest {
 
     private KnowledgeBaseService kbService;
+    private KnowledgeBaseAclOptionService aclOptionService;
     private MockMvc mockMvc;
 
     @BeforeEach
     void setUp() {
         kbService = mock(KnowledgeBaseService.class);
         KbSearchService searchService = mock(KbSearchService.class);
-        mockMvc = MockMvcBuilders.standaloneSetup(new KnowledgeBaseController(kbService, searchService))
+        aclOptionService = mock(KnowledgeBaseAclOptionService.class);
+        mockMvc = MockMvcBuilders.standaloneSetup(new KnowledgeBaseController(kbService, searchService, aclOptionService))
                 .addFilters(new TraceIdFilter())
                 .build();
     }
@@ -50,6 +54,31 @@ class KnowledgeBaseControllerTest {
                 .andExpect(jsonPath("$.data.total").value(0))
                 .andExpect(jsonPath("$.data.pages").value(0))
                 .andExpect(jsonPath("$.data.list").isArray());
+    }
+
+    @Test
+    void aclOptionsReturnsTenantDepartmentsRolesAndMembers() throws Exception {
+        when(aclOptionService.aclOptions()).thenReturn(new AclOptionsResponse(
+                List.of(new AclOptionsResponse.DepartmentOption("1001", "研发部")),
+                List.of(new AclOptionsResponse.RoleOption("EMPLOYEE", "员工")),
+                List.of(new AclOptionsResponse.MemberOption("3001", "张三"))));
+
+        mockMvc.perform(get("/api/knowledge_bases/acl_options"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.errorCode").value("00000"))
+                .andExpect(jsonPath("$.traceId").isNotEmpty())
+                .andExpect(jsonPath("$.data.departments[0].deptId").value("1001"))
+                .andExpect(jsonPath("$.data.departments[0].name").value("研发部"))
+                .andExpect(jsonPath("$.data.roles[0].code").value("EMPLOYEE"))
+                .andExpect(jsonPath("$.data.roles[0].name").value("员工"))
+                .andExpect(jsonPath("$.data.members[0].userId").value("3001"))
+                .andExpect(jsonPath("$.data.members[0].name").value("张三"));
+    }
+
+    @Test
+    void aclOptionsIsReadOnlyAndDoesNotRequireIdempotency() throws Exception {
+        Method aclOptions = KnowledgeBaseController.class.getMethod("aclOptions");
+        assertThat(aclOptions.isAnnotationPresent(Idempotent.class)).isFalse();
     }
 
     @Test
