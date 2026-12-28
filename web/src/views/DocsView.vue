@@ -2,6 +2,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { toast } from '../composables/useToast'
 import { api } from '../api/http'
+import { t } from '../i18n'
 
 interface DocRow {
   documentId: string
@@ -122,11 +123,11 @@ const deleting = ref(false)
 function sensLabel(level: string): string {
   switch ((level || '').toUpperCase()) {
     case 'L1':
-      return 'L1 公开'
+      return t('doc.sensL1')
     case 'L2':
-      return 'L2 内部'
+      return t('doc.sensL2')
     case 'L3':
-      return 'L3 敏感'
+      return t('doc.sensL3')
     default:
       return level || '—'
   }
@@ -146,11 +147,11 @@ function sensClass(level: string): string {
 function parseLabel(status: string): string {
   switch ((status || '').toUpperCase()) {
     case 'PARSING':
-      return '解析中'
+      return t('doc.parseParsing')
     case 'PARSED':
-      return '已解析'
+      return t('doc.parseParsed')
     case 'FAILED':
-      return '解析失败'
+      return t('doc.parseFailed')
     default:
       return status || '—'
   }
@@ -172,15 +173,15 @@ function parseClass(status: string): string {
 function indexLabel(status: string): string {
   switch ((status || '').toUpperCase()) {
     case 'INDEXED':
-      return '已索引'
+      return t('doc.idxIndexed')
     case 'INDEXING':
-      return '索引中'
+      return t('doc.idxIndexing')
     case 'NOT_INDEXED':
-      return '未索引'
+      return t('doc.idxNotIndexed')
     case 'FAILED':
-      return '索引失败'
+      return t('doc.idxFailed')
     case 'REMOVING':
-      return '移除中'
+      return t('doc.idxRemoving')
     default:
       return status || '—'
   }
@@ -202,19 +203,19 @@ function indexClass(status: string): string {
 function blockTypeLabel(type: string): string {
   switch ((type || '').toUpperCase()) {
     case 'TITLE':
-      return '标题'
+      return t('doc.blockTitle')
     case 'HEADING':
-      return '小标题'
+      return t('doc.blockHeading')
     case 'PARAGRAPH':
-      return '正文'
+      return t('doc.blockParagraph')
     case 'TABLE':
-      return '表格'
+      return t('doc.blockTable')
     case 'IMAGE':
-      return '图片'
+      return t('doc.blockImage')
     case 'LIST':
-      return '列表'
+      return t('doc.blockList')
     default:
-      return type || '文本'
+      return type || t('doc.blockText')
   }
 }
 
@@ -234,8 +235,8 @@ const parseErrorText = computed(() => {
 
 const activeKbNames = computed(() => {
   const d = activeDetail.value
-  if (!d) return '未关联知识库'
-  if (!d.kbIds.length) return '未关联知识库'
+  if (!d) return t('doc.noKb')
+  if (!d.kbIds.length) return t('doc.noKb')
   return d.kbIds
     .map((id) => {
       const found = kbOptions.value.find((k) => k.kbId === id)
@@ -247,7 +248,7 @@ const activeKbNames = computed(() => {
 function toRow(x: any): DocRow {
   return {
     documentId: String(x?.documentId || ''),
-    name: x?.name || x?.fileName || x?.title || '未命名文档',
+    name: x?.name || x?.fileName || x?.title || t('doc.unnamedDoc'),
     fileId: String(x?.fileId || ''),
     fileType: x?.fileType || x?.docType || '—',
     sizeBytes: Number(x?.sizeBytes || 0),
@@ -292,7 +293,7 @@ async function loadKbOptions() {
     ])
     kbOptions.value = (kbPage?.list || []).map((k: any) => ({
       kbId: String(k.kbId || ''),
-      name: k.name || '未命名知识库',
+      name: k.name || t('kb.unnamedKb'),
       ownerId: String(k.ownerId || ''),
     }))
     const u = meData?.user || {}
@@ -344,7 +345,7 @@ async function load(preferDocumentId?: string) {
     total.value = 0
     pages.value = 0
     clearActive()
-    loadError.value = '文档列表加载失败，请稍后重试'
+    loadError.value = t('doc.listLoadFailed')
   } finally {
     loading.value = false
   }
@@ -466,7 +467,7 @@ async function onFileChange(e: Event) {
   const file = target.files?.[0]
   if (!file) return
   if (file.size > MAX_UPLOAD_BYTES) {
-    toast('文件超过 200MB 上限，请压缩或拆分后再上传')
+    toast(t('doc.tooLarge'))
     target.value = ''
     return
   }
@@ -481,7 +482,7 @@ async function onFileChange(e: Event) {
   try {
     const d = await api.upload('/documents', form, true)
     uploadedId = String(d?.documentId || d?.id || '')
-    toast(`上传成功：${d?.name || d?.documentId || file.name}（${parseLabel(d?.parseStatus || 'PARSING')}）`)
+    toast(t('doc.uploadSuccess', { name: d?.name || d?.documentId || file.name, status: parseLabel(d?.parseStatus || 'PARSING') }))
   } catch {
     /* 错误提示由请求拦截器统一给出 */
     uploading.value = false
@@ -499,20 +500,20 @@ async function onFileChange(e: Event) {
 async function generate() {
   const d = activeDetail.value
   if (!d?.documentId) {
-    toast('请先上传或选择一份文档')
+    toast(t('doc.selectFirst'))
     return
   }
   if (summaryForActive.value?.status === 'RUNNING') return
   const focus = rewrite.value.trim()
   if (focus.length > 500) {
-    toast('摘要关注点不能超过 500 个字符')
+    toast(t('doc.focusTooLong'))
     return
   }
   try {
     const r = await api.post(`/documents/${encodeURIComponent(d.documentId)}/summaries`, { focus: focus || undefined }, true)
     const taskId = String(r?.taskId || '')
     summaries.value[d.documentId] = { status: 'RUNNING', taskId, text: '', citations: [], error: '' }
-    toast(`摘要任务已受理：${taskId || '已提交'}`)
+    toast(t('doc.summaryAccepted', { taskId: taskId || t('doc.submitted') }))
     if (taskId) void pollSummary(d.documentId, taskId)
   } catch {
     /* 错误提示由请求拦截器统一给出 */
@@ -524,28 +525,28 @@ async function pollSummary(documentId: string, taskId: string) {
   for (let i = 0; i < 60; i++) {
     await sleep(2000)
     try {
-      const t = await api.get(`/tasks/${encodeURIComponent(taskId)}`)
-      const status = String(t?.status || '').toUpperCase()
+      const task = await api.get(`/tasks/${encodeURIComponent(taskId)}`)
+      const status = String(task?.status || '').toUpperCase()
       if (status === 'SUCCEEDED') {
-        const refs = t?.outputRefs || {}
+        const refs = task?.outputRefs || {}
         const citations: Citation[] = Array.isArray(refs.citations) ? refs.citations : []
         summaries.value[documentId] = {
           status: 'DONE',
           taskId,
-          text: String(refs.summary || t?.resultSummary || ''),
+          text: String(refs.summary || task?.resultSummary || ''),
           citations,
           error: '',
         }
         return
       }
       if (['FAILED', 'CANCELLED', 'CANCELED', 'TIMEOUT'].includes(status)) {
-        const err = t?.error || {}
+        const err = task?.error || {}
         summaries.value[documentId] = {
           status: 'FAILED',
           taskId,
           text: '',
           citations: [],
-          error: String(err.userTip || err.message || t?.resultSummary || '摘要生成失败，请稍后重试'),
+          error: String(err.userTip || err.message || task?.resultSummary || t('doc.summaryFailed')),
         }
         return
       }
@@ -559,7 +560,7 @@ async function pollSummary(documentId: string, taskId: string) {
       taskId,
       text: '',
       citations: [],
-      error: '任务执行时间较长，请稍后在「任务中心」查看结果',
+      error: t('doc.summaryTimeout'),
     }
   }
 }
@@ -572,9 +573,9 @@ async function confirmDelete() {
   try {
     const r = await api.del(`/documents/${encodeURIComponent(target.documentId)}`, true)
     if (r?.confirmationId) {
-      toast(`删除确认单已生成（${r.confirmationId}），请在 24 小时内到「日程管理 → 待我确认」确认`)
+      toast(t('doc.deleteConfirmCreated', { id: r.confirmationId }))
     } else {
-      toast(`文档已删除：${target.name}`)
+      toast(t('doc.deleted', { name: target.name }))
     }
     deleteTarget.value = null
     if (docs.value.length === 1 && pageNum.value > 1) pageNum.value -= 1
@@ -589,14 +590,14 @@ async function confirmDelete() {
 /** 原文件下载：GET /api/files/{fileId}/download_url 获取 10 分钟有效的短链 */
 async function downloadDoc(fileId: string) {
   if (!fileId) {
-    toast('该文档没有可下载的文件')
+    toast(t('doc.noFile'))
     return
   }
   try {
     const r = await api.get(`/files/${encodeURIComponent(fileId)}/download_url`)
     const url = String(r?.downloadUrl || '')
     if (!url) {
-      toast('未获取到下载链接')
+      toast(t('doc.noDownloadUrl'))
       return
     }
     window.open(url, '_blank', 'noopener')
@@ -617,29 +618,29 @@ onMounted(() => {
     <div class="card card-pad" style="margin-bottom: 16px">
       <div class="docs-upload-row">
         <div class="upload-zone docs-upload-zone" :class="{ 'is-disabled': uploading }" @click="!uploading && fileInput?.click()">
-          <span style="font-size: 18px">📤</span> {{ uploading ? '上传中…' : '点击上传文档开始处理' }}
+          <span style="font-size:calc(18px * var(--fs, 1))">📤</span> {{ uploading ? t('doc.uploading') : t('doc.uploadZone') }}
         </div>
         <input ref="fileInput" type="file" style="display: none" @change="onFileChange" />
         <div class="docs-upload-options">
           <div class="docs-opt">
-            <label for="doc-sens">密级</label>
+            <label for="doc-sens">{{ t('doc.sensitivity') }}</label>
             <select id="doc-sens" v-model="sensitivity">
-              <option value="L1">L1 公开</option>
-              <option value="L2">L2 内部</option>
-              <option value="L3">L3 敏感</option>
+              <option value="L1">{{ t('doc.sensL1') }}</option>
+              <option value="L2">{{ t('doc.sensL2') }}</option>
+              <option value="L3">{{ t('doc.sensL3') }}</option>
             </select>
           </div>
           <div class="docs-opt">
-            <label for="doc-kb">同时加入知识库（选填）</label>
+            <label for="doc-kb">{{ t('doc.addKbOptional') }}</label>
             <select id="doc-kb" v-model="uploadKbId">
-              <option value="">不上传到知识库</option>
+              <option value="">{{ t('doc.noKbOption') }}</option>
               <option v-for="k in manageableKbs" :key="k.kbId" :value="k.kbId">{{ k.name }}</option>
             </select>
           </div>
         </div>
       </div>
       <div class="docs-upload-hint">
-        支持 PDF / Word / PPT / Excel / TXT / Markdown / 图片；单文件不超过 200MB；上传后异步解析，页面会自动刷新解析状态。
+        {{ t('doc.uploadHint') }}
       </div>
     </div>
 
@@ -649,11 +650,11 @@ onMounted(() => {
         <input
           v-model="keyword"
           class="docs-input"
-          placeholder="搜索文档名称"
+          :placeholder="t('doc.searchNamePh')"
           @keydown.enter.exact.prevent="search"
         />
-        <select v-model="fileTypeFilter" class="docs-select" aria-label="按文件类型筛选" @change="search">
-          <option value="">全部类型</option>
+        <select v-model="fileTypeFilter" class="docs-select" :aria-label="t('doc.filterFileType')" @change="search">
+          <option value="">{{ t('doc.allTypes') }}</option>
           <option value="PDF">PDF</option>
           <option value="DOCX">DOCX</option>
           <option value="DOC">DOC</option>
@@ -663,50 +664,50 @@ onMounted(() => {
           <option value="XLS">XLS</option>
           <option value="TXT">TXT</option>
           <option value="MD">MD</option>
-          <option value="IMAGE">图片</option>
+          <option value="IMAGE">{{ t('doc.imageType') }}</option>
         </select>
-        <select v-model="parseStatusFilter" class="docs-select" aria-label="按解析状态筛选" @change="search">
-          <option value="">全部解析状态</option>
-          <option value="PARSING">解析中</option>
-          <option value="PARSED">已解析</option>
-          <option value="FAILED">解析失败</option>
+        <select v-model="parseStatusFilter" class="docs-select" :aria-label="t('doc.filterParseStatus')" @change="search">
+          <option value="">{{ t('doc.allParseStatus') }}</option>
+          <option value="PARSING">{{ t('doc.parseParsing') }}</option>
+          <option value="PARSED">{{ t('doc.parseParsed') }}</option>
+          <option value="FAILED">{{ t('doc.parseFailed') }}</option>
         </select>
-        <select v-model="sensitivityFilter" class="docs-select" aria-label="按密级筛选" @change="search">
-          <option value="">全部密级</option>
-          <option value="L1">L1 公开</option>
-          <option value="L2">L2 内部</option>
-          <option value="L3">L3 敏感</option>
+        <select v-model="sensitivityFilter" class="docs-select" :aria-label="t('doc.filterSensitivity')" @change="search">
+          <option value="">{{ t('doc.allSensitivity') }}</option>
+          <option value="L1">{{ t('doc.sensL1') }}</option>
+          <option value="L2">{{ t('doc.sensL2') }}</option>
+          <option value="L3">{{ t('doc.sensL3') }}</option>
         </select>
-        <select v-model="kbFilter" class="docs-select" aria-label="按所属知识库筛选" @change="search">
-          <option value="">全部知识库</option>
+        <select v-model="kbFilter" class="docs-select" :aria-label="t('doc.filterKb')" @change="search">
+          <option value="">{{ t('doc.allKbs') }}</option>
           <option v-for="k in kbOptions" :key="k.kbId" :value="k.kbId">{{ k.name }}</option>
         </select>
-        <select v-model="sortBy" class="docs-select" aria-label="排序字段" @change="search">
-          <option value="createdAt">按创建时间</option>
-          <option value="updatedAt">按更新时间</option>
-          <option value="name">按名称</option>
+        <select v-model="sortBy" class="docs-select" :aria-label="t('doc.sortField')" @change="search">
+          <option value="createdAt">{{ t('doc.sortCreated') }}</option>
+          <option value="updatedAt">{{ t('doc.sortUpdated') }}</option>
+          <option value="name">{{ t('doc.sortName') }}</option>
         </select>
-        <select v-model="sortOrder" class="docs-select" aria-label="排序方向" @change="search">
-          <option value="DESC">降序</option>
-          <option value="ASC">升序</option>
+        <select v-model="sortOrder" class="docs-select" :aria-label="t('doc.sortOrder')" @change="search">
+          <option value="DESC">{{ t('doc.desc') }}</option>
+          <option value="ASC">{{ t('doc.asc') }}</option>
         </select>
         <button class="btn btn-ghost btn-sm" :disabled="loading" @click="search">
-          {{ loading ? '查询中…' : '搜索' }}
+          {{ loading ? t('common.searching') : t('common.search') }}
         </button>
-        <button class="btn btn-ghost btn-sm" @click="resetFilters">重置</button>
+        <button class="btn btn-ghost btn-sm" @click="resetFilters">{{ t('doc.reset') }}</button>
       </div>
     </div>
 
     <div class="docs-layout docs-layout-wide">
       <div class="card" style="overflow: hidden; display: flex; flex-direction: column">
         <div class="docs-list-head">
-          <span>我的文档（{{ total }}）</span>
+          <span>{{ t('doc.myDocs', { count: total }) }}</span>
           <button class="btn btn-ghost btn-sm" :disabled="loading" @click="load()">
-            {{ loading ? '加载中…' : '↻ 刷新' }}
+            {{ loading ? t('common.loading') : t('common.refresh') }}
           </button>
         </div>
         <div v-if="!docs.length" class="empty-hint" style="padding: 24px 16px">
-          {{ loading ? '正在加载文档…' : (loadError || (live ? '暂无符合条件的文档' : '文档加载失败，请稍后重试')) }}
+          {{ loading ? t('doc.loadingDocs') : (loadError || (live ? t('doc.empty') : t('doc.loadFailed'))) }}
         </div>
         <div
           v-for="(d, i) in docs"
@@ -724,17 +725,17 @@ onMounted(() => {
             </div>
             <div class="doc-meta">
               <span class="tag" :class="parseClass(d.parseStatus)">{{ parseLabel(d.parseStatus) }}</span>
-              <span v-if="d.kbIds.length" class="tag tag-purple" style="margin-left: 4px">已入 {{ d.kbIds.length }} 个知识库</span>
+              <span v-if="d.kbIds.length" class="tag tag-purple" style="margin-left: 4px">{{ t('doc.inKbs', { count: d.kbIds.length }) }}</span>
             </div>
           </div>
         </div>
         <div class="docs-pager">
-          <span class="docs-sub">第 {{ pageNum }} / {{ pages || 1 }} 页</span>
-          <select v-model.number="pageSize" class="docs-select" aria-label="每页条数" @change="changePageSize">
-            <option v-for="s in PAGE_SIZES" :key="s" :value="s">{{ s }} 条/页</option>
+          <span class="docs-sub">{{ t('doc.pageOf', { page: pageNum, pages: pages || 1 }) }}</span>
+          <select v-model.number="pageSize" class="docs-select" :aria-label="t('doc.pageSizeAria')" @change="changePageSize">
+            <option v-for="s in PAGE_SIZES" :key="s" :value="s">{{ t('doc.perPage', { n: s }) }}</option>
           </select>
-          <button class="btn btn-ghost btn-sm" :disabled="loading || pageNum <= 1" @click="goPage(pageNum - 1)">上一页</button>
-          <button class="btn btn-ghost btn-sm" :disabled="loading || pageNum >= pages" @click="goPage(pageNum + 1)">下一页</button>
+          <button class="btn btn-ghost btn-sm" :disabled="loading || pageNum <= 1" @click="goPage(pageNum - 1)">{{ t('doc.prevPage') }}</button>
+          <button class="btn btn-ghost btn-sm" :disabled="loading || pageNum >= pages" @click="goPage(pageNum + 1)">{{ t('doc.nextPage') }}</button>
         </div>
       </div>
 
@@ -745,85 +746,85 @@ onMounted(() => {
               <div class="card-title" style="margin-bottom: 0">{{ activeTitle }}</div>
               <div class="docs-detail-actions">
                 <button class="btn btn-ghost btn-sm" :disabled="!activeDetail.fileId" @click="downloadDoc(activeDetail.fileId)">
-                  ⬇ 下载原文件
+                  {{ t('doc.download') }}
                 </button>
                 <button class="btn btn-ghost btn-sm docs-danger" :disabled="deleting" @click="deleteTarget = activeDetail">
-                  删除
+                  {{ t('common.delete') }}
                 </button>
               </div>
             </div>
 
             <div class="docs-meta-grid">
-              <div><span class="docs-meta-label">文档 ID</span><span class="docs-id">{{ activeDetail.documentId }}</span></div>
+              <div><span class="docs-meta-label">{{ t('doc.docId') }}</span><span class="docs-id">{{ activeDetail.documentId }}</span></div>
               <div>
-                <span class="docs-meta-label">密级</span>
+                <span class="docs-meta-label">{{ t('doc.sensitivity') }}</span>
                 <span class="tag" :class="sensClass(activeDetail.sensitivityLevel)">{{ sensLabel(activeDetail.sensitivityLevel) }}</span>
               </div>
-              <div><span class="docs-meta-label">类型 / 大小</span>{{ activeDetail.fileType }} · {{ fmtSize(activeDetail.sizeBytes) }}</div>
-              <div><span class="docs-meta-label">页数</span>{{ activeDetail.pageCount }} 页</div>
-              <div><span class="docs-meta-label">切片数</span>{{ activeDetail.chunkCount }}</div>
+              <div><span class="docs-meta-label">{{ t('doc.typeSize') }}</span>{{ activeDetail.fileType }} · {{ fmtSize(activeDetail.sizeBytes) }}</div>
+              <div><span class="docs-meta-label">{{ t('doc.pages') }}</span>{{ t('doc.pagesCount', { count: activeDetail.pageCount }) }}</div>
+              <div><span class="docs-meta-label">{{ t('doc.chunks') }}</span>{{ activeDetail.chunkCount }}</div>
               <div>
-                <span class="docs-meta-label">解析状态</span>
+                <span class="docs-meta-label">{{ t('doc.parseStatus') }}</span>
                 <span class="tag" :class="parseClass(activeDetail.parseStatus)">{{ parseLabel(activeDetail.parseStatus) }}</span>
               </div>
               <div>
-                <span class="docs-meta-label">索引状态</span>
+                <span class="docs-meta-label">{{ t('doc.indexStatus') }}</span>
                 <span class="tag" :class="indexClass(activeDetail.indexStatus)">{{ indexLabel(activeDetail.indexStatus) }}</span>
               </div>
-              <div><span class="docs-meta-label">负责人</span>{{ activeDetail.ownerName }}</div>
-              <div><span class="docs-meta-label">所属知识库</span>{{ activeKbNames }}</div>
-              <div><span class="docs-meta-label">更新时间</span>{{ activeDetail.updatedAt || '—' }}</div>
-              <div><span class="docs-meta-label">创建时间</span>{{ activeDetail.createdAt || '—' }}</div>
-              <div><span class="docs-meta-label">版本号</span>{{ activeDetail.version }}</div>
+              <div><span class="docs-meta-label">{{ t('doc.owner') }}</span>{{ activeDetail.ownerName }}</div>
+              <div><span class="docs-meta-label">{{ t('doc.kb') }}</span>{{ activeKbNames }}</div>
+              <div><span class="docs-meta-label">{{ t('doc.updatedAt') }}</span>{{ activeDetail.updatedAt || '—' }}</div>
+              <div><span class="docs-meta-label">{{ t('doc.createdAt') }}</span>{{ activeDetail.createdAt || '—' }}</div>
+              <div><span class="docs-meta-label">{{ t('doc.version') }}</span>{{ activeDetail.version }}</div>
             </div>
 
-            <div v-if="parseErrorText" class="docs-warn" style="margin-bottom: 16px">解析失败原因：{{ parseErrorText }}</div>
+            <div v-if="parseErrorText" class="docs-warn" style="margin-bottom: 16px">{{ t('doc.parseErrorReason', { reason: parseErrorText }) }}</div>
 
             <!-- 8.5 解析结果 -->
             <div class="minutes-section">
-              <h4>解析结果</h4>
+              <h4>{{ t('doc.parseResult') }}</h4>
               <div class="docs-parse-bar">
                 <input
                   v-model="parsePageNo"
                   class="docs-input docs-input-sm"
-                  placeholder="页码，如 1"
+                  :placeholder="t('doc.pageNoPh')"
                   @keydown.enter.exact.prevent="loadParse"
                 />
-                <select v-model="parseBlockType" class="docs-select" aria-label="按块类型筛选" @change="loadParse">
-                  <option value="">全部块类型</option>
-                  <option value="TITLE">标题</option>
-                  <option value="HEADING">小标题</option>
-                  <option value="PARAGRAPH">正文</option>
-                  <option value="TABLE">表格</option>
-                  <option value="IMAGE">图片</option>
-                  <option value="LIST">列表</option>
+                <select v-model="parseBlockType" class="docs-select" :aria-label="t('doc.filterBlockType')" @change="loadParse">
+                  <option value="">{{ t('doc.allBlockTypes') }}</option>
+                  <option value="TITLE">{{ t('doc.blockTitle') }}</option>
+                  <option value="HEADING">{{ t('doc.blockHeading') }}</option>
+                  <option value="PARAGRAPH">{{ t('doc.blockParagraph') }}</option>
+                  <option value="TABLE">{{ t('doc.blockTable') }}</option>
+                  <option value="IMAGE">{{ t('doc.imageType') }}</option>
+                  <option value="LIST">{{ t('doc.blockList') }}</option>
                 </select>
-                <button class="btn btn-ghost btn-sm" @click="loadParse">刷新解析结果</button>
-                <span v-if="(activeDetail.parseStatus || '').toUpperCase() === 'PARSING'" class="tag tag-orange">解析中，自动刷新…</span>
+                <button class="btn btn-ghost btn-sm" @click="loadParse">{{ t('doc.refreshParse') }}</button>
+                <span v-if="(activeDetail.parseStatus || '').toUpperCase() === 'PARSING'" class="tag tag-orange">{{ t('doc.parsingAuto') }}</span>
               </div>
 
               <div v-if="parseResult" class="docs-parse-info">
-                <span>解析器：{{ parseResult.parserVersion || '—' }}</span>
-                <span>OCR：{{ parseResult.ocrUsed ? '已启用' : '未使用' }}</span>
-                <span>总页数：{{ parseResult.pageCount }}</span>
-                <span>耗时：{{ parseResult.elapsedMs }} ms</span>
-                <span>块数：{{ parseResult.blocks?.length ?? 0 }}</span>
-                <span>告警：{{ parseResult.warnings?.length ?? 0 }}</span>
+                <span>{{ t('doc.parser', { v: parseResult.parserVersion || '—' }) }}</span>
+                <span>{{ t('doc.ocr', { v: parseResult.ocrUsed ? t('doc.ocrOn') : t('doc.ocrOff') }) }}</span>
+                <span>{{ t('doc.totalPages', { n: parseResult.pageCount }) }}</span>
+                <span>{{ t('doc.elapsed', { n: parseResult.elapsedMs }) }}</span>
+                <span>{{ t('doc.blockCount', { n: parseResult.blocks?.length ?? 0 }) }}</span>
+                <span>{{ t('doc.warningCount', { n: parseResult.warnings?.length ?? 0 }) }}</span>
               </div>
 
               <div v-if="parseResult?.warnings?.length" class="docs-warn" style="margin-bottom: 10px">
                 <div v-for="(w, wi) in parseResult.warnings" :key="wi">
-                  第 {{ w.pageNo ?? '—' }} 页：{{ w.message || '解析告警' }}
+                  {{ t('doc.pageWarning', { page: w.pageNo ?? '—', message: w.message || t('doc.warningDefault') }) }}
                 </div>
               </div>
 
-              <div v-if="!parseResult" class="empty-hint" style="padding: 18px 0">暂无解析结果</div>
+              <div v-if="!parseResult" class="empty-hint" style="padding: 18px 0">{{ t('doc.noParseResult') }}</div>
               <div
                 v-else-if="!parseResult.blocks?.length"
                 class="empty-hint"
                 style="padding: 18px 0"
               >
-                {{ (parseResult.parseStatus || '').toUpperCase() === 'PARSING' ? '文档正在解析中，完成后会自动显示内容块' : '没有符合条件的解析内容块' }}
+                {{ (parseResult.parseStatus || '').toUpperCase() === 'PARSING' ? t('doc.parsingBlocks') : t('doc.noBlocks') }}
               </div>
               <div v-else class="docs-block-list">
                 <div v-for="(b, bi) in parseResult.blocks" :key="b.blockId || bi" class="docs-block">
@@ -837,40 +838,40 @@ onMounted(() => {
                       <td v-for="(cell, ci) in row" :key="ci">{{ cell }}</td>
                     </tr>
                   </table>
-                  <div v-else class="docs-block-text">{{ b.text || '（无文本）' }}</div>
+                  <div v-else class="docs-block-text">{{ b.text || t('doc.noText') }}</div>
                 </div>
               </div>
             </div>
 
             <!-- 8.6 生成文档摘要 -->
             <div class="minutes-section">
-              <h4>AI 摘要</h4>
+              <h4>{{ t('doc.aiSummary') }}</h4>
               <div class="rewrite-row">
                 <input
                   v-model="rewrite"
                   class="chat-input"
-                  placeholder="关注点（选填，≤500 字），例如：重点提取排期风险与负责人…"
+                  :placeholder="t('doc.focusPh')"
                   @keydown.enter.exact.prevent="generate"
                 />
                 <button class="btn btn-primary btn-sm" :disabled="summaryForActive?.status === 'RUNNING'" @click="generate">
-                  {{ summaryForActive?.status === 'RUNNING' ? '生成中…' : '生成摘要' }}
+                  {{ summaryForActive?.status === 'RUNNING' ? t('doc.generating') : t('doc.generate') }}
                 </button>
               </div>
               <div v-if="summaryForActive" style="margin-top: 12px">
                 <div v-if="summaryForActive.status === 'RUNNING'" class="empty-hint" style="text-align: left; padding: 10px 0">
-                  正在生成摘要（任务 {{ summaryForActive.taskId || '—' }}），完成后自动显示…
+                  {{ t('doc.summaryRunning', { taskId: summaryForActive.taskId || '—' }) }}
                 </div>
                 <div v-else-if="summaryForActive.status === 'FAILED'" class="docs-warn">
-                  {{ summaryForActive.error || '摘要生成失败，请稍后重试' }}
+                  {{ summaryForActive.error || t('doc.summaryFailed') }}
                 </div>
                 <template v-else>
-                  <div class="minutes-text" style="white-space: pre-wrap">{{ summaryForActive.text || '（摘要内容为空）' }}</div>
+                  <div class="minutes-text" style="white-space: pre-wrap">{{ summaryForActive.text || t('doc.summaryEmpty') }}</div>
                   <div v-if="summaryForActive.citations.length" style="margin-top: 10px">
-                    <div class="docs-sub" style="margin-bottom: 4px">引用来源（{{ summaryForActive.citations.length }}）</div>
+                    <div class="docs-sub" style="margin-bottom: 4px">{{ t('kb.citations', { count: summaryForActive.citations.length }) }}</div>
                     <div v-for="(c, ci) in summaryForActive.citations" :key="ci" class="source-card">
                       <div class="src-name">
                         <span class="cite">{{ c.index ?? ci + 1 }}</span>
-                        {{ c.documentName || '文档' }}
+                        {{ c.documentName || t('kb.document') }}
                       </div>
                       <div class="src-meta">
                         P{{ c.pageNo ?? '—' }}
@@ -879,13 +880,13 @@ onMounted(() => {
                       <div style="margin-top: 4px; color: var(--text-2)">{{ c.quote || '' }}</div>
                     </div>
                   </div>
-                  <div class="docs-sub" style="margin-top: 8px">结果同时保留在「任务中心」任务 {{ summaryForActive.taskId }} 中</div>
+                  <div class="docs-sub" style="margin-top: 8px">{{ t('doc.summaryTaskNote', { taskId: summaryForActive.taskId }) }}</div>
                 </template>
               </div>
             </div>
           </template>
           <div v-else class="empty-hint" style="padding: 48px 0">
-            {{ activeTitle ? '正在加载文档详情…' : '请选择或上传一份文档，查看解析结果与 AI 摘要' }}
+            {{ activeTitle ? t('doc.loadingDetail') : t('doc.selectHint') }}
           </div>
         </div>
       </div>
@@ -894,18 +895,17 @@ onMounted(() => {
     <!-- 8.4 删除确认弹窗 -->
     <div v-if="deleteTarget" class="modal-mask" @click.self="deleting || (deleteTarget = null)">
       <div class="card card-pad modal-card">
-        <div class="card-title" style="margin-bottom: 8px">删除文档 · {{ deleteTarget.name }}</div>
+        <div class="card-title" style="margin-bottom: 8px">{{ t('doc.deleteTitle', { name: deleteTarget.name }) }}</div>
         <div class="kb-warn">
-          删除不会立即执行：系统将生成一张 <b>DOCUMENT_DELETE</b> 删除确认单（24 小时内有效），<br />
-          需到「日程管理 → 待我确认」中确认后才会真正删除文档及切片；若您之前在文档页有权限，确认前文档仍可正常查看。
+          <span v-html="t('doc.deleteWarnHtml')"></span>
         </div>
         <div class="empty-hint" style="text-align: left; padding: 8px 0 0">
           documentId：<code>{{ deleteTarget.documentId }}</code>
         </div>
         <div style="display: flex; gap: 10px; justify-content: flex-end; margin-top: 16px">
-          <button class="btn btn-ghost" :disabled="deleting" @click="deleteTarget = null">取消</button>
+          <button class="btn btn-ghost" :disabled="deleting" @click="deleteTarget = null">{{ t('common.cancel') }}</button>
           <button class="btn btn-danger" :disabled="deleting" @click="confirmDelete">
-            {{ deleting ? '提交中…' : '生成删除确认单' }}
+            {{ deleting ? t('common.submitting') : t('doc.createDeleteConfirm') }}
           </button>
         </div>
       </div>
@@ -942,7 +942,7 @@ onMounted(() => {
   text-align: left;
 }
 .docs-opt label {
-  font-size: 11.5px;
+  font-size:calc(11.5px * var(--fs, 1));
   color: var(--text-3);
 }
 .docs-opt select,
@@ -952,7 +952,7 @@ onMounted(() => {
   border: 1px solid var(--border);
   border-radius: 8px;
   padding: 0 8px;
-  font-size: 12.5px;
+  font-size:calc(12.5px * var(--fs, 1));
   background: #fff;
   outline: none;
 }
@@ -968,7 +968,7 @@ onMounted(() => {
 }
 .docs-upload-hint {
   margin-top: 10px;
-  font-size: 11.5px;
+  font-size:calc(11.5px * var(--fs, 1));
   color: var(--text-3);
   text-align: left;
 }
@@ -990,7 +990,7 @@ onMounted(() => {
   justify-content: space-between;
   padding: 12px 14px;
   border-bottom: 1px solid var(--border);
-  font-size: 13px;
+  font-size:calc(13px * var(--fs, 1));
   font-weight: 600;
 }
 .docs-pager {
@@ -1002,11 +1002,11 @@ onMounted(() => {
   flex-wrap: wrap;
 }
 .docs-sub {
-  font-size: 11.5px;
+  font-size:calc(11.5px * var(--fs, 1));
   color: var(--text-3);
 }
 .docs-id {
-  font-size: 11px;
+  font-size:calc(11px * var(--fs, 1));
   color: var(--text-3);
   font-family: monospace;
   word-break: break-all;
@@ -1034,7 +1034,7 @@ onMounted(() => {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 10px 16px;
-  font-size: 12.5px;
+  font-size:calc(12.5px * var(--fs, 1));
   background: #fafbfc;
   border: 1px solid var(--border);
   border-radius: 8px;
@@ -1048,14 +1048,14 @@ onMounted(() => {
 }
 .docs-meta-label {
   display: block;
-  font-size: 11.5px;
+  font-size:calc(11.5px * var(--fs, 1));
   color: var(--text-3);
   margin-bottom: 3px;
 }
 .docs-warn {
-  font-size: 12.5px;
+  font-size:calc(12.5px * var(--fs, 1));
   color: var(--text-2);
-  line-height: 1.8;
+  line-height:calc(1.8 * var(--lh, 1));
   background: var(--red-bg);
   border: 1px solid #fee2e2;
   border-radius: 8px;
@@ -1073,7 +1073,7 @@ onMounted(() => {
   display: flex;
   gap: 14px;
   flex-wrap: wrap;
-  font-size: 11.5px;
+  font-size:calc(11.5px * var(--fs, 1));
   color: var(--text-2);
   background: #fafbfc;
   border: 1px solid var(--border);
@@ -1103,14 +1103,14 @@ onMounted(() => {
   margin-bottom: 4px;
 }
 .docs-block-text {
-  font-size: 13px;
-  line-height: 1.7;
+  font-size:calc(13px * var(--fs, 1));
+  line-height:calc(1.7 * var(--lh, 1));
   white-space: pre-wrap;
   word-break: break-word;
   color: var(--text);
 }
 .docs-table-block {
-  font-size: 12px;
+  font-size:calc(12px * var(--fs, 1));
 }
 .docs-table-block td {
   padding: 6px 8px;
@@ -1134,9 +1134,9 @@ onMounted(() => {
   overflow: auto;
 }
 .kb-warn {
-  font-size: 12.5px;
+  font-size:calc(12.5px * var(--fs, 1));
   color: var(--text-2);
-  line-height: 1.8;
+  line-height:calc(1.8 * var(--lh, 1));
   background: var(--orange-bg);
   border: 1px solid #fde68a;
   border-radius: 8px;

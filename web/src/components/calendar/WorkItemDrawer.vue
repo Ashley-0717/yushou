@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { ref, watch } from 'vue'
 import { toast } from '../../composables/useToast'
 import { api } from '../../api/http'
-import { formatGmtLocal, gmtToLocalInput, localInputToGmt } from '../../utils/date'
+import { t } from '../../i18n'
+import { formatGmtDate, gmtToLocalInfo, localToGmt } from '../../utils/date'
 import {
   normalizePriority,
   priorityClass,
@@ -50,7 +51,7 @@ async function load() {
     comments.value = c?.list || []
     editTitle.value = d?.title || ''
     editPriority.value = normalizePriority(d?.priority)
-    editDue.value = gmtToLocalInput(d?.dueTime || '')
+    editDue.value = gmtToLocalInfo(d?.dueTime || '')?.date || ''
     editDesc.value = d?.description || ''
   } catch {
     /* 错误提示由请求拦截器统一给出 */
@@ -63,7 +64,7 @@ async function saveItem() {
   const d = detail.value
   if (!d || saving.value) return
   const title = editTitle.value.trim()
-  if (!title) return toast('请填写待办标题')
+  if (!title) return toast(t('cal.titleRequired'))
   saving.value = true
   try {
     const r = await api.put(
@@ -73,12 +74,12 @@ async function saveItem() {
         title,
         priority: editPriority.value,
         description: editDesc.value,
-        dueTime: editDue.value ? localInputToGmt(editDue.value) : null,
+        dueTime: editDue.value ? localToGmt(editDue.value, '23:59') : null,
       },
       true,
     )
     detail.value = r
-    toast(`已保存，版本 v${r?.version ?? ''}`)
+    toast(t('cal.savedVersion', { version: r?.version ?? '' }))
     emit('changed')
   } catch {
     /* 错误提示由请求拦截器统一给出 */
@@ -87,32 +88,14 @@ async function saveItem() {
   }
 }
 
-/** 推进状态（TODO→DOING→DONE→TODO） */
-async function advanceStatus() {
-  const d = detail.value
-  if (!d) return
-  const next: Record<string, string> = { TODO: 'DOING', DOING: 'DONE', DONE: 'TODO', CANCELLED: 'TODO' }
-  try {
-    const r = await api.put(
-      `/work_items/${d.workItemId}/status`,
-      { status: next[d.status] || 'DOING', version: d.version },
-      true,
-    )
-    detail.value = r
-    toast(`状态已更新为 ${workStatusLabel(r?.status)}`)
-    emit('changed')
-  } catch {
-    /* 错误提示由请求拦截器统一给出 */
-  }
-}
 
 async function addComment() {
   const d = detail.value
   if (!d) return
-  if (!commentText.value.trim()) return toast('请填写评论内容')
+  if (!commentText.value.trim()) return toast(t('cal.commentRequired'))
   try {
     await api.post(`/work_items/${d.workItemId}/comments`, { content: commentText.value.trim() }, true)
-    toast('评论已添加')
+    toast(t('cal.commentAdded'))
     commentText.value = ''
     // BUG-R14-001：同步刷新详情，页头评论数（detail.commentCount）随之更新
     const [c, r] = await Promise.all([
@@ -130,10 +113,10 @@ async function addComment() {
 async function deleteItem() {
   const d = detail.value
   if (!d) return
-  if (!window.confirm(`确定删除待办「${d.title || ''}」吗？`)) return
+  if (!window.confirm(t('cal.deleteConfirm', { title: d.title || '' }))) return
   try {
     await api.del(`/work_items/${d.workItemId}`, true)
-    toast('待办已删除')
+    toast(t('cal.todoDeleted'))
     emit('changed')
     emit('close')
   } catch {
@@ -141,101 +124,81 @@ async function deleteItem() {
   }
 }
 
-async function syncItem() {
-  const d = detail.value
-  if (!d) return
-  try {
-    const r = await api.post('/work_item_syncs', { workItemIds: [d.workItemId], target: 'FEISHU_TASK' }, true)
-    toast(`同步确认单已生成${r?.confirmationId ? `：${r.confirmationId}` : ''}，请在日程管理「待我确认」中确认`)
-    emit('changed')
-  } catch {
-    /* 错误提示由请求拦截器统一给出 */
-  }
-}
 
-const nextStatusLabel = computed(() => {
-  const s = detail.value?.status
-  if (s === 'TODO') return '开始处理'
-  if (s === 'DOING') return '标记完成'
-  if (s === 'DONE') return '重新打开'
-  return '重新打开'
-})
 </script>
 
 <template>
   <div class="drawer-mask" @click.self="emit('close')">
     <aside class="drawer-panel">
       <div class="drawer-head">
-        <div class="drawer-title">待办详情</div>
-        <button type="button" class="pop-close" aria-label="关闭" @click="emit('close')">✕</button>
+        <div class="drawer-title">{{ t('cal.todoDetail') }}</div>
+        <button type="button" class="pop-close" :aria-label="t('common.close')" @click="emit('close')">✕</button>
       </div>
 
       <div class="drawer-body">
-        <div v-if="loading" class="empty-hint">加载中…</div>
-        <div v-else-if="!detail" class="empty-hint">待办不存在或加载失败</div>
+        <div v-if="loading" class="empty-hint">{{ t('common.loading') }}</div>
+        <div v-else-if="!detail" class="empty-hint">{{ t('cal.todoNotFound') }}</div>
         <template v-else>
           <div class="wi-head">
             <div class="wi-title">{{ detail.title }}</div>
             <div class="wi-tags">
               <span class="tag" :class="workStatusClass(detail.status)">{{ workStatusLabel(detail.status) }}</span>
-              <span class="tag priority-tag" :class="priorityClass(detail.priority)">优先级 {{ priorityLabel(detail.priority) }}</span>
+              <span class="tag priority-tag" :class="priorityClass(detail.priority)">{{ t('cal.priorityText', { level: priorityLabel(detail.priority) }) }}</span>
               <span class="tag tag-gray">{{ workSyncLabel(detail.syncStatus) }}</span>
               <span class="tag tag-gray">v{{ detail.version }}</span>
             </div>
             <div class="wi-meta">
-              <span>责任人：{{ detail.ownerName || '—' }}</span>
-              <span>截止：{{ detail.dueTime ? formatGmtLocal(detail.dueTime) : '待定' }}</span>
-              <span>评论 {{ detail.commentCount ?? comments.length }}</span>
+              <span>{{ t('cal.owner', { name: detail.ownerName || '—' }) }}</span>
+              <span>{{ t('cal.dueLabel', { time: detail.dueTime ? formatGmtDate(detail.dueTime) : t('cal.tbd') }) }}</span>
+              <span>{{ t('cal.comments', { count: detail.commentCount ?? comments.length }) }}</span>
               <span><span class="tag" :class="sourceTypeClass(detail.sourceType)">{{ sourceTypeLabel(detail.sourceType) }}</span></span>
             </div>
           </div>
 
           <div class="form-item" style="margin-bottom: 10px">
-            <label>标题</label>
+            <label>{{ t('common.title') }}</label>
             <input v-model="editTitle" maxlength="120" />
           </div>
           <div class="form-row" style="margin-bottom: 10px">
             <div class="form-item">
-              <label>优先级</label>
+              <label>{{ t('common.priority') }}</label>
               <select v-model="editPriority">
-                <option value="LOW">低</option>
-                <option value="MEDIUM">中</option>
-                <option value="HIGH">高</option>
-                <option value="URGENT">紧急</option>
+                <option value="LOW">{{ t('labels.priLow') }}</option>
+                <option value="MEDIUM">{{ t('labels.priMedium') }}</option>
+                <option value="HIGH">{{ t('labels.priHigh') }}</option>
+                <option value="URGENT">{{ t('labels.priUrgent') }}</option>
               </select>
             </div>
             <div class="form-item">
-              <label>截止时间</label>
-              <input v-model="editDue" type="datetime-local" />
+              <label>{{ t('cal.dueDateLabel') }}</label>
+              <input v-model="editDue" type="date" />
             </div>
           </div>
           <div class="form-item" style="margin-bottom: 12px">
-            <label>描述</label>
-            <textarea v-model="editDesc" class="chat-input" style="width: 100%; min-height: 64px" maxlength="2000" placeholder="待办说明（可选）"></textarea>
+            <label>{{ t('common.description') }}</label>
+            <textarea v-model="editDesc" class="chat-input" style="width: 100%; min-height: 64px" maxlength="2000" :placeholder="t('cal.descPh')"></textarea>
           </div>
 
           <div class="drawer-actions">
-            <button class="btn btn-primary btn-sm" :disabled="saving" @click="saveItem">{{ saving ? '保存中…' : '保存' }}</button>
-            <button class="btn btn-ghost btn-sm" @click="advanceStatus">{{ nextStatusLabel }}</button>
-            <button class="btn btn-ghost btn-sm" @click="syncItem">同步飞书任务</button>
-            <button class="btn btn-danger-ghost btn-sm" @click="deleteItem">删除</button>
+            <button class="btn btn-primary btn-sm" :disabled="saving" @click="saveItem">{{ saving ? t('common.saving') : t('common.save') }}</button>
+            <button class="btn btn-danger-ghost btn-sm" @click="deleteItem">{{ t('common.delete') }}</button>
           </div>
 
-          <div class="drawer-section-title">评论</div>
+          <div class="drawer-section-title">{{ t('cal.commentsTitle') }}</div>
           <div class="wi-comment-form">
-            <input v-model="commentText" placeholder="写一条评论…" @keyup.enter="addComment" />
-            <button class="btn btn-ghost btn-sm" @click="addComment">发送</button>
+            <input v-model="commentText" :placeholder="t('cal.commentPh')" @keyup.enter="addComment" />
+            <button class="btn btn-ghost btn-sm" @click="addComment">{{ t('cal.send') }}</button>
           </div>
           <div v-if="comments.length" class="wi-comments">
             <div v-for="c in comments" :key="c.commentId" class="wi-comment">
               <div class="wi-comment-head">
-                <b>{{ c.authorName || '成员' }}</b>
+                <b>{{ c.authorName || t('common.member') }}</b>
                 <span>{{ c.createdAt || '' }}</span>
               </div>
               <div class="wi-comment-body">{{ c.content }}</div>
             </div>
           </div>
-          <div v-else class="empty-hint" style="padding: 14px 0">暂无评论</div>
+          <div v-else class="empty-hint" style="padding: 14px 0">{{ t('cal.noComments') }}</div>
         </template>
       </div>
     </aside>

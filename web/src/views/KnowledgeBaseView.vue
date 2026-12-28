@@ -3,6 +3,7 @@ import { computed, onMounted, ref } from 'vue'
 import { toast } from '../composables/useToast'
 import { api } from '../api/http'
 import { useReauth } from '../composables/useReauth'
+import { t } from '../i18n'
 
 interface KbAcl {
   scope?: string
@@ -135,9 +136,9 @@ const detailAclText = computed(() => {
   const d = detail.value
   if (!d) return '—'
   const a = d.acl
-  if (a.scope === 'DEPT') return `指定部门（${a.deptIds.join('、') || '—'}）`
-  if (a.scope === 'ROLE') return `指定角色（${a.roleCodes.join('、') || '—'}）`
-  if (a.scope === 'USER') return `指定成员（${a.userIds.join('、') || '—'}）`
+  if (a.scope === 'DEPT') return t('kbmanage.aclDept', { ids: a.deptIds.join(', ') || '—' })
+  if (a.scope === 'ROLE') return t('kbmanage.aclRole', { ids: a.roleCodes.join(', ') || '—' })
+  if (a.scope === 'USER') return t('kbmanage.aclUser', { ids: a.userIds.join(', ') || '—' })
   return aclLabel(a.scope)
 })
 
@@ -188,13 +189,13 @@ const reindexing = ref(false)
 function aclLabel(scope: string): string {
   switch ((scope || '').toUpperCase()) {
     case 'ALL':
-      return '全员可见'
+      return t('kbmanage.aclAll')
     case 'DEPT':
-      return '指定部门'
+      return t('kbmanage.aclDeptShort')
     case 'ROLE':
-      return '指定角色'
+      return t('kbmanage.aclRoleShort')
     case 'USER':
-      return '指定成员'
+      return t('kbmanage.aclUserShort')
     default:
       return scope || '—'
   }
@@ -203,11 +204,11 @@ function aclLabel(scope: string): string {
 function sensLabel(level: string): string {
   switch ((level || '').toUpperCase()) {
     case 'L1':
-      return 'L1 公开'
+      return t('doc.sensL1')
     case 'L2':
-      return 'L2 内部'
+      return t('doc.sensL2')
     case 'L3':
-      return 'L3 敏感'
+      return t('doc.sensL3')
     default:
       return level || '—'
   }
@@ -227,11 +228,11 @@ function sensClass(level: string): string {
 function indexLabel(status: string): string {
   switch ((status || '').toUpperCase()) {
     case 'READY':
-      return '正常'
+      return t('kbmanage.idxReady')
     case 'REBUILDING':
-      return '重建中'
+      return t('kbmanage.idxRebuilding')
     case 'FAILED':
-      return '失败'
+      return t('kbmanage.idxFailed')
     default:
       return status || '—'
   }
@@ -253,11 +254,11 @@ function indexClass(status: string): string {
 function parseLabel(status: string): string {
   switch ((status || '').toUpperCase()) {
     case 'PARSING':
-      return '解析中'
+      return t('doc.parseParsing')
     case 'PARSED':
-      return '已解析'
+      return t('doc.parseParsed')
     case 'FAILED':
-      return '解析失败'
+      return t('doc.parseFailed')
     default:
       return status || '—'
   }
@@ -279,15 +280,15 @@ function parseClass(status: string): string {
 function docIndexLabel(status: string): string {
   switch ((status || '').toUpperCase()) {
     case 'INDEXED':
-      return '已索引'
+      return t('doc.idxIndexed')
     case 'INDEXING':
-      return '索引中'
+      return t('doc.idxIndexing')
     case 'NOT_INDEXED':
-      return '未索引'
+      return t('doc.idxNotIndexed')
     case 'FAILED':
-      return '索引失败'
+      return t('doc.idxFailed')
     case 'REMOVING':
-      return '移除中'
+      return t('doc.idxRemoving')
     default:
       return status || '—'
   }
@@ -317,7 +318,7 @@ function toRow(x: any): KbRow {
   const acl: KbAcl = x?.acl || {}
   return {
     kbId: String(x?.kbId || ''),
-    name: x?.name || '未命名知识库',
+    name: x?.name || t('kb.unnamedKb'),
     description: x?.description || '',
     aclScope: acl.scope || 'ALL',
     sensitivityLevel: x?.sensitivityLevel || 'L2',
@@ -346,7 +347,7 @@ function toDetail(x: any): KbDetail {
   const info = x?.indexInfo
   return {
     kbId: String(x?.kbId || ''),
-    name: x?.name || '未命名知识库',
+    name: x?.name || t('kb.unnamedKb'),
     description: x?.description || '',
     acl,
     sensitivityLevel: x?.sensitivityLevel || 'L2',
@@ -375,7 +376,7 @@ function toDetail(x: any): KbDetail {
 function toKbDoc(x: any): KbDocRow {
   return {
     documentId: String(x?.documentId || ''),
-    name: x?.name || '未命名文档',
+    name: x?.name || t('doc.unnamedDoc'),
     fileType: x?.fileType || '—',
     sizeBytes: Number(x?.sizeBytes || 0),
     sensitivityLevel: x?.sensitivityLevel || 'L2',
@@ -408,7 +409,7 @@ async function load() {
     rows.value = []
     total.value = 0
     pages.value = 0
-    loadError.value = '知识库列表加载失败，请稍后重试'
+    loadError.value = t('kbmanage.listLoadFailed')
   } finally {
     loading.value = false
   }
@@ -465,33 +466,33 @@ function buildAcl(scope: string, deptIdsRaw: string, roleCodesRaw: string, userI
   if (scope === 'DEPT') {
     const ids = splitIds(deptIdsRaw)
     if (!ids.length) {
-      toast('可见范围为「指定部门」时，请填写部门 ID')
+      toast(t('kbmanage.deptRequired'))
       return null
     }
     if (ids.some((v) => !/^\d+$/.test(v))) {
-      toast('部门 ID 只能是数字，多个用逗号分隔')
+      toast(t('kbmanage.deptNumeric'))
       return null
     }
     acl.deptIds = ids
   } else if (scope === 'ROLE') {
     const codes = splitIds(roleCodesRaw)
     if (!codes.length) {
-      toast('可见范围为「指定角色」时，请填写角色编码')
+      toast(t('kbmanage.roleRequired'))
       return null
     }
     if (codes.some((v) => v.length > 64)) {
-      toast('角色编码不能超过 64 个字符')
+      toast(t('kbmanage.roleTooLong'))
       return null
     }
     acl.roleCodes = codes
   } else if (scope === 'USER') {
     const ids = splitIds(userIdsRaw)
     if (!ids.length) {
-      toast('可见范围为「指定成员」时，请填写用户 ID')
+      toast(t('kbmanage.userRequired'))
       return null
     }
     if (ids.some((v) => !/^\d+$/.test(v))) {
-      toast('用户 ID 只能是数字，多个用逗号分隔')
+      toast(t('kbmanage.userNumeric'))
       return null
     }
     acl.userIds = ids
@@ -519,15 +520,15 @@ async function submitCreate() {
   const name = form.value.name.trim()
   const description = form.value.description.trim()
   if (!name) {
-    toast('请填写知识库名称')
+    toast(t('kbmanage.nameRequired'))
     return
   }
   if (name.length > 64) {
-    toast('名称不能超过 64 个字符')
+    toast(t('kbmanage.nameTooLong'))
     return
   }
   if (description.length > 500) {
-    toast('描述不能超过 500 个字符')
+    toast(t('kbmanage.descTooLong'))
     return
   }
   const acl = buildAcl(form.value.scope, form.value.deptIds, form.value.roleCodes, form.value.userIds)
@@ -545,7 +546,7 @@ async function submitCreate() {
       },
       true,
     )
-    toast(`知识库已创建：${name}`)
+    toast(t('kbmanage.created', { name }))
     showCreate.value = false
     pageNum.value = 1
     await load()
@@ -617,7 +618,7 @@ async function loadKbDocs() {
     kbDocs.value = []
     docTotal.value = 0
     docPages.value = 0
-    docsError.value = '库内文档加载失败，请稍后重试'
+    docsError.value = t('kbmanage.docsLoadFailed')
   } finally {
     docsLoading.value = false
   }
@@ -672,15 +673,15 @@ async function submitEdit() {
   const name = editForm.value.name.trim()
   const description = editForm.value.description.trim()
   if (!name) {
-    toast('请填写知识库名称')
+    toast(t('kbmanage.nameRequired'))
     return
   }
   if (name.length > 64) {
-    toast('名称不能超过 64 个字符')
+    toast(t('kbmanage.nameTooLong'))
     return
   }
   if (description.length > 500) {
-    toast('描述不能超过 500 个字符')
+    toast(t('kbmanage.descTooLong'))
     return
   }
   const acl = buildAcl(editForm.value.scope, editForm.value.deptIds, editForm.value.roleCodes, editForm.value.userIds)
@@ -699,7 +700,7 @@ async function submitEdit() {
       },
       true,
     )
-    toast('知识库已更新')
+    toast(t('kbmanage.updated'))
     showEdit.value = false
     await Promise.all([loadDetail(), load()])
   } catch {
@@ -740,7 +741,7 @@ async function loadMyDocs() {
     myDocs.value = (d?.list || [])
       .map((x: any) => ({
         documentId: String(x?.documentId || ''),
-        name: x?.name || '未命名文档',
+        name: x?.name || t('doc.unnamedDoc'),
         fileType: x?.fileType || '—',
         parseStatus: x?.parseStatus || '',
         sensitivityLevel: x?.sensitivityLevel || 'L2',
@@ -762,7 +763,7 @@ function toggleDocSelection(docId: string) {
     return
   }
   if (selectedDocIds.value.length >= 50) {
-    toast('一次最多添加 50 篇文档')
+    toast(t('kbmanage.maxAddDocs'))
     return
   }
   selectedDocIds.value.push(docId)
@@ -772,7 +773,7 @@ function toggleDocSelection(docId: string) {
 async function submitAddDocs() {
   if (addingDocs.value) return
   if (!selectedDocIds.value.length) {
-    toast('请先勾选要添加的文档')
+    toast(t('kbmanage.selectDocsFirst'))
     return
   }
   addingDocs.value = true
@@ -782,7 +783,7 @@ async function submitAddDocs() {
       { documentIds: selectedDocIds.value },
       true,
     )
-    toast(`已添加 ${r?.documentIds?.length ?? selectedDocIds.value.length} 篇文档到知识库（任务 ${r?.taskId || '—'}）`)
+    toast(t('kbmanage.addedDocs', { count: r?.documentIds?.length ?? selectedDocIds.value.length, taskId: r?.taskId || '—' }))
     showAddDocs.value = false
     await Promise.all([loadDetail(), loadKbDocs(), load()])
   } catch {
@@ -804,7 +805,7 @@ async function confirmRemove() {
       `/knowledge_bases/${encodeURIComponent(detailKbId.value)}/documents/${encodeURIComponent(target.documentId)}`,
       true,
     )
-    toast(`已从知识库移除：${target.name}`)
+    toast(t('kbmanage.removedDoc', { name: target.name }))
     removeTarget.value = null
     if (kbDocs.value.length === 1 && docPageNum.value > 1) docPageNum.value -= 1
     await Promise.all([loadDetail(), loadKbDocs(), load()])
@@ -827,7 +828,7 @@ async function submitReindex() {
   if (reindexing.value) return
   const reason = reindexReason.value.trim()
   if (reason.length > 200) {
-    toast('重建原因不能超过 200 个字符')
+    toast(t('kbmanage.reasonTooLong'))
     return
   }
   reindexing.value = true
@@ -837,7 +838,7 @@ async function submitReindex() {
       { reason },
       true,
     )
-    toast(`重建任务已提交：${r?.reindexJobId || ''}（${r?.status || 'PENDING'}）`)
+    toast(t('kbmanage.reindexSubmitted', { id: r?.reindexJobId || '', status: r?.status || 'PENDING' }))
     showReindex.value = false
     await loadDetail()
     void pollReindex()
@@ -860,9 +861,9 @@ async function pollReindex() {
     if (!detail.value || detail.value.indexStatus !== 'REBUILDING') {
       await Promise.all([loadKbDocs(), load()])
       if (detail.value?.indexStatus === 'FAILED') {
-        toast(`索引重建失败：${detail.value.indexInfo?.failedReason || '请查看失败原因'}`)
+        toast(t('kbmanage.reindexFailed', { reason: detail.value.indexInfo?.failedReason || t('kbmanage.reindexFailedDefault') }))
       } else {
-        toast('索引重建完成')
+        toast(t('kbmanage.reindexDone'))
       }
       return
     }
@@ -884,7 +885,7 @@ async function confirmDelete() {
   try {
     reauthToken = await verify()
   } catch (e: any) {
-    toast(e?.message || '二次验证未完成')
+    toast(e?.message || t('reauth.incomplete'))
     deleting.value = false
     return
   }
@@ -892,7 +893,7 @@ async function confirmDelete() {
     await api.del(`/knowledge_bases/${encodeURIComponent(target.kbId)}`, true, {
       'X-Reauth-Token': reauthToken,
     })
-    toast(`知识库已删除：${target.name}`)
+    toast(t('kbmanage.deleteDone', { name: target.name }))
     deleteTarget.value = null
     if (detailOpen.value && detailKbId.value === target.kbId) closeDetail()
     if (rows.value.length === 1 && pageNum.value > 1) pageNum.value -= 1
@@ -915,8 +916,8 @@ onMounted(() => {
   <section class="page active">
     <div class="card card-pad">
       <div class="card-title">
-        知识库管理
-        <span class="more" style="cursor: pointer" @click="load">↻ 刷新</span>
+        {{ t('kbmanage.title') }}
+        <span class="more" style="cursor: pointer" @click="load">{{ t('common.refresh') }}</span>
       </div>
 
       <!-- 筛选：关键字 / 密级 / 启用状态，全部走后端查询参数 -->
@@ -924,75 +925,75 @@ onMounted(() => {
         <input
           v-model="keyword"
           class="kb-input"
-          placeholder="搜索知识库名称或描述"
+          :placeholder="t('kbmanage.searchPh')"
           @keydown.enter.exact.prevent="search"
         />
-        <select v-model="sensitivityFilter" class="kb-select" aria-label="按密级筛选" @change="search">
-          <option value="">全部密级</option>
-          <option value="L1">L1 公开</option>
-          <option value="L2">L2 内部</option>
-          <option value="L3">L3 敏感</option>
+        <select v-model="sensitivityFilter" class="kb-select" :aria-label="t('kbmanage.filterSensAria')" @change="search">
+          <option value="">{{ t('doc.allSensitivity') }}</option>
+          <option value="L1">{{ t('doc.sensL1') }}</option>
+          <option value="L2">{{ t('doc.sensL2') }}</option>
+          <option value="L3">{{ t('doc.sensL3') }}</option>
         </select>
-        <select v-model="enabledFilter" class="kb-select" aria-label="按启用状态筛选" @change="search">
-          <option value="">全部状态</option>
-          <option value="true">已启用</option>
-          <option value="false">已停用</option>
+        <select v-model="enabledFilter" class="kb-select" :aria-label="t('kbmanage.filterEnabledAria')" @change="search">
+          <option value="">{{ t('kbmanage.allStatus') }}</option>
+          <option value="true">{{ t('kbmanage.enabledYes') }}</option>
+          <option value="false">{{ t('kbmanage.enabledNo') }}</option>
         </select>
         <button class="btn btn-ghost btn-sm" :disabled="loading" @click="search">
-          {{ loading ? '查询中…' : '搜索' }}
+          {{ loading ? t('kbmanage.querying') : t('common.search') }}
         </button>
-        <button class="btn btn-ghost btn-sm" @click="resetFilters">重置</button>
+        <button class="btn btn-ghost btn-sm" @click="resetFilters">{{ t('doc.reset') }}</button>
         <div class="kb-spacer"></div>
-        <button v-if="canManage" class="btn btn-primary btn-sm" @click="openCreate">＋ 新建知识库</button>
+        <button v-if="canManage" class="btn btn-primary btn-sm" @click="openCreate">{{ t('kbmanage.newBtn') }}</button>
       </div>
 
       <table>
         <tr>
-          <th>知识库</th>
-          <th>密级</th>
-          <th>可见范围</th>
-          <th>文档 / 切片</th>
-          <th>索引</th>
-          <th>状态</th>
-          <th>负责人</th>
-          <th>更新时间</th>
-          <th>操作</th>
+          <th>{{ t('kbmanage.thKb') }}</th>
+          <th>{{ t('doc.sensitivity') }}</th>
+          <th>{{ t('kbmanage.aclLabel') }}</th>
+          <th>{{ t('kbmanage.docsChunksLabel') }}</th>
+          <th>{{ t('kbmanage.thIndex') }}</th>
+          <th>{{ t('kbmanage.thStatus') }}</th>
+          <th>{{ t('doc.owner') }}</th>
+          <th>{{ t('doc.updatedAt') }}</th>
+          <th>{{ t('tasks.thAction') }}</th>
         </tr>
         <tr v-if="!loading && !rows.length">
           <td colspan="9" style="text-align: center; color: var(--text-3); padding: 28px 0">
-            {{ loadError || (live ? '暂无知识库，点击右上角「新建知识库」创建第一个' : '知识库加载失败，请稍后重试') }}
+            {{ loadError || (live ? t('kbmanage.emptyList') : t('kbmanage.loadFailed')) }}
           </td>
         </tr>
         <tr v-for="r in rows" :key="r.kbId">
           <td>
             <b class="kb-link" @click="openDetail(r.kbId)">{{ r.name }}</b>
             <br />
-            <span class="kb-sub">{{ r.description || '（无描述）' }}</span>
+            <span class="kb-sub">{{ r.description || t('kbmanage.noDesc') }}</span>
             <br />
             <span class="kb-id">{{ r.kbId }}</span>
           </td>
           <td><span class="tag" :class="sensClass(r.sensitivityLevel)">{{ sensLabel(r.sensitivityLevel) }}</span></td>
           <td>{{ aclLabel(r.aclScope) }}</td>
-          <td>{{ r.documentCount }} 篇 / {{ r.chunkCount }} 切片</td>
+          <td>{{ t('kbmanage.docsChunks', { docs: r.documentCount, chunks: r.chunkCount }) }}</td>
           <td>
             <span class="tag" :class="indexClass(r.indexStatus)">{{ indexLabel(r.indexStatus) }}</span>
             <span class="kb-sub" style="margin-left: 4px">v{{ r.indexVersion }}</span>
           </td>
           <td>
-            <span class="tag" :class="r.enabled ? 'tag-green' : 'tag-gray'">{{ r.enabled ? '启用' : '停用' }}</span>
+            <span class="tag" :class="r.enabled ? 'tag-green' : 'tag-gray'">{{ r.enabled ? t('kbmanage.enabledOn') : t('kbmanage.enabledOff') }}</span>
           </td>
           <td>{{ r.ownerName }}</td>
           <td>{{ r.updatedAt || '—' }}</td>
           <td>
             <div style="display: flex; gap: 6px; flex-wrap: wrap">
-              <button class="btn btn-ghost btn-sm" @click="openDetail(r.kbId)">详情</button>
+              <button class="btn btn-ghost btn-sm" @click="openDetail(r.kbId)">{{ t('kbmanage.detailBtn') }}</button>
               <button
                 v-if="canDelete(r)"
                 class="btn btn-ghost btn-sm kb-danger"
                 :disabled="deleting"
                 @click="askDelete(r)"
               >
-                删除
+                {{ t('common.delete') }}
               </button>
             </div>
           </td>
@@ -1000,16 +1001,16 @@ onMounted(() => {
       </table>
 
       <div class="kb-pager">
-        <span class="kb-sub">共 {{ total }} 个知识库 · 第 {{ pageNum }} / {{ pages || 1 }} 页</span>
+        <span class="kb-sub">{{ t('kbmanage.totalKbs', { total, page: pageNum, pages: pages || 1 }) }}</span>
         <div class="kb-spacer"></div>
-        <select v-model.number="pageSize" class="kb-select" aria-label="每页条数" @change="changePageSize">
-          <option v-for="s in PAGE_SIZES" :key="s" :value="s">{{ s }} 条/页</option>
+        <select v-model.number="pageSize" class="kb-select" :aria-label="t('doc.pageSizeAria')" @change="changePageSize">
+          <option v-for="s in PAGE_SIZES" :key="s" :value="s">{{ t('doc.perPage', { n: s }) }}</option>
         </select>
         <button class="btn btn-ghost btn-sm" :disabled="loading || pageNum <= 1" @click="goPage(pageNum - 1)">
-          上一页
+          {{ t('doc.prevPage') }}
         </button>
         <button class="btn btn-ghost btn-sm" :disabled="loading || pageNum >= pages" @click="goPage(pageNum + 1)">
-          下一页
+          {{ t('doc.nextPage') }}
         </button>
       </div>
     </div>
@@ -1017,62 +1018,60 @@ onMounted(() => {
     <!-- 新建知识库弹窗：POST /api/knowledge_bases（需 kb:manage + Idempotency-Key） -->
     <div v-if="showCreate" class="modal-mask" @click.self="showCreate = false">
       <div class="card card-pad modal-card">
-        <div class="card-title" style="margin-bottom: 6px">新建知识库</div>
-        <div class="empty-hint" style="margin-bottom: 14px; line-height: 1.7">
-          创建后可在知识库中关联已上传的文档；向量模型默认使用 <code>text-embedding-v4</code>。
-        </div>
+        <div class="card-title" style="margin-bottom: 6px">{{ t('kbmanage.createTitle') }}</div>
+        <div class="empty-hint" style="margin-bottom: 14px; line-height: 1.7" v-html="t('kbmanage.createHintHtml')"></div>
         <div class="form-item">
-          <label for="kb-name">名称 <span class="kb-required">*</span></label>
-          <input id="kb-name" v-model="form.name" maxlength="64" placeholder="例如：财务制度知识库" />
+          <label for="kb-name">{{ t('kbmanage.nameLabel') }} <span class="kb-required">*</span></label>
+          <input id="kb-name" v-model="form.name" maxlength="64" :placeholder="t('kbmanage.namePh')" />
           <div class="kb-counter">{{ form.name.length }} / 64</div>
         </div>
         <div class="form-item">
-          <label for="kb-desc">描述</label>
-          <textarea id="kb-desc" v-model="form.description" maxlength="500" rows="3" placeholder="选填，最多 500 字"></textarea>
+          <label for="kb-desc">{{ t('common.description') }}</label>
+          <textarea id="kb-desc" v-model="form.description" maxlength="500" rows="3" :placeholder="t('kbmanage.descPh')"></textarea>
           <div class="kb-counter">{{ form.description.length }} / 500</div>
         </div>
         <div class="form-item">
-          <label for="kb-sens">密级 <span class="kb-required">*</span></label>
+          <label for="kb-sens">{{ t('doc.sensitivity') }} <span class="kb-required">*</span></label>
           <select id="kb-sens" v-model="form.sensitivityLevel">
-            <option value="L1">L1 公开</option>
-            <option value="L2">L2 内部</option>
-            <option value="L3">L3 敏感</option>
+            <option value="L1">{{ t('doc.sensL1') }}</option>
+            <option value="L2">{{ t('doc.sensL2') }}</option>
+            <option value="L3">{{ t('doc.sensL3') }}</option>
           </select>
         </div>
         <div class="form-item">
-          <label for="kb-scope">可见范围 <span class="kb-required">*</span></label>
+          <label for="kb-scope">{{ t('kbmanage.aclLabel') }} <span class="kb-required">*</span></label>
           <select id="kb-scope" v-model="form.scope">
-            <option value="ALL">全员可见</option>
-            <option value="DEPT">指定部门</option>
-            <option value="ROLE">指定角色</option>
-            <option value="USER">指定成员</option>
+            <option value="ALL">{{ t('kbmanage.aclAll') }}</option>
+            <option value="DEPT">{{ t('kbmanage.aclDeptShort') }}</option>
+            <option value="ROLE">{{ t('kbmanage.aclRoleShort') }}</option>
+            <option value="USER">{{ t('kbmanage.aclUserShort') }}</option>
           </select>
         </div>
         <div v-if="form.scope === 'DEPT'" class="form-item">
-          <label for="kb-dept">部门 ID <span class="kb-required">*</span></label>
-          <input id="kb-dept" v-model="form.deptIds" placeholder="多个用逗号分隔，例如：1001,1002" />
-          <div class="kb-counter">填写数字部门 ID，仅这些部门成员可见</div>
+          <label for="kb-dept">{{ t('kbmanage.deptIdLabel') }} <span class="kb-required">*</span></label>
+          <input id="kb-dept" v-model="form.deptIds" :placeholder="t('kbmanage.deptIdsPh')" />
+          <div class="kb-counter">{{ t('kbmanage.deptIdsHint') }}</div>
         </div>
         <div v-if="form.scope === 'ROLE'" class="form-item">
-          <label for="kb-role">角色编码 <span class="kb-required">*</span></label>
-          <input id="kb-role" v-model="form.roleCodes" placeholder="多个用逗号分隔，例如：EMPLOYEE,DEPT_MANAGER" />
-          <div class="kb-counter">填写角色 code，仅这些角色可见</div>
+          <label for="kb-role">{{ t('kbmanage.roleCodesLabel') }} <span class="kb-required">*</span></label>
+          <input id="kb-role" v-model="form.roleCodes" :placeholder="t('kbmanage.roleCodesPh')" />
+          <div class="kb-counter">{{ t('kbmanage.roleCodesHint') }}</div>
         </div>
         <div v-if="form.scope === 'USER'" class="form-item">
-          <label for="kb-user">用户 ID <span class="kb-required">*</span></label>
-          <input id="kb-user" v-model="form.userIds" placeholder="多个用逗号分隔，例如：2136433688833871873" />
-          <div class="kb-counter">填写数字用户 ID，仅这些成员可见</div>
+          <label for="kb-user">{{ t('kbmanage.userIdsLabel') }} <span class="kb-required">*</span></label>
+          <input id="kb-user" v-model="form.userIds" :placeholder="t('kbmanage.userIdsPh')" />
+          <div class="kb-counter">{{ t('kbmanage.userIdsHint') }}</div>
         </div>
         <div class="form-item">
           <label class="kb-check-label">
             <input v-model="form.enabled" type="checkbox" />
-            创建后立即启用
+            {{ t('kbmanage.enableOnCreate') }}
           </label>
         </div>
         <div style="display: flex; gap: 10px; justify-content: flex-end; margin-top: 6px">
-          <button class="btn btn-ghost" :disabled="creating" @click="showCreate = false">取消</button>
+          <button class="btn btn-ghost" :disabled="creating" @click="showCreate = false">{{ t('common.cancel') }}</button>
           <button class="btn btn-primary" :disabled="creating" @click="submitCreate">
-            {{ creating ? '创建中…' : '创建' }}
+            {{ creating ? t('common.creating') : t('common.create') }}
           </button>
         </div>
       </div>
@@ -1082,100 +1081,100 @@ onMounted(() => {
     <div v-if="detailOpen" class="modal-mask" @click.self="closeDetail">
       <div class="card card-pad modal-card kb-detail-card">
         <div class="card-title" style="margin-bottom: 10px">
-          {{ detail?.name || '知识库详情' }}
+          {{ detail?.name || t('kbmanage.detailTitle') }}
           <span v-if="detail" class="tag" :class="indexClass(detail.indexStatus)">{{ indexLabel(detail.indexStatus) }}</span>
-          <span class="more" style="cursor: pointer" @click="closeDetail">✕ 关闭</span>
+          <span class="more" style="cursor: pointer" @click="closeDetail">✕ {{ t('common.close') }}</span>
         </div>
 
-        <div v-if="detailLoading && !detail" class="empty-hint" style="padding: 40px 0">正在加载知识库详情…</div>
+        <div v-if="detailLoading && !detail" class="empty-hint" style="padding: 40px 0">{{ t('kbmanage.loadingDetail') }}</div>
 
         <template v-if="detail">
           <div class="kb-detail-actions">
-            <button v-if="canManageDetail" class="btn btn-ghost btn-sm" @click="openEdit">编辑</button>
-            <button v-if="canManageDetail" class="btn btn-ghost btn-sm" @click="openAddDocs">＋ 添加文档</button>
+            <button v-if="canManageDetail" class="btn btn-ghost btn-sm" @click="openEdit">{{ t('common.edit') }}</button>
+            <button v-if="canManageDetail" class="btn btn-ghost btn-sm" @click="openAddDocs">{{ t('kbmanage.addDocsBtn') }}</button>
             <button
               v-if="canManageDetail"
               class="btn btn-primary btn-sm"
               :disabled="detail.indexStatus === 'REBUILDING'"
               @click="openReindex"
             >
-              {{ detail.indexStatus === 'REBUILDING' ? '索引重建中…' : '重建索引' }}
+              {{ detail.indexStatus === 'REBUILDING' ? t('kbmanage.reindexing') : t('kbmanage.reindexBtn') }}
             </button>
             <div class="kb-spacer"></div>
-            <span class="kb-sub">最后更新：{{ detail.updatedAt || '—' }}</span>
+            <span class="kb-sub">{{ t('kbmanage.lastUpdated', { time: detail.updatedAt || '—' }) }}</span>
           </div>
 
           <div v-if="detail.indexStatus === 'FAILED' && detail.indexInfo?.failedReason" class="kb-warn" style="margin-bottom: 12px">
-            索引重建失败：{{ detail.indexInfo.failedReason }}
+            {{ t('kbmanage.reindexFailed', { reason: detail.indexInfo.failedReason }) }}
           </div>
 
           <div class="kb-detail-grid">
-            <div><span class="kb-detail-label">知识库 ID</span><span class="kb-id">{{ detail.kbId }}</span></div>
+            <div><span class="kb-detail-label">{{ t('kbmanage.kbIdLabel') }}</span><span class="kb-id">{{ detail.kbId }}</span></div>
             <div>
-              <span class="kb-detail-label">密级</span>
+              <span class="kb-detail-label">{{ t('doc.sensitivity') }}</span>
               <span class="tag" :class="sensClass(detail.sensitivityLevel)">{{ sensLabel(detail.sensitivityLevel) }}</span>
             </div>
             <div>
-              <span class="kb-detail-label">状态</span>
-              <span class="tag" :class="detail.enabled ? 'tag-green' : 'tag-gray'">{{ detail.enabled ? '启用' : '停用' }}</span>
+              <span class="kb-detail-label">{{ t('kbmanage.thStatus') }}</span>
+              <span class="tag" :class="detail.enabled ? 'tag-green' : 'tag-gray'">{{ detail.enabled ? t('kbmanage.enabledOn') : t('kbmanage.enabledOff') }}</span>
             </div>
-            <div><span class="kb-detail-label">负责人</span>{{ detail.ownerName || '—' }}</div>
-            <div><span class="kb-detail-label">可见范围</span>{{ detailAclText }}</div>
-            <div><span class="kb-detail-label">向量模型</span>{{ detail.embeddingModel || '—' }}</div>
-            <div><span class="kb-detail-label">文档 / 切片</span>{{ detail.documentCount }} 篇 / {{ detail.chunkCount }} 切片</div>
+            <div><span class="kb-detail-label">{{ t('doc.owner') }}</span>{{ detail.ownerName || '—' }}</div>
+            <div><span class="kb-detail-label">{{ t('kbmanage.aclLabel') }}</span>{{ detailAclText }}</div>
+            <div><span class="kb-detail-label">{{ t('kbmanage.embeddingModel') }}</span>{{ detail.embeddingModel || '—' }}</div>
+            <div><span class="kb-detail-label">{{ t('kbmanage.docsChunksLabel') }}</span>{{ t('kbmanage.docsChunks', { docs: detail.documentCount, chunks: detail.chunkCount }) }}</div>
             <div>
-              <span class="kb-detail-label">索引版本</span>
+              <span class="kb-detail-label">{{ t('kbmanage.indexVersion') }}</span>
               <span class="tag" :class="indexClass(detail.indexStatus)">{{ indexLabel(detail.indexStatus) }}</span>
               <span class="kb-sub" style="margin-left: 4px">v{{ detail.indexVersion }}</span>
             </div>
-            <div><span class="kb-detail-label">最近索引时间</span>{{ detail.indexInfo?.lastIndexedAt || '—' }}</div>
-            <div><span class="kb-detail-label">数据版本号</span>{{ detail.version }}</div>
-            <div><span class="kb-detail-label">创建时间</span>{{ detail.createdAt || '—' }}</div>
-            <div><span class="kb-detail-label">描述</span>{{ detail.description || '（无描述）' }}</div>
+            <div><span class="kb-detail-label">{{ t('kbmanage.lastIndexedAt') }}</span>{{ detail.indexInfo?.lastIndexedAt || '—' }}</div>
+            <div><span class="kb-detail-label">{{ t('kbmanage.dataVersion') }}</span>{{ detail.version }}</div>
+            <div><span class="kb-detail-label">{{ t('doc.createdAt') }}</span>{{ detail.createdAt || '—' }}</div>
+            <div><span class="kb-detail-label">{{ t('common.description') }}</span>{{ detail.description || t('kbmanage.noDesc') }}</div>
           </div>
 
-          <div class="kb-section-title">库内文档（{{ docTotal }}）</div>
+          <div class="kb-section-title">{{ t('kbmanage.kbDocsTitle', { count: docTotal }) }}</div>
           <div class="kb-toolbar" style="margin-bottom: 10px">
             <input
               v-model="docKeyword"
               class="kb-input"
               style="width: 180px"
-              placeholder="搜索文档名称"
+              :placeholder="t('doc.searchNamePh')"
               @keydown.enter.exact.prevent="searchDocs"
             />
-            <select v-model="docParseStatus" class="kb-select" aria-label="按解析状态筛选" @change="searchDocs">
-              <option value="">全部解析状态</option>
-              <option value="PARSING">解析中</option>
-              <option value="PARSED">已解析</option>
-              <option value="FAILED">解析失败</option>
+            <select v-model="docParseStatus" class="kb-select" :aria-label="t('doc.filterParseStatus')" @change="searchDocs">
+              <option value="">{{ t('doc.allParseStatus') }}</option>
+              <option value="PARSING">{{ t('doc.parseParsing') }}</option>
+              <option value="PARSED">{{ t('doc.parseParsed') }}</option>
+              <option value="FAILED">{{ t('doc.parseFailed') }}</option>
             </select>
-            <select v-model="docIndexStatus" class="kb-select" aria-label="按索引状态筛选" @change="searchDocs">
-              <option value="">全部索引状态</option>
-              <option value="NOT_INDEXED">未索引</option>
-              <option value="INDEXING">索引中</option>
-              <option value="INDEXED">已索引</option>
-              <option value="FAILED">索引失败</option>
-              <option value="REMOVING">移除中</option>
+            <select v-model="docIndexStatus" class="kb-select" :aria-label="t('kbmanage.filterIndexAria')" @change="searchDocs">
+              <option value="">{{ t('kbmanage.allIndexStatus') }}</option>
+              <option value="NOT_INDEXED">{{ t('doc.idxNotIndexed') }}</option>
+              <option value="INDEXING">{{ t('doc.idxIndexing') }}</option>
+              <option value="INDEXED">{{ t('doc.idxIndexed') }}</option>
+              <option value="FAILED">{{ t('doc.idxFailed') }}</option>
+              <option value="REMOVING">{{ t('doc.idxRemoving') }}</option>
             </select>
             <button class="btn btn-ghost btn-sm" :disabled="docsLoading" @click="searchDocs">
-              {{ docsLoading ? '查询中…' : '搜索' }}
+              {{ docsLoading ? t('kbmanage.querying') : t('common.search') }}
             </button>
-            <button class="btn btn-ghost btn-sm" @click="resetDocFilters">重置</button>
+            <button class="btn btn-ghost btn-sm" @click="resetDocFilters">{{ t('doc.reset') }}</button>
           </div>
 
           <table>
             <tr>
-              <th>文档</th>
-              <th>类型 / 密级</th>
-              <th>解析</th>
-              <th>索引</th>
-              <th>切片</th>
-              <th>更新时间</th>
-              <th>操作</th>
+              <th>{{ t('kbmanage.thDoc') }}</th>
+              <th>{{ t('kbmanage.thTypeSens') }}</th>
+              <th>{{ t('kbmanage.thParse') }}</th>
+              <th>{{ t('kbmanage.thIndex') }}</th>
+              <th>{{ t('kbmanage.thChunks') }}</th>
+              <th>{{ t('doc.updatedAt') }}</th>
+              <th>{{ t('tasks.thAction') }}</th>
             </tr>
             <tr v-if="!docsLoading && !kbDocs.length">
               <td colspan="7" style="text-align: center; color: var(--text-3); padding: 22px 0">
-                {{ docsError || '库内暂无文档，点击上方「添加文档」从我的文档中关联' }}
+                {{ docsError || t('kbmanage.docsEmpty') }}
               </td>
             </tr>
             <tr v-for="d in kbDocs" :key="d.documentId">
@@ -1198,7 +1197,7 @@ onMounted(() => {
                   :disabled="removing"
                   @click="removeTarget = d"
                 >
-                  移除
+                  {{ t('kb.remove') }}
                 </button>
                 <span v-else class="kb-sub">—</span>
               </td>
@@ -1206,16 +1205,16 @@ onMounted(() => {
           </table>
 
           <div class="kb-pager">
-            <span class="kb-sub">共 {{ docTotal }} 篇文档 · 第 {{ docPageNum }} / {{ docPages || 1 }} 页</span>
+            <span class="kb-sub">{{ t('kbmanage.docPager', { total: docTotal, page: docPageNum, pages: docPages || 1 }) }}</span>
             <div class="kb-spacer"></div>
-            <select v-model.number="docPageSize" class="kb-select" aria-label="库内文档每页条数" @change="changeDocPageSize">
-              <option v-for="s in PAGE_SIZES" :key="s" :value="s">{{ s }} 条/页</option>
+            <select v-model.number="docPageSize" class="kb-select" :aria-label="t('kbmanage.docPageSizeAria')" @change="changeDocPageSize">
+              <option v-for="s in PAGE_SIZES" :key="s" :value="s">{{ t('doc.perPage', { n: s }) }}</option>
             </select>
             <button class="btn btn-ghost btn-sm" :disabled="docsLoading || docPageNum <= 1" @click="goDocPage(docPageNum - 1)">
-              上一页
+              {{ t('doc.prevPage') }}
             </button>
             <button class="btn btn-ghost btn-sm" :disabled="docsLoading || docPageNum >= docPages" @click="goDocPage(docPageNum + 1)">
-              下一页
+              {{ t('doc.nextPage') }}
             </button>
           </div>
         </template>
@@ -1225,59 +1224,59 @@ onMounted(() => {
     <!-- 7.4 编辑知识库弹窗 -->
     <div v-if="showEdit && detail" class="modal-mask" @click.self="editing || (showEdit = false)">
       <div class="card card-pad modal-card">
-        <div class="card-title" style="margin-bottom: 10px">编辑知识库 · {{ detail.name }}</div>
+        <div class="card-title" style="margin-bottom: 10px">{{ t('kbmanage.editTitle', { name: detail.name }) }}</div>
         <div class="form-item">
-          <label for="kb-edit-name">名称 <span class="kb-required">*</span></label>
-          <input id="kb-edit-name" v-model="editForm.name" maxlength="64" placeholder="知识库名称" />
+          <label for="kb-edit-name">{{ t('kbmanage.nameLabel') }} <span class="kb-required">*</span></label>
+          <input id="kb-edit-name" v-model="editForm.name" maxlength="64" :placeholder="t('kbmanage.kbNamePh')" />
           <div class="kb-counter">{{ editForm.name.length }} / 64</div>
         </div>
         <div class="form-item">
-          <label for="kb-edit-desc">描述</label>
-          <textarea id="kb-edit-desc" v-model="editForm.description" maxlength="500" rows="3" placeholder="选填，最多 500 字"></textarea>
+          <label for="kb-edit-desc">{{ t('common.description') }}</label>
+          <textarea id="kb-edit-desc" v-model="editForm.description" maxlength="500" rows="3" :placeholder="t('kbmanage.descPh')"></textarea>
           <div class="kb-counter">{{ editForm.description.length }} / 500</div>
         </div>
         <div class="form-item">
-          <label for="kb-edit-sens">密级 <span class="kb-required">*</span></label>
+          <label for="kb-edit-sens">{{ t('doc.sensitivity') }} <span class="kb-required">*</span></label>
           <select id="kb-edit-sens" v-model="editForm.sensitivityLevel">
-            <option value="L1">L1 公开</option>
-            <option value="L2">L2 内部</option>
-            <option value="L3">L3 敏感</option>
+            <option value="L1">{{ t('doc.sensL1') }}</option>
+            <option value="L2">{{ t('doc.sensL2') }}</option>
+            <option value="L3">{{ t('doc.sensL3') }}</option>
           </select>
         </div>
         <div class="form-item">
-          <label for="kb-edit-scope">可见范围 <span class="kb-required">*</span></label>
+          <label for="kb-edit-scope">{{ t('kbmanage.aclLabel') }} <span class="kb-required">*</span></label>
           <select id="kb-edit-scope" v-model="editForm.scope">
-            <option value="ALL">全员可见</option>
-            <option value="DEPT">指定部门</option>
-            <option value="ROLE">指定角色</option>
-            <option value="USER">指定成员</option>
+            <option value="ALL">{{ t('kbmanage.aclAll') }}</option>
+            <option value="DEPT">{{ t('kbmanage.aclDeptShort') }}</option>
+            <option value="ROLE">{{ t('kbmanage.aclRoleShort') }}</option>
+            <option value="USER">{{ t('kbmanage.aclUserShort') }}</option>
           </select>
         </div>
         <div v-if="editForm.scope === 'DEPT'" class="form-item">
-          <label for="kb-edit-dept">部门 ID <span class="kb-required">*</span></label>
-          <input id="kb-edit-dept" v-model="editForm.deptIds" placeholder="多个用逗号分隔，例如：1001,1002" />
+          <label for="kb-edit-dept">{{ t('kbmanage.deptIdLabel') }} <span class="kb-required">*</span></label>
+          <input id="kb-edit-dept" v-model="editForm.deptIds" :placeholder="t('kbmanage.deptIdsPh')" />
         </div>
         <div v-if="editForm.scope === 'ROLE'" class="form-item">
-          <label for="kb-edit-role">角色编码 <span class="kb-required">*</span></label>
-          <input id="kb-edit-role" v-model="editForm.roleCodes" placeholder="多个用逗号分隔，例如：EMPLOYEE,DEPT_MANAGER" />
+          <label for="kb-edit-role">{{ t('kbmanage.roleCodesLabel') }} <span class="kb-required">*</span></label>
+          <input id="kb-edit-role" v-model="editForm.roleCodes" :placeholder="t('kbmanage.roleCodesPh')" />
         </div>
         <div v-if="editForm.scope === 'USER'" class="form-item">
-          <label for="kb-edit-user">用户 ID <span class="kb-required">*</span></label>
-          <input id="kb-edit-user" v-model="editForm.userIds" placeholder="多个用逗号分隔，例如：2136433688833871873" />
+          <label for="kb-edit-user">{{ t('kbmanage.userIdsLabel') }} <span class="kb-required">*</span></label>
+          <input id="kb-edit-user" v-model="editForm.userIds" :placeholder="t('kbmanage.userIdsPh')" />
         </div>
         <div class="form-item">
           <label class="kb-check-label">
             <input v-model="editForm.enabled" type="checkbox" />
-            启用该知识库
+            {{ t('kbmanage.enableOnEdit') }}
           </label>
         </div>
         <div class="kb-counter" style="margin-bottom: 8px; text-align: left">
-          乐观锁版本：v{{ detail.version }}（若期间被他人修改，提交后会提示版本冲突并刷新最新数据）
+          {{ t('kbmanage.optimisticNote', { version: detail.version }) }}
         </div>
         <div style="display: flex; gap: 10px; justify-content: flex-end; margin-top: 6px">
-          <button class="btn btn-ghost" :disabled="editing" @click="showEdit = false">取消</button>
+          <button class="btn btn-ghost" :disabled="editing" @click="showEdit = false">{{ t('common.cancel') }}</button>
           <button class="btn btn-primary" :disabled="editing" @click="submitEdit">
-            {{ editing ? '保存中…' : '保存' }}
+            {{ editing ? t('common.saving') : t('common.save') }}
           </button>
         </div>
       </div>
@@ -1286,27 +1285,25 @@ onMounted(() => {
     <!-- 7.7 添加文档弹窗：从我的文档中勾选 1~50 篇关联进知识库 -->
     <div v-if="showAddDocs" class="modal-mask" @click.self="addingDocs || (showAddDocs = false)">
       <div class="card card-pad modal-card" style="width: 640px">
-        <div class="card-title" style="margin-bottom: 8px">添加文档 · {{ detail?.name || '' }}</div>
-        <div class="empty-hint" style="text-align: left; padding: 0 0 10px; line-height: 1.7">
-          从「我的文档」中勾选要加入知识库的文档（1~50 篇）；已在库中的文档自动置灰，重复添加会被忽略。
-        </div>
+        <div class="card-title" style="margin-bottom: 8px">{{ t('kbmanage.addDocsTitle', { name: detail?.name || '' }) }}</div>
+        <div class="empty-hint" style="text-align: left; padding: 0 0 10px; line-height: 1.7">{{ t('kbmanage.addDocsHint') }}</div>
         <div class="kb-toolbar" style="margin-bottom: 10px">
           <input
             v-model="addDocsKeyword"
             class="kb-input"
             style="width: 220px"
-            placeholder="搜索我的文档名称"
+            :placeholder="t('kbmanage.addDocsSearchPh')"
             @keydown.enter.exact.prevent="loadMyDocs"
           />
           <button class="btn btn-ghost btn-sm" :disabled="addDocsLoading" @click="loadMyDocs">
-            {{ addDocsLoading ? '查询中…' : '搜索' }}
+            {{ addDocsLoading ? t('kbmanage.querying') : t('common.search') }}
           </button>
           <div class="kb-spacer"></div>
-          <span class="kb-sub">已选 {{ selectedDocIds.length }} / 50</span>
+          <span class="kb-sub">{{ t('kbmanage.selectedCount', { count: selectedDocIds.length }) }}</span>
         </div>
         <div class="kb-pick-list">
           <div v-if="!addDocsLoading && !myDocs.length" class="empty-hint" style="padding: 22px 0">
-            暂无可添加的文档，请先到「文档处理」上传文档
+            {{ t('kbmanage.noMyDocs') }}
           </div>
           <label
             v-for="m in myDocs"
@@ -1326,13 +1323,13 @@ onMounted(() => {
                 {{ m.fileType }} · {{ fmtSize(m.sizeBytes) }} · {{ parseLabel(m.parseStatus) }} · {{ m.documentId }}
               </div>
             </div>
-            <span v-if="existingKbDocIds.has(m.documentId)" class="tag tag-gray">已在库中</span>
+            <span v-if="existingKbDocIds.has(m.documentId)" class="tag tag-gray">{{ t('kbmanage.alreadyInKb') }}</span>
           </label>
         </div>
         <div style="display: flex; gap: 10px; justify-content: flex-end; margin-top: 14px">
-          <button class="btn btn-ghost" :disabled="addingDocs" @click="showAddDocs = false">取消</button>
+          <button class="btn btn-ghost" :disabled="addingDocs" @click="showAddDocs = false">{{ t('common.cancel') }}</button>
           <button class="btn btn-primary" :disabled="addingDocs || !selectedDocIds.length" @click="submitAddDocs">
-            {{ addingDocs ? '添加中…' : `添加所选文档（${selectedDocIds.length}）` }}
+            {{ addingDocs ? t('kbmanage.addingDocs') : t('kbmanage.addSelected', { count: selectedDocIds.length }) }}
           </button>
         </div>
       </div>
@@ -1341,18 +1338,15 @@ onMounted(() => {
     <!-- 7.8 移除文档确认弹窗 -->
     <div v-if="removeTarget" class="modal-mask" @click.self="removing || (removeTarget = null)">
       <div class="card card-pad modal-card" style="width: 460px">
-        <div class="card-title" style="margin-bottom: 8px">从知识库移除文档</div>
-        <div class="kb-warn">
-          将解除该文档与当前知识库的关联，并清理本库中的切片与向量；<br />
-          文档本身仍保留在「我的文档」中，不影响其他知识库。
-        </div>
+        <div class="card-title" style="margin-bottom: 8px">{{ t('kbmanage.removeTitle') }}</div>
+        <div class="kb-warn" v-html="t('kbmanage.removeWarnHtml')"></div>
         <div class="empty-hint" style="text-align: left; padding: 8px 0 0">
-          文档：<code>{{ removeTarget.name }}</code>
+          {{ t('kbmanage.docLabel') }}<code>{{ removeTarget.name }}</code>
         </div>
         <div style="display: flex; gap: 10px; justify-content: flex-end; margin-top: 16px">
-          <button class="btn btn-ghost" :disabled="removing" @click="removeTarget = null">取消</button>
+          <button class="btn btn-ghost" :disabled="removing" @click="removeTarget = null">{{ t('common.cancel') }}</button>
           <button class="btn btn-danger" :disabled="removing" @click="confirmRemove">
-            {{ removing ? '移除中…' : '确认移除' }}
+            {{ removing ? t('common.removing') : t('kbmanage.confirmRemove') }}
           </button>
         </div>
       </div>
@@ -1361,20 +1355,17 @@ onMounted(() => {
     <!-- 7.9 重建索引弹窗 -->
     <div v-if="showReindex" class="modal-mask" @click.self="reindexing || (showReindex = false)">
       <div class="card card-pad modal-card" style="width: 480px">
-        <div class="card-title" style="margin-bottom: 8px">重建索引 · {{ detail?.name || '' }}</div>
-        <div class="empty-hint" style="text-align: left; padding: 0 0 10px; line-height: 1.7">
-          将为库内全部文档重新生成切片与向量（任务异步执行，期间旧索引仍可检索）；
-          若已有任务进行中，接口会返回 409（A0430）拒绝重复触发。
-        </div>
+        <div class="card-title" style="margin-bottom: 8px">{{ t('kbmanage.reindexTitle', { name: detail?.name || '' }) }}</div>
+        <div class="empty-hint" style="text-align: left; padding: 0 0 10px; line-height: 1.7">{{ t('kbmanage.reindexHint') }}</div>
         <div class="form-item">
-          <label for="kb-reindex-reason">重建原因（选填，最多 200 字）</label>
-          <textarea id="kb-reindex-reason" v-model="reindexReason" maxlength="200" rows="3" placeholder="例如：文档解析模型升级后全量重建"></textarea>
+          <label for="kb-reindex-reason">{{ t('kbmanage.reasonLabel') }}</label>
+          <textarea id="kb-reindex-reason" v-model="reindexReason" maxlength="200" rows="3" :placeholder="t('kbmanage.reasonPh')"></textarea>
           <div class="kb-counter">{{ reindexReason.length }} / 200</div>
         </div>
         <div style="display: flex; gap: 10px; justify-content: flex-end; margin-top: 6px">
-          <button class="btn btn-ghost" :disabled="reindexing" @click="showReindex = false">取消</button>
+          <button class="btn btn-ghost" :disabled="reindexing" @click="showReindex = false">{{ t('common.cancel') }}</button>
           <button class="btn btn-primary" :disabled="reindexing" @click="submitReindex">
-            {{ reindexing ? '提交中…' : '开始重建' }}
+            {{ reindexing ? t('common.submitting') : t('kbmanage.startReindex') }}
           </button>
         </div>
       </div>
@@ -1383,20 +1374,15 @@ onMounted(() => {
     <!-- 删除确认弹窗：DELETE /api/knowledge_bases/{kbId}（需二次验证 X-Reauth-Token + Idempotency-Key） -->
     <div v-if="deleteTarget" class="modal-mask" @click.self="deleting || (deleteTarget = null)">
       <div class="card card-pad modal-card" style="width: 460px">
-        <div class="card-title" style="margin-bottom: 8px">删除知识库 · {{ deleteTarget.name }}</div>
-        <div class="kb-warn">
-          删除立即生效，且不可恢复：<br />
-          · 知识库及其可见范围配置将被删除；<br />
-          · 库内关联文档的切片与向量将被清理（仍被其他知识库引用的文档只解除本库关联）；<br />
-          · 该操作需要完成飞书二次验证。
-        </div>
+        <div class="card-title" style="margin-bottom: 8px">{{ t('kbmanage.deleteTitle', { name: deleteTarget.name }) }}</div>
+        <div class="kb-warn" v-html="t('kbmanage.deleteWarnHtml')"></div>
         <div class="empty-hint" style="text-align: left; padding: 8px 0 0">
-          kbId：<code>{{ deleteTarget.kbId }}</code>
+          {{ t('kbmanage.kbIdPrefix') }}<code>{{ deleteTarget.kbId }}</code>
         </div>
         <div style="display: flex; gap: 10px; justify-content: flex-end; margin-top: 16px">
-          <button class="btn btn-ghost" :disabled="deleting" @click="deleteTarget = null">取消</button>
+          <button class="btn btn-ghost" :disabled="deleting" @click="deleteTarget = null">{{ t('common.cancel') }}</button>
           <button class="btn btn-danger" :disabled="deleting || verifying" @click="confirmDelete">
-            {{ verifying ? '等待飞书授权…' : deleting ? '删除中…' : '确认删除' }}
+            {{ verifying ? t('reauth.waitingAuth') : deleting ? t('common.deleting') : t('kbmanage.confirmDelete') }}
           </button>
         </div>
       </div>
@@ -1418,7 +1404,7 @@ onMounted(() => {
   border: 1px solid var(--border);
   border-radius: 8px;
   padding: 0 12px;
-  font-size: 13px;
+  font-size:calc(13px * var(--fs, 1));
   outline: none;
   background: #fff;
 }
@@ -1430,7 +1416,7 @@ onMounted(() => {
   border: 1px solid var(--border);
   border-radius: 8px;
   padding: 0 8px;
-  font-size: 12.5px;
+  font-size:calc(12.5px * var(--fs, 1));
   background: #fff;
   outline: none;
 }
@@ -1438,11 +1424,11 @@ onMounted(() => {
   flex: 1;
 }
 .kb-sub {
-  font-size: 11.5px;
+  font-size:calc(11.5px * var(--fs, 1));
   color: var(--text-3);
 }
 .kb-id {
-  font-size: 11px;
+  font-size:calc(11px * var(--fs, 1));
   color: var(--text-3);
   font-family: monospace;
 }
@@ -1472,7 +1458,7 @@ onMounted(() => {
 }
 .kb-counter {
   margin-top: 4px;
-  font-size: 11.5px;
+  font-size:calc(11.5px * var(--fs, 1));
   color: var(--text-3);
   text-align: left;
 }
@@ -1483,7 +1469,7 @@ onMounted(() => {
 .form-item label {
   display: block;
   margin-bottom: 5px;
-  font-size: 12.5px;
+  font-size:calc(12.5px * var(--fs, 1));
   color: var(--text-2);
 }
 .form-item textarea {
@@ -1491,7 +1477,7 @@ onMounted(() => {
   border: 1px solid var(--border);
   border-radius: 8px;
   padding: 8px 12px;
-  font-size: 13px;
+  font-size:calc(13px * var(--fs, 1));
   resize: vertical;
   outline: none;
   font-family: inherit;
@@ -1506,7 +1492,7 @@ onMounted(() => {
   gap: 6px;
   cursor: pointer;
   margin-top: 4px;
-  font-size: 13px !important;
+  font-size:calc(13px * var(--fs, 1)) !important;
   color: var(--text) !important;
 }
 .kb-check-label input {
@@ -1514,9 +1500,9 @@ onMounted(() => {
   height: auto;
 }
 .kb-warn {
-  font-size: 12.5px;
+  font-size:calc(12.5px * var(--fs, 1));
   color: var(--text-2);
-  line-height: 1.8;
+  line-height:calc(1.8 * var(--lh, 1));
   background: var(--red-bg);
   border: 1px solid #fee2e2;
   border-radius: 8px;
@@ -1561,7 +1547,7 @@ onMounted(() => {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 10px 16px;
-  font-size: 12.5px;
+  font-size:calc(12.5px * var(--fs, 1));
   background: #fafbfc;
   border: 1px solid var(--border);
   border-radius: 8px;
@@ -1575,12 +1561,12 @@ onMounted(() => {
 }
 .kb-detail-label {
   display: block;
-  font-size: 11.5px;
+  font-size:calc(11.5px * var(--fs, 1));
   color: var(--text-3);
   margin-bottom: 3px;
 }
 .kb-section-title {
-  font-size: 13.5px;
+  font-size:calc(13.5px * var(--fs, 1));
   font-weight: 600;
   margin: 6px 0 10px;
   text-align: left;
@@ -1615,7 +1601,7 @@ onMounted(() => {
   min-width: 0;
 }
 .kb-pick-name {
-  font-size: 13px;
+  font-size:calc(13px * var(--fs, 1));
   font-weight: 500;
   overflow: hidden;
   text-overflow: ellipsis;

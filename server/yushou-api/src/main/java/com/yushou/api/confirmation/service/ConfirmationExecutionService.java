@@ -8,4 +8,10 @@ package com.yushou.api.confirmation.service;
 public interface ConfirmationExecutionService {
 
     void executeAsync(long confirmationId, long tenantId, String traceId);
+
+    /**
+     * 日程邀请（CALENDAR_INVITE）被用户拒绝时的回写：将对应日程参会人状态置为 DECLINED。
+     * 非邀请类型或记录已不存在时静默忽略。
+     */
+    void handleInvitationRejected(long confirmationId, long tenantId);
 }

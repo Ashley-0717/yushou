@@ -10,6 +10,7 @@ import com.yushou.api.modules.common.port.ConfirmationPort;
 import com.yushou.api.modules.common.port.UserDirectoryPort;
 import com.yushou.api.modules.common.vo.ConfirmationRefVO;
 import com.yushou.api.modules.feishu.port.FeishuCalendarPort;
+import com.yushou.api.modules.schedule.dto.CreateMeetingRoomRequest;
 import com.yushou.api.modules.schedule.dto.CreateScheduleDraftRequest;
 import com.yushou.api.modules.schedule.dto.CreateScheduleRequest;
 import com.yushou.api.modules.schedule.dto.FreeBusyQuery;
@@ -33,11 +34,13 @@ import com.yushou.api.modules.support.ContractTestSupport;
 import com.yushou.common.api.PageResult;
 import com.yushou.common.exception.BizException;
 import com.yushou.mapper.MeetingMapper;
+import com.yushou.mapper.MeetingRoomMapper;
 import com.yushou.mapper.ScheduleDraftMapper;
 import com.yushou.mapper.ScheduleMapper;
 import com.yushou.mapper.condition.ScheduleCalendarCondition;
 import com.yushou.mapper.condition.ScheduleListCondition;
 import com.yushou.mapper.condition.ScheduleOverlapQuery;
+import com.yushou.model.entity.MeetingRoom;
 import com.yushou.model.entity.Schedule;
 import com.yushou.model.entity.ScheduleDraft;
 import com.yushou.model.enums.ConfirmationConfirmationType;
@@ -118,6 +121,7 @@ class ScheduleServiceImplTest {
     private ScheduleTextParser textParser;
     private ObjectMapper objectMapper;
     private MeetingMapper meetingMapper;
+    private MeetingRoomMapper meetingRoomMapper;
     private PreferenceService preferenceService;
     private ScheduleServiceImpl service;
 
@@ -132,10 +136,11 @@ class ScheduleServiceImplTest {
         textParser = mock(ScheduleTextParser.class);
         objectMapper = ContractTestSupport.objectMapper();
         meetingMapper = mock(MeetingMapper.class);
+        meetingRoomMapper = mock(MeetingRoomMapper.class);
         preferenceService = mock(PreferenceService.class);
         service = spy(new ScheduleServiceImpl(scheduleMapper, draftMapper, feishuCalendarPort,
                 userDirectoryPort, confirmationPort, auditPort, textParser, objectMapper,
-                meetingMapper, preferenceService));
+                meetingMapper, meetingRoomMapper, preferenceService));
         when(preferenceService.get()).thenReturn(new PreferencesResponse("zh-CN", "Asia/Shanghai",
                 new PreferencesResponse.NotificationChannels(true, false, false),
                 new PreferencesResponse.QuietHours(false, "22:00", "08:00"), Map.of()));
@@ -591,14 +596,13 @@ class ScheduleServiceImplTest {
     }
 
     @Test
-    void createDraft_roomIdWithoutMeetingRoomSourceSkipsRoomBusyAndKeepsRoomNameEmpty() {
+    void createDraft_withoutRoomIdKeepsRoomFieldsEmptyAndSkipsRoomBusy() {
         CreateScheduleDraftRequest request = structuredRequest();
-        request.setRoomId("room-301");
 
         ScheduleDraftVO vo = service.createDraft(request);
 
         assertThat(vo.getStatus()).isEqualTo("READY");
-        assertThat(vo.getRoomId()).isEqualTo("room-301");
+        assertThat(vo.getRoomId()).isEmpty();
         assertThat(vo.getRoomName()).isEmpty();
         assertThat(vo.getConflicts()).isEmpty();
     }
@@ -1981,6 +1985,31 @@ class ScheduleServiceImplTest {
     }
 
     @Test
+    void calendar_inviteStatusReflectsCurrentUserReplyStatus() {
+        OffsetDateTime start = OffsetDateTime.of(2026, 12, 30, 6, 0, 0, 0, ZoneOffset.UTC);
+        when(scheduleMapper.selectCalendarStartTimes(any())).thenReturn(List.of(start));
+        Schedule invited = schedule();
+        invited.setAttendees("""
+                [{"userId":"1938471029384751008","name":"陈默","status":"INVITED"},
+                 {"userId":"1938471029384751009","name":"李四","status":"DECLINED"}]
+                """);
+        when(scheduleMapper.selectCalendarItems(any())).thenReturn(List.of(invited));
+
+        // 被邀请人：待确认返回 INVITED，非参会人返回空
+        AuthContext.set(new UserPrincipal(ATTENDEE, TENANT, "d-2", "陈默", "chenmo@example.com",
+                Set.of("EMPLOYEE"), Set.of("schedule:read"), 1));
+        ScheduleCalendarVO asInvitee = service.calendar("WEEK", "2026-12-28", "Asia/Shanghai");
+        assertThat(asInvitee.getItems()).hasSize(1);
+        assertThat(asInvitee.getItems().get(0).getInviteStatus()).isEqualTo("INVITED");
+
+        AuthContext.set(new UserPrincipal(OTHER, TENANT, "d-3", "王五", "wangwu@example.com",
+                Set.of("EMPLOYEE"), Set.of("schedule:read"), 1));
+        ScheduleCalendarVO asOutsider = service.calendar("WEEK", "2026-12-28", "Asia/Shanghai");
+        assertThat(asOutsider.getItems()).hasSize(1);
+        assertThat(asOutsider.getItems().get(0).getInviteStatus()).isEmpty();
+    }
+
+    @Test
     void calendar_truncatesItemsAt500WithRealTotal() {
         List<OffsetDateTime> startTimes = new ArrayList<>();
         OffsetDateTime base = OffsetDateTime.of(2026, 12, 30, 1, 0, 0, 0, ZoneOffset.UTC);
@@ -2017,6 +2046,78 @@ class ScheduleServiceImplTest {
         assertBiz(() -> service.calendar("WEEK", "2026-12-28", "A".repeat(65)), "A0402");
         verify(scheduleMapper, never()).selectCalendarStartTimes(any());
         verify(scheduleMapper, never()).selectCalendarItems(any());
+    }
+
+    // =====================================================================
+    // 11.11 / 11.12 会议位置字典
+    // =====================================================================
+
+    @Test
+    void listMeetingRooms_returnsActiveRoomsOfCurrentTenant() {
+        MeetingRoom room = new MeetingRoom();
+        room.setId(101L);
+        room.setTenantId(TENANT_ID);
+        room.setName("会议室A");
+        room.setStatus("ACTIVE");
+        when(meetingRoomMapper.selectActiveByTenant(TENANT_ID)).thenReturn(List.of(room));
+
+        List<com.yushou.api.modules.schedule.vo.MeetingRoomVO> rooms = service.listMeetingRooms();
+
+        assertThat(rooms).hasSize(1);
+        assertThat(rooms.get(0).getRoomId()).isEqualTo("101");
+        assertThat(rooms.get(0).getName()).isEqualTo("会议室A");
+        assertThat(rooms.get(0).getAvailableFlag()).isTrue();
+    }
+
+    @Test
+    void createMeetingRoom_trimsNameAndRejectsDuplicate() {
+        MeetingRoom created = new MeetingRoom();
+        created.setId(102L);
+        created.setTenantId(TENANT_ID);
+        created.setName("谈判室");
+        created.setStatus("ACTIVE");
+        when(meetingRoomMapper.insertRoom(any())).thenReturn(1);
+
+        CreateMeetingRoomRequest request = new CreateMeetingRoomRequest();
+        request.setName("  谈判室  ");
+        var vo = service.createMeetingRoom(request);
+        assertThat(vo.getRoomId()).isNotBlank();
+        assertThat(vo.getName()).isEqualTo("谈判室");
+
+        MeetingRoom existing = new MeetingRoom();
+        existing.setId(103L);
+        existing.setName("谈判室");
+        when(meetingRoomMapper.selectByName(TENANT_ID, "谈判室")).thenReturn(existing);
+        CreateMeetingRoomRequest dup = new CreateMeetingRoomRequest();
+        dup.setName("谈判室");
+        assertBiz(() -> service.createMeetingRoom(dup), "A0430");
+    }
+
+    @Test
+    void createDraft_withRoomIdAssociatesRoomNameAndLocation() {
+        MeetingRoom room = new MeetingRoom();
+        room.setId(101L);
+        room.setTenantId(TENANT_ID);
+        room.setName("会议室A");
+        room.setStatus("ACTIVE");
+        when(meetingRoomMapper.selectActiveById(TENANT_ID, 101L)).thenReturn(room);
+
+        CreateScheduleDraftRequest request = structuredRequest();
+        request.setLocation(null);
+        request.setRoomId("101");
+        ScheduleDraftVO vo = service.createDraft(request);
+
+        assertThat(vo.getRoomId()).isEqualTo("101");
+        assertThat(vo.getRoomName()).isEqualTo("会议室A");
+        assertThat(vo.getLocation()).isEqualTo("会议室A");
+    }
+
+    @Test
+    void createDraft_withUnknownRoomIdReturnsA0402() {
+        CreateScheduleDraftRequest request = structuredRequest();
+        request.setRoomId("999");
+        assertBiz(() -> service.createDraft(request), "A0402");
+        verify(draftMapper, never()).insertDraft(any());
     }
 
 }

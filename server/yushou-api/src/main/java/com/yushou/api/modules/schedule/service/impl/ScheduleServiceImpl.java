@@ -11,6 +11,7 @@ import com.yushou.api.modules.common.port.UserDirectoryPort;
 import com.yushou.api.modules.common.support.AuditOutcome;
 import com.yushou.api.modules.common.vo.ConfirmationRefVO;
 import com.yushou.api.modules.feishu.port.FeishuCalendarPort;
+import com.yushou.api.modules.schedule.dto.CreateMeetingRoomRequest;
 import com.yushou.api.modules.schedule.dto.CreateScheduleDraftRequest;
 import com.yushou.api.modules.schedule.dto.CreateScheduleRequest;
 import com.yushou.api.modules.schedule.dto.FreeBusyQuery;
@@ -40,11 +41,13 @@ import com.yushou.common.api.PageQuery;
 import com.yushou.common.api.PageResult;
 import com.yushou.common.exception.BizException;
 import com.yushou.mapper.MeetingMapper;
+import com.yushou.mapper.MeetingRoomMapper;
 import com.yushou.mapper.ScheduleDraftMapper;
 import com.yushou.mapper.ScheduleMapper;
 import com.yushou.mapper.condition.ScheduleCalendarCondition;
 import com.yushou.mapper.condition.ScheduleListCondition;
 import com.yushou.mapper.condition.ScheduleOverlapQuery;
+import com.yushou.model.entity.MeetingRoom;
 import com.yushou.model.entity.Schedule;
 import com.yushou.model.entity.ScheduleDraft;
 import com.yushou.model.enums.ConfirmationConfirmationType;
@@ -148,6 +151,7 @@ public class ScheduleServiceImpl implements ScheduleService {
     private final ScheduleTextParser textParser;
     private final ObjectMapper objectMapper;
     private final MeetingMapper meetingMapper;
+    private final MeetingRoomMapper meetingRoomMapper;
     private final PreferenceService preferenceService;
 
     /** 11.8 忙闲结果短期缓存（按租户 + 用户列表 + 时间范围），失败结果不缓存 */
@@ -234,9 +238,20 @@ public class ScheduleServiceImpl implements ScheduleService {
         List<ScheduleDraftAttendeeVO> attendees = buildDraftAttendees(tenantIdText, attendeeIds);
         // 自然语言解析出的参与人（姓名/邮箱/userId）解析为目录用户并追加；结构化 attendeeUserIds 优先、去重
         appendResolvedAttendees(attendees, tenantIdText, parsedAttendees);
-        String roomId = nullToEmpty(request.getRoomId()).trim();
-        // V1.0 未接入会议室数据源：roomName 留空，也不做 ROOM_BUSY 检测
-        String roomName = "";
+        MeetingRoom selectedRoom = resolveMeetingRoom(tenantId, request.getRoomId());
+        String roomId = selectedRoom == null ? "" : String.valueOf(selectedRoom.getId());
+        String roomName = selectedRoom == null ? "" : selectedRoom.getName();
+        if (selectedRoom != null && !StringUtils.hasText(location)) {
+            location = selectedRoom.getName();
+        }
+        // 未指定 roomId 但地点文本与已配置会议位置同名（如自然语言解析出“会议室A”）时自动关联
+        if (selectedRoom == null && StringUtils.hasText(location)) {
+            MeetingRoom matched = meetingRoomMapper.selectActiveByName(tenantId, location.trim());
+            if (matched != null) {
+                roomId = String.valueOf(matched.getId());
+                roomName = matched.getName();
+            }
+        }
 
         List<String> missingFields = computeMissingFields(title, startTime, endTime);
         List<ScheduleConflictVO> conflicts = new ArrayList<>();
@@ -350,13 +365,27 @@ public class ScheduleServiceImpl implements ScheduleService {
         if (request.isEndTimeSet()) {
             endTime = toUtc(request.getEndTime());
         }
+        if (request.isRoomIdSet()) {
+            MeetingRoom room = resolveMeetingRoom(tenantId, request.getRoomId());
+            if (room != null) {
+                roomId = String.valueOf(room.getId());
+                roomName = room.getName();
+                if (!request.isLocationSet() || !StringUtils.hasText(request.getLocation())) {
+                    location = room.getName();
+                }
+            } else {
+                roomId = "";
+                roomName = "";
+            }
+        }
         if (request.isLocationSet()) {
             location = blankToNull(request.getLocation());
-        }
-        if (request.isRoomIdSet()) {
-            roomId = nullToEmpty(request.getRoomId()).trim();
-            // V1.0 未接入会议室数据源，roomName 无法解析时重置为空
-            roomName = "";
+            if (!request.isRoomIdSet() || !StringUtils.hasText(request.getRoomId())) {
+                MeetingRoom matched = StringUtils.hasText(location)
+                        ? meetingRoomMapper.selectActiveByName(tenantId, location.trim()) : null;
+                roomId = matched == null ? "" : String.valueOf(matched.getId());
+                roomName = matched == null ? "" : matched.getName();
+            }
         }
         if (request.isReminderMinutesSet()) {
             reminderMinutes = validateReminderMinutes(request.getReminderMinutes());
@@ -485,6 +514,7 @@ public class ScheduleServiceImpl implements ScheduleService {
         payload.put("endTime", TimeFormat.gmt(draft.getEndTime()));
         payload.put("location", nullToEmpty(draft.getLocation()));
         payload.put("roomId", nullToEmpty(draft.getRoomId()));
+        payload.put("roomName", nullToEmpty(draft.getRoomName()));
         payload.put("attendeeUserIds", attendeeUserIds);
         payload.put("reminderMinutes", reminderMinutes);
 
@@ -645,6 +675,11 @@ public class ScheduleServiceImpl implements ScheduleService {
         }
         if (request.isLocationSet()) {
             location = nullToEmpty(request.getLocation()).trim();
+            // 地点与会议位置字典同名时自动关联 roomId/roomName，否则清空房间关联
+            MeetingRoom matched = StringUtils.hasText(location)
+                    ? meetingRoomMapper.selectActiveByName(tenantId, location) : null;
+            roomId = matched == null ? "" : String.valueOf(matched.getId());
+            roomName = matched == null ? "" : matched.getName();
         }
         if (request.isReminderMinutesSet()) {
             reminderMinutes = validateReminderMinutes(request.getReminderMinutes());
@@ -890,6 +925,86 @@ public class ScheduleServiceImpl implements ScheduleService {
     }
 
     // =====================================================================
+    // 11.11 / 11.12 会议位置字典（创建/编辑日程下拉 + 新增）
+    // =====================================================================
+
+    @Override
+    public List<MeetingRoomVO> listMeetingRooms() {
+        UserPrincipal principal = AuthContext.require();
+        long tenantId = principalTenantId(principal);
+        List<MeetingRoom> rooms = meetingRoomMapper.selectActiveByTenant(tenantId);
+        List<MeetingRoomVO> result = new ArrayList<>();
+        if (rooms != null) {
+            for (MeetingRoom room : rooms) {
+                if (room != null) {
+                    result.add(toMeetingRoomVO(room));
+                }
+            }
+        }
+        return result;
+    }
+
+    @Override
+    @Transactional
+    public MeetingRoomVO createMeetingRoom(CreateMeetingRoomRequest request) {
+        UserPrincipal principal = AuthContext.require();
+        long tenantId = principalTenantId(principal);
+        if (request == null || !StringUtils.hasText(request.getName())) {
+            throw BizException.of(ErrorCode.PARAM_MISSING, "name is required");
+        }
+        String name = request.getName().trim();
+        if (name.length() > 100) {
+            throw BizException.of(ErrorCode.PARAM_OUT_OF_RANGE, "name must be at most 100 characters");
+        }
+        MeetingRoom existing = meetingRoomMapper.selectByName(tenantId, name);
+        if (existing != null) {
+            throw BizException.of(ErrorCode.STATE_CONFLICT, "meeting room already exists: " + name, "会议位置已存在");
+        }
+        OffsetDateTime now = currentTime();
+        MeetingRoom room = new MeetingRoom();
+        room.setId(SnowflakeIdGenerator.nextId());
+        room.setTenantId(tenantId);
+        room.setName(name);
+        room.setStatus("ACTIVE");
+        room.setCreatedAt(now);
+        room.setUpdatedAt(now);
+        meetingRoomMapper.insertRoom(room);
+        audit(principal, "schedule.meeting_room.create", String.valueOf(room.getId()),
+                AuditOutcome.success("name=" + name));
+        return toMeetingRoomVO(room);
+    }
+
+    /** 解析并校验请求中的 roomId：空返回 null；非法/不存在/已停用抛 A0402 */
+    private MeetingRoom resolveMeetingRoom(long tenantId, String roomIdRaw) {
+        String text = nullToEmpty(roomIdRaw).trim();
+        if (!StringUtils.hasText(text)) {
+            return null;
+        }
+        long roomId;
+        try {
+            roomId = Long.parseLong(text);
+        } catch (NumberFormatException e) {
+            throw BizException.of(ErrorCode.PARAM_INVALID, "invalid roomId: " + roomIdRaw);
+        }
+        MeetingRoom room = meetingRoomMapper.selectActiveById(tenantId, roomId);
+        if (room == null) {
+            throw BizException.of(ErrorCode.PARAM_INVALID, "meeting room not found: " + roomIdRaw);
+        }
+        return room;
+    }
+
+    private MeetingRoomVO toMeetingRoomVO(MeetingRoom room) {
+        MeetingRoomVO vo = new MeetingRoomVO();
+        vo.setRoomId(String.valueOf(room.getId()));
+        vo.setName(nullToEmpty(room.getName()));
+        vo.setCapacity(0);
+        vo.setLocation("");
+        vo.setAvailableFlag(true);
+        vo.setBusy(new ArrayList<>());
+        return vo;
+    }
+
+    // =====================================================================
     // 11.10 日历聚合（周 / 月 / 年）
     // =====================================================================
 
@@ -992,7 +1107,7 @@ public class ScheduleServiceImpl implements ScheduleService {
             if (rows != null) {
                 for (Schedule schedule : rows) {
                     if (schedule != null) {
-                        items.add(toCalendarItemVO(schedule));
+                        items.add(toCalendarItemVO(schedule, userId));
                     }
                 }
             }
@@ -1001,7 +1116,7 @@ public class ScheduleServiceImpl implements ScheduleService {
         return vo;
     }
 
-    private CalendarScheduleItemVO toCalendarItemVO(Schedule schedule) {
+    private CalendarScheduleItemVO toCalendarItemVO(Schedule schedule, long currentUserId) {
         CalendarScheduleItemVO item = new CalendarScheduleItemVO();
         item.setScheduleId(String.valueOf(schedule.getId()));
         item.setTitle(nullToEmpty(schedule.getTitle()));
@@ -1014,7 +1129,15 @@ public class ScheduleServiceImpl implements ScheduleService {
         item.setRoomName(nullToEmpty(schedule.getRoomName()));
         item.setSource(StringUtils.hasText(schedule.getSource()) ? schedule.getSource() : "PLATFORM");
         item.setSyncStatus(StringUtils.hasText(schedule.getSyncStatus()) ? schedule.getSyncStatus() : "PENDING_CONFIRM");
-        item.setAttendeeCount(parseScheduleAttendees(schedule.getAttendees()).size());
+        List<ScheduleAttendeeVO> attendees = parseScheduleAttendees(schedule.getAttendees());
+        item.setAttendeeCount(attendees.size());
+        String currentUserIdText = String.valueOf(currentUserId);
+        for (ScheduleAttendeeVO attendee : attendees) {
+            if (attendee != null && currentUserIdText.equals(nullToEmpty(attendee.getUserId()).trim())) {
+                item.setInviteStatus(nullToEmpty(attendee.getStatus()).trim().toUpperCase(Locale.ROOT));
+                break;
+            }
+        }
         return item;
     }
 

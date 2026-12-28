@@ -181,6 +181,63 @@ public interface ConfirmationMapper extends BaseMapper<Confirmation> {
                            @Param("summary") String summary, @Param("payload") String payload,
                            @Param("riskLevel") String riskLevel, @Param("expiresAt") OffsetDateTime expiresAt);
 
+    /** 日程邀请：同一日程同一参会人已有邀请记录（任意状态）时不再重复创建 */
+    @Select("""
+            SELECT COUNT(*) FROM confirmation
+            WHERE tenant_id = #{tenantId}
+              AND confirmation_type = 'CALENDAR_INVITE'
+              AND requested_by = #{requestedBy}
+              AND payload->>'scheduleId' = #{scheduleId}
+            """)
+    long countCalendarInvite(@Param("tenantId") long tenantId, @Param("requestedBy") long requestedBy,
+                             @Param("scheduleId") String scheduleId);
+
+    /** 创建日程邀请确认单（PENDING，LOW 风险，无任务关联） */
+    @Insert("""
+            INSERT INTO confirmation
+              (id, tenant_id, confirmation_type, task_id, step_id, requested_by, title, summary,
+               payload, risk_level, status, version, expires_at, decision, execution_result,
+               created_at, updated_at)
+            VALUES
+              (#{id}, #{tenantId}, 'CALENDAR_INVITE', NULL, NULL, #{requestedBy}, #{title}, #{summary},
+               CAST(#{payload} AS jsonb), 'LOW', 'PENDING', 0, #{expiresAt}, '{}'::jsonb, '{}'::jsonb,
+               now(), now())
+            """)
+    int insertCalendarInvite(@Param("id") long id, @Param("tenantId") long tenantId,
+                             @Param("requestedBy") long requestedBy, @Param("title") String title,
+                             @Param("summary") String summary, @Param("payload") String payload,
+                             @Param("expiresAt") OffsetDateTime expiresAt);
+
+    /** 日程取消：关闭该日程所有待回复邀请 */
+    @Update("""
+            UPDATE confirmation
+               SET status = 'CANCELLED', version = version + 1, updated_at = now()
+             WHERE tenant_id = #{tenantId}
+               AND confirmation_type = 'CALENDAR_INVITE'
+               AND status = 'PENDING'
+               AND payload->>'scheduleId' = #{scheduleId}
+            """)
+    int cancelPendingCalendarInvites(@Param("tenantId") long tenantId, @Param("scheduleId") String scheduleId);
+
+    /** 日程改期/移除参会人：关闭不再在参会人列表中的待回复邀请 */
+    @Update("""
+            <script>
+            UPDATE confirmation
+               SET status = 'CANCELLED', version = version + 1, updated_at = now()
+             WHERE tenant_id = #{tenantId}
+               AND confirmation_type = 'CALENDAR_INVITE'
+               AND status = 'PENDING'
+               AND payload->>'scheduleId' = #{scheduleId}
+               <if test="keepUserIds != null and keepUserIds.size() > 0">
+                 AND requested_by NOT IN
+                 <foreach collection="keepUserIds" item="uid" open="(" separator="," close=")">#{uid}</foreach>
+               </if>
+            </script>
+            """)
+    int cancelPendingCalendarInvitesExcept(@Param("tenantId") long tenantId,
+                                           @Param("scheduleId") String scheduleId,
+                                           @Param("keepUserIds") List<Long> keepUserIds);
+
     /** 同一文档已有待确认的删除单时复用，避免重复创建 */
     @Select("""
             SELECT id, expires_at FROM confirmation

@@ -2,6 +2,7 @@ import axios from 'axios'
 import { reactive } from 'vue'
 import { ElMessage } from 'element-plus'
 import { clearReauth } from './reauth'
+import { t } from '../i18n'
 
 const http = axios.create({
   baseURL: '/api',
@@ -46,7 +47,6 @@ function idemHeaders(idempotent: boolean): Record<string, string> {
 const TOKEN_KEY = 'yushou_token'
 const REFRESH_KEY = 'yushou_refresh_token'
 const USER_KEY = 'yushou_user'
-const EXPIRED_TIP = '登录已过期，请重新通过飞书登录'
 
 http.interceptors.request.use((cfg) => {
   if (!(cfg as any).__skipAuth) {
@@ -126,11 +126,11 @@ http.interceptors.response.use(
     const method = (cfg.method || 'get').toUpperCase()
     const path = cfg.url || ''
     if (body && typeof body.errorCode === 'string' && body.errorCode !== '00000') {
-      record(method, path, body.errorCode, body.errorMessage || '请求失败', ms)
+      record(method, path, body.errorCode, body.errorMessage || t('http.requestFailed'), ms)
       if (body.errorCode === 'A0201') {
         const replay = await replayAfterRefresh(cfg)
         if (replay.handled) {
-          if (replay.redirected) return Promise.reject(new Error(EXPIRED_TIP))
+          if (replay.redirected) return Promise.reject(new Error(t('http.expired')))
           return replay.data
         }
       }
@@ -139,7 +139,7 @@ http.interceptors.response.use(
         clearReauth()
       }
       if (!redirectToLogin(body.errorCode, cfg.__skipRedirect) && !cfg.__silent) {
-        ElMessage.error(body.userTip || body.errorMessage || '请求失败')
+        ElMessage.error(body.userTip || body.errorMessage || t('http.requestFailed'))
       }
       return Promise.reject(new Error(body.errorMessage))
     }
@@ -152,7 +152,7 @@ http.interceptors.response.use(
     const ms = cfg?.__start ? Date.now() - cfg.__start : 0
     const body = err.response?.data
     const code = body?.errorCode || `HTTP ${err.response?.status || 'ERR'}`
-    record((cfg?.method || 'get').toUpperCase(), cfg?.url || '', String(code), body?.errorMessage || err.message || '网络异常', ms)
+    record((cfg?.method || 'get').toUpperCase(), cfg?.url || '', String(code), body?.errorMessage || err.message || t('http.networkError'), ms)
     if (String(code) === 'A0201' && err.response?.status === 401) {
       const replay = await replayAfterRefresh(cfg)
       if (replay.handled) {
@@ -164,7 +164,7 @@ http.interceptors.response.use(
       clearReauth()
     }
     if (!redirectToLogin(String(code), cfg?.__skipRedirect) && !cfg?.__silent) {
-      ElMessage.error(body?.userTip || body?.errorMessage || err.message || '网络异常')
+      ElMessage.error(body?.userTip || body?.errorMessage || err.message || t('http.networkError'))
     }
     return Promise.reject(err)
   },

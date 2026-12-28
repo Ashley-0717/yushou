@@ -1,4 +1,5 @@
 import { createRouter, createWebHistory } from 'vue-router'
+import { t } from '../composables/useI18n'
 
 const TOKEN_KEY = 'yushou_token'
 const REFRESH_KEY = 'yushou_refresh_token'
@@ -49,13 +50,13 @@ const router = createRouter({
       path: '/login',
       name: 'login',
       component: () => import('../views/LoginView.vue'),
-      meta: { title: '登录' },
+      meta: { title: '登录', titleKey: 'nav.login' },
     },
     {
       path: '/reauth/callback',
       name: 'reauth-callback',
       component: () => import('../views/ReauthCallbackView.vue'),
-      meta: { title: '二次验证' },
+      meta: { title: '二次验证', titleKey: 'nav.reauth' },
     },
     {
       path: '/',
@@ -65,7 +66,7 @@ const router = createRouter({
           path: '',
           name: 'home',
           component: () => import('../views/HomeView.vue'),
-          meta: { title: '工作台' },
+          meta: { title: '工作台', titleKey: 'nav.home' },
         },
         {
           path: 'chat',
@@ -76,37 +77,37 @@ const router = createRouter({
           path: 'tasks',
           name: 'tasks',
           component: () => import('../views/TasksView.vue'),
-          meta: { title: '任务中心' },
+          meta: { title: '任务中心', titleKey: 'nav.tasks' },
         },
         {
           path: 'meeting',
           name: 'meeting',
           component: () => import('../views/MeetingView.vue'),
-          meta: { title: '会议纪要' },
+          meta: { title: '会议纪要', titleKey: 'nav.meeting' },
         },
         {
           path: 'knowledge',
           name: 'knowledge',
           component: () => import('../views/KnowledgeBaseView.vue'),
-          meta: { title: '知识库管理' },
+          meta: { title: '知识库管理', titleKey: 'nav.knowledge' },
         },
         {
           path: 'kb',
           name: 'kb',
           component: () => import('../views/KbView.vue'),
-          meta: { title: '知识问答' },
+          meta: { title: '知识问答', titleKey: 'nav.kb' },
         },
         {
           path: 'calendar',
           name: 'calendar',
           component: () => import('../views/CalendarView.vue'),
-          meta: { title: '日程管理' },
+          meta: { title: '日程管理', titleKey: 'nav.calendar' },
         },
         {
           path: 'docs',
           name: 'docs',
           component: () => import('../views/DocsView.vue'),
-          meta: { title: '文档处理' },
+          meta: { title: '文档处理', titleKey: 'nav.docs' },
         },
         {
           path: 'todo',
@@ -117,13 +118,13 @@ const router = createRouter({
           path: 'profile',
           name: 'profile',
           component: () => import('../views/ProfileView.vue'),
-          meta: { title: '用户中心' },
+          meta: { title: '用户中心', titleKey: 'nav.profile' },
         },
         {
           path: 'admin/users',
           name: 'admin-users',
           component: () => import('../views/AdminUsersView.vue'),
-          meta: { title: '成员开通与管理' },
+          meta: { title: '成员开通与管理', titleKey: 'nav.adminUsers' },
         },
       ],
     },
@@ -143,6 +144,12 @@ router.beforeEach((to) => {
     }
   }
   return true
+})
+
+// 路由切换时同步浏览器标题（跟随当前界面语言）
+router.afterEach((to) => {
+  const key = (to.meta.titleKey as string) || 'nav.home'
+  document.title = `${t(key)} · ${t('app.name')}`
 })
 
 export default router

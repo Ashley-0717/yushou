@@ -134,6 +134,11 @@ export function formatGmtLocal(gmt?: string | null): string {
   return info ? `${info.date} ${info.time}` : String(gmt || '')
 }
 
+/** GMT → 本地日期 yyyy-MM-dd */
+export function formatGmtDate(gmt?: string | null): string {
+  return gmtToLocalInfo(gmt)?.date || ''
+}
+
 /** GMT → 本地 MM-DD HH:mm */
 export function formatGmtMonthDayTime(gmt?: string | null): string {
   const info = gmtToLocalInfo(gmt)

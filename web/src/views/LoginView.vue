@@ -1,11 +1,27 @@
 <script setup lang="ts">
-import { onMounted } from 'vue'
+import { onMounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Connection } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
+import { LOCALES, useI18n, type Locale } from '../composables/useI18n'
 
 const route = useRoute()
 const router = useRouter()
+const { t, locale, setLocale } = useI18n()
+
+watch(
+  locale,
+  () => {
+    document.title = `${t('nav.login')} · ${t('app.name')}`
+  },
+  { immediate: true },
+)
+
+/** 登录页切换语言：无登录态先仅作用于本机，登录后（syncLocaleFromServer）自动推送到个人偏好 */
+async function switchLocale(next: Locale) {
+  if (next === locale.value) return
+  await setLocale(next, { syncRemote: false, markDirty: true })
+}
 
 onMounted(() => {
   const err = route.query.login_error as string | undefined
@@ -13,11 +29,11 @@ onMounted(() => {
   if (err) {
     // 兼容尚未升级后端的环境：英文研发 reason 不直出登录页
     const tip = err.includes('user not provisioned in platform')
-      ? '账号未开通或已停用，已提交开通申请，请联系管理员'
+      ? t('login.errNotProvisioned')
       : err
     ElMessage.error(tip)
   } else if (expired) {
-    ElMessage.warning('登录已过期，请重新通过飞书登录')
+    ElMessage.warning(t('login.errExpired'))
   }
   if (err || expired) {
     // 展示后仅清错误参数，保留 redirect 供重新登录后回到原页面
@@ -36,15 +52,27 @@ function login() {
 
 <template>
   <div class="login-page">
+    <div class="login-lang" role="group" :aria-label="t('common.switchLanguage')">
+      <button
+        v-for="l in LOCALES"
+        :key="l.value"
+        type="button"
+        class="login-lang-opt"
+        :class="{ active: locale === l.value }"
+        @click="switchLocale(l.value)"
+      >
+        {{ l.short }}
+      </button>
+    </div>
     <div class="login-card">
       <div class="login-logo">御</div>
-      <div class="login-name">御助手</div>
-      <div class="login-slogan">智能办公协同平台</div>
+      <div class="login-name">{{ t('app.name') }}</div>
+      <div class="login-slogan">{{ t('login.slogan') }}</div>
       <el-button type="primary" size="large" class="login-btn" @click="login">
         <el-icon style="margin-right: 6px"><Connection /></el-icon>
-        飞书账号登录
+        {{ t('login.button') }}
       </el-button>
-      <div class="login-tip">请使用已开通御助手的飞书账号登录</div>
+      <div class="login-tip">{{ t('login.tip') }}</div>
     </div>
   </div>
 </template>
