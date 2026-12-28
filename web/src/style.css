@@ -312,8 +312,24 @@ tr:hover td{background:#fafbfc}
 .cal-ev-declined{align-self:flex-start;display:inline-flex;align-items:center;gap:2px;margin-top:1px;padding:0 4px;border-radius:4px;background:#e5e7eb;color:#4b5563;font-size:calc(10.5px * var(--fs, 1));font-weight:600;line-height:1.55;white-space:nowrap}
 .cal-more{border:none;background:transparent;color:var(--primary);font-size:calc(11px * var(--fs, 1));cursor:pointer;text-align:left;padding:2px 4px}
 .cal-more:hover{text-decoration:underline}
-.cal-due{align-self:flex-start;border:none;background:var(--orange-bg);color:var(--orange);font-size:calc(10.5px * var(--fs, 1));padding:2px 6px;border-radius:10px;cursor:pointer;white-space:nowrap}
-.cal-due.overdue{background:var(--red-bg);color:var(--red)}
+.cal-due{align-self:flex-start;display:inline-flex;align-items:center;gap:4px;border:none;background:var(--primary-light);color:var(--primary);font-size:calc(10.5px * var(--fs, 1));padding:2px 7px;border-radius:10px;cursor:pointer;white-space:nowrap;font-family:inherit;line-height:1.5;transition:transform .18s,box-shadow .18s}
+.cal-due:hover{transform:translateY(-1px);box-shadow:0 3px 8px rgba(15,23,42,.12)}
+.cal-due.pri-low,.month-due.pri-low{background:#f1f5f9;color:#64748b}
+.cal-due.pri-medium,.month-due.pri-medium{background:var(--primary-light);color:var(--primary)}
+.cal-due.pri-high,.month-due.pri-high{background:var(--orange-bg);color:#b45309}
+.cal-due.pri-urgent,.month-due.pri-urgent{background:var(--red-bg);color:var(--red)}
+.cal-due.overdue{box-shadow:inset 0 0 0 1px currentColor}
+.cal-due-ico{display:inline-flex;width:12px;height:12px;flex-shrink:0;transform-origin:50% 60%}
+.cal-due-ico svg{width:100%;height:100%;display:block}
+.month-due .cal-due-ico{width:10px;height:10px}
+.pri-low .cal-due-ico{animation:dueFloat 2.6s ease-in-out infinite}
+.pri-medium .cal-due-ico{animation:dueBounce 1.6s ease-in-out infinite}
+.pri-high .cal-due-ico{animation:dueSwing 1.2s ease-in-out infinite;transform-origin:50% 8%}
+.pri-urgent .cal-due-ico{animation:duePulse .85s ease-in-out infinite}
+@keyframes dueFloat{0%,100%{transform:translateY(0)}50%{transform:translateY(-2px)}}
+@keyframes dueBounce{0%,100%{transform:translateY(0)}35%{transform:translateY(-3px)}65%{transform:translateY(0)}}
+@keyframes dueSwing{0%,100%{transform:rotate(-13deg)}50%{transform:rotate(13deg)}}
+@keyframes duePulse{0%,100%{transform:scale(1);opacity:1}50%{transform:scale(1.28);opacity:.72}}
 .cal-empty{color:#d1d5db;font-size:calc(12px * var(--fs, 1));text-align:center;padding-top:20px}
 
 .month-grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));border-top:1px solid var(--border);border-left:1px solid var(--border);border-radius:10px;overflow:hidden}
@@ -326,7 +342,8 @@ tr:hover td{background:#fafbfc}
 .month-day{border:none;background:transparent;font-size:calc(12px * var(--fs, 1));color:var(--text-2);cursor:pointer;width:22px;height:22px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;font-weight:500;padding:0}
 .month-day:hover{background:var(--primary-light);color:var(--primary)}
 .month-cell.today .month-day{background:var(--primary);color:#fff}
-.month-due{font-size:calc(10px * var(--fs, 1));color:var(--orange);cursor:pointer;background:var(--orange-bg);border-radius:8px;padding:0 4px;white-space:nowrap}
+.month-due{display:inline-flex;align-items:center;gap:2px;border:none;font-family:inherit;font-size:calc(10px * var(--fs, 1));color:var(--primary);cursor:pointer;background:var(--primary-light);border-radius:8px;padding:1px 4px;white-space:nowrap;line-height:1.4;transition:transform .18s}
+.month-due:hover{transform:translateY(-1px)}
 
 .year-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px}
 .ym-card{border:1px solid var(--border);border-radius:10px;padding:10px}
@@ -367,7 +384,14 @@ tr:hover td{background:#fafbfc}
 .mini-form .form-item{margin-bottom:8px}
 .mini-form .form-item label{font-size:calc(12px * var(--fs, 1))}
 .mini-form-actions{display:flex;gap:6px}
-.rem-work-item{display:flex;gap:8px;align-items:flex-start;padding:9px 0;border-bottom:1px solid var(--border)}
+.rem-sub-title{display:flex;align-items:center;gap:6px;font-size:calc(12.5px * var(--fs, 1));font-weight:600;color:var(--text-2);margin:12px 0 4px;padding-top:8px;border-top:1px solid var(--border)}
+.rem-sub-count{background:var(--primary-light);color:var(--primary);border-radius:9px;font-size:calc(10px * var(--fs, 1));padding:0 6px;line-height:16px;font-weight:500}
+.add-todo-form{background:linear-gradient(180deg,#f8fbff,#fafbfc);border-color:#dbeafe}
+.rem-work-item{display:flex;gap:8px;align-items:flex-start;padding:9px 0 9px 8px;border-bottom:1px solid var(--border);border-left:3px solid transparent;transition:background .15s}
+.rem-work-item.pri-low{border-left-color:#94a3b8}
+.rem-work-item.pri-medium{border-left-color:var(--primary)}
+.rem-work-item.pri-high{border-left-color:var(--orange)}
+.rem-work-item.pri-urgent{border-left-color:var(--red)}
 .rem-work-item:last-child{border-bottom:none}
 .rem-work-main{flex:1;min-width:0}
 .rem-work-title{font-size:calc(13px * var(--fs, 1));font-weight:500;line-height:calc(1.45 * var(--lh, 1));word-break:break-word}

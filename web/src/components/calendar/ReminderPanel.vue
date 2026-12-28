@@ -40,9 +40,8 @@ const workLoading = ref(false)
 const workError = ref(false)
 
 const activeWorkItemId = ref('')
-const showCreate = ref(false)
 const showExtract = ref(false)
-const newItem = reactive({ title: '', priority: 'MEDIUM', dueTime: '' })
+const newItem = reactive({ title: '', description: '', priority: 'MEDIUM', dueTime: '' })
 const extractText = ref('')
 
 /** 待确认列表签名（用于轮询时检测新增/变更，联动刷新日历） */
@@ -150,12 +149,13 @@ async function createItem() {
   if (!title) return toast(t('cal.titleRequired'))
   try {
     const payload: Record<string, any> = { title, priority: newItem.priority }
+    if (newItem.description.trim()) payload.description = newItem.description.trim()
     if (newItem.dueTime) payload.dueTime = localToGmt(newItem.dueTime, '23:59')
     const d = await api.post('/work_items', payload, true)
     toast(t('cal.itemCreated', { suffix: d?.workItemId ? t('common.withId', { id: d.workItemId }) : '' }))
     newItem.title = ''
+    newItem.description = ''
     newItem.dueTime = ''
-    showCreate.value = false
     await loadWork()
   } catch {
     /* 错误提示由请求拦截器统一给出 */
@@ -251,14 +251,18 @@ onBeforeUnmount(() => {
         <div>{{ t('cal.summaryLine', { total: board.summary.total ?? 0, today: board.summary.dueTodayCount ?? 0, overdue: board.summary.overdueCount ?? 0, weekDone: board.summary.doneThisWeekCount ?? 0 }) }}</div>
       </div>
       <div v-if="canManageWork" class="work-actions">
-        <button type="button" class="btn btn-primary btn-sm" @click="showCreate = !showCreate; showExtract = false">{{ t('cal.newTodo') }}</button>
-        <button type="button" class="btn btn-ghost btn-sm" @click="showExtract = !showExtract; showCreate = false">{{ t('cal.extractFrom') }}</button>
+        <button type="button" class="btn btn-ghost btn-sm" @click="showExtract = !showExtract">{{ t('cal.extractFrom') }}</button>
       </div>
 
-      <div v-if="showCreate" class="mini-form">
+      <!-- 添加待办：固定展示 -->
+      <div v-if="canManageWork" class="mini-form add-todo-form">
         <div class="form-item">
           <label>{{ t('common.title') }}</label>
-          <input v-model="newItem.title" maxlength="120" :placeholder="t('cal.todoTitlePh')" />
+          <input v-model="newItem.title" maxlength="120" :placeholder="t('cal.todoTitlePh')" @keyup.enter="createItem" />
+        </div>
+        <div class="form-item">
+          <label>{{ t('common.description') }} <span class="tag priority-tag" :class="priorityClass(newItem.priority)">{{ priorityLabel(newItem.priority) }}</span></label>
+          <input v-model="newItem.description" maxlength="2000" :placeholder="t('cal.todoDescPh')" />
         </div>
         <div class="form-row" style="margin-bottom: 8px">
           <div class="form-item">
@@ -276,8 +280,7 @@ onBeforeUnmount(() => {
           </div>
         </div>
         <div class="mini-form-actions">
-          <button class="btn btn-primary btn-sm" @click="createItem">{{ t('common.create') }}</button>
-          <button class="btn btn-ghost btn-sm" @click="showCreate = false">{{ t('common.cancel') }}</button>
+          <button class="btn btn-primary btn-sm" @click="createItem">{{ t('cal.addTodoBtn') }}</button>
         </div>
       </div>
 
@@ -299,7 +302,8 @@ onBeforeUnmount(() => {
       </div>
       <div v-else-if="!workItems.length" class="empty-hint" style="padding: 20px 0">{{ t('cal.noTodos') }}</div>
       <template v-else>
-        <div v-for="w in workItems" :key="w.workItemId" class="rem-work-item">
+        <div class="rem-sub-title">{{ t('cal.myTodosTitle') }}<span v-if="workItems.length" class="rem-sub-count">{{ workItems.length }}</span></div>
+        <div v-for="w in workItems" :key="w.workItemId" class="rem-work-item" :class="priorityClass(w.priority)">
           <div
             class="todo-check"
             :class="{ done: w.status === 'DONE' || w.status === 'CANCELLED' }"
