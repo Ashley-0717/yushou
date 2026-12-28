@@ -29,6 +29,12 @@ public class Schedule {
 
     private String title;
 
+    /** 优先级：LOW / MEDIUM / HIGH / URGENT，默认 MEDIUM */
+    private String priority;
+
+    /** 日程描述/备注，默认 "" */
+    private String description;
+
     private OffsetDateTime startTime;
 
     private OffsetDateTime endTime;

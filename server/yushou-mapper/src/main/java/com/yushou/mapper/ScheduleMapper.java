@@ -1,6 +1,7 @@
 package com.yushou.mapper;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
+import com.yushou.mapper.condition.ScheduleCalendarCondition;
 import com.yushou.mapper.condition.ScheduleListCondition;
 import com.yushou.mapper.condition.ScheduleOverlapQuery;
 import com.yushou.model.entity.Schedule;
@@ -30,7 +31,7 @@ public interface ScheduleMapper extends BaseMapper<Schedule> {
             """;
 
     String COLUMNS = """
-            id, tenant_id, organizer_id, organizer_name, title, start_time, end_time, location,
+            id, tenant_id, organizer_id, organizer_name, title, priority, description, start_time, end_time, location,
             room_id, room_name, attendees::text AS attendees, reminder_minutes::text AS reminder_minutes,
             source, external_event_id, sync_status, status, source_draft_id, version, created_at, updated_at
             """;
@@ -101,11 +102,12 @@ public interface ScheduleMapper extends BaseMapper<Schedule> {
     /** 11.3 确认执行成功：由草稿生成日程（attendees / reminder_minutes 为 jsonb）。 */
     @Insert("""
             INSERT INTO schedule
-              (id, tenant_id, organizer_id, organizer_name, title, start_time, end_time, location,
+              (id, tenant_id, organizer_id, organizer_name, title, priority, description, start_time, end_time, location,
                room_id, room_name, attendees, reminder_minutes, source, external_event_id, sync_status,
                status, source_draft_id, version, created_at, updated_at)
             VALUES
               (#{s.id}, #{s.tenantId}, #{s.organizerId}, #{s.organizerName}, #{s.title},
+               #{s.priority}, #{s.description},
                #{s.startTime,jdbcType=TIMESTAMP}, #{s.endTime,jdbcType=TIMESTAMP}, #{s.location},
                #{s.roomId}, #{s.roomName}, CAST(#{s.attendees} AS jsonb), CAST(#{s.reminderMinutes} AS jsonb),
                #{s.source}, #{s.externalEventId}, #{s.syncStatus}, #{s.status}, #{s.sourceDraftId,jdbcType=BIGINT},
@@ -113,10 +115,12 @@ public interface ScheduleMapper extends BaseMapper<Schedule> {
             """)
     int insertSchedule(@Param("s") Schedule schedule);
 
-    /** 11.3 确认执行：日程已存在（幂等重放）时只回写飞书事件与同步状态。 */
+    /** 11.3 确认执行：日程已存在（幂等重放）时回写飞书事件、同步状态及确认单中的优先级/描述。 */
     @Update("""
             UPDATE schedule
                SET external_event_id = #{externalEventId},
+                   priority = #{priority},
+                   description = #{description},
                    sync_status = 'SYNCED',
                    version = version + 1,
                    updated_at = #{now,jdbcType=TIMESTAMP}
@@ -124,12 +128,15 @@ public interface ScheduleMapper extends BaseMapper<Schedule> {
             """)
     int markCreatedSynced(@Param("id") long id, @Param("tenantId") long tenantId,
                           @Param("externalEventId") String externalEventId,
+                          @Param("priority") String priority, @Param("description") String description,
                           @Param("now") OffsetDateTime now);
 
     /** 11.6 确认执行成功：回写日程修改内容与同步状态。 */
     @Update("""
             UPDATE schedule
                SET title = #{s.title},
+                   priority = #{s.priority},
+                   description = #{s.description},
                    start_time = #{s.startTime,jdbcType=TIMESTAMP},
                    end_time = #{s.endTime,jdbcType=TIMESTAMP},
                    location = #{s.location},
@@ -167,4 +174,37 @@ public interface ScheduleMapper extends BaseMapper<Schedule> {
             """)
     int markSyncFailed(@Param("id") long id, @Param("tenantId") long tenantId,
                        @Param("now") OffsetDateTime now);
+
+    // ===================================================================== 11.10 日历聚合
+
+    /**
+     * 11.10 日历区间内可见日程（含 ACTIVE 与 CANCELLED）的 start_time 列表（轻量列，用于统计与总数）。
+     */
+    @Select("""
+            <script>
+            SELECT s.start_time FROM schedule s
+            WHERE s.tenant_id = #{q.tenantId}
+              AND s.start_time &gt;= #{q.rangeStart} AND s.start_time &lt; #{q.rangeEnd}
+              AND """ + VISIBLE_CONDITION + """
+            ORDER BY s.start_time ASC, s.id ASC
+            </script>
+            """)
+    List<OffsetDateTime> selectCalendarStartTimes(@Param("q") ScheduleCalendarCondition condition);
+
+    /**
+     * 11.10 日历区间内可见日程明细（按 start_time 升序，LIMIT #{q.limit}）。
+     */
+    @Select("""
+            <script>
+            SELECT
+            """ + COLUMNS + """
+             FROM schedule s
+            WHERE s.tenant_id = #{q.tenantId}
+              AND s.start_time &gt;= #{q.rangeStart} AND s.start_time &lt; #{q.rangeEnd}
+              AND """ + VISIBLE_CONDITION + """
+            ORDER BY s.start_time ASC, s.id ASC
+            LIMIT #{q.limit}
+            </script>
+            """)
+    List<Schedule> selectCalendarItems(@Param("q") ScheduleCalendarCondition condition);
 }

@@ -28,6 +28,15 @@ public class UpdateScheduleRequest {
     private String title;
 
     @JsonIgnore
+    private boolean prioritySet;
+    private String priority;
+
+    @JsonIgnore
+    private boolean descriptionSet;
+    @Size(max = 1000)
+    private String description;
+
+    @JsonIgnore
     private boolean startTimeSet;
     private LocalDateTime startTime;
 
@@ -52,6 +61,16 @@ public class UpdateScheduleRequest {
     public void setTitle(String title) {
         this.title = title;
         this.titleSet = true;
+    }
+
+    public void setPriority(String priority) {
+        this.priority = priority;
+        this.prioritySet = true;
+    }
+
+    public void setDescription(String description) {
+        this.description = description;
+        this.descriptionSet = true;
     }
 
     public void setStartTime(LocalDateTime startTime) {
