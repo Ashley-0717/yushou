@@ -5,6 +5,7 @@ import { toast } from '../composables/useToast'
 import { useUser } from '../composables/useUser'
 import { api } from '../api/http'
 import { t } from '../i18n'
+import { formatGmtDate, formatGmtLocal, localToGmt } from '../utils/date'
 
 const route = useRoute()
 const { hasPermission } = useUser()
@@ -47,6 +48,15 @@ const MAX_AUDIO_BYTES = 200 * 1024 * 1024
 let transcriptTimer: number | null = null
 let minutesTimer: number | null = null
 
+/** 已在下拉框选中已有会议：重复操作时直接复用该会议，不再新建 */
+const usingExisting = computed(() => Boolean(selectedMeetingId.value && selectedMeetingId.value === meetingId.value))
+const startLabel = computed(() => {
+  if (loading.value) return usingExisting.value ? t('mt.startingTranscribe') : t('common.creating')
+  if (!canManage.value) return t('mt.nextStep')
+  if (usingExisting.value) return audioFileId.value.trim() ? t('mt.transcribeExisting') : t('mt.nextStep')
+  return audioFileId.value.trim() ? t('mt.createAndTranscribe') : t('mt.createMeetingGo')
+})
+
 /** 正在语音转写（轮询进度条） */
 const transcribing = computed(() => {
   const st = transcript.value?.status
@@ -65,7 +75,64 @@ const minutesPercent = computed(() =>
 )
 
 const transcripts = ref<Array<{ time: string; speaker: string; color: string; text: string }>>([])
-const todos = ref<Array<{ item: string; owner: string; due: string }>>([])
+interface TodoRow {
+  actionItemId: string
+  title: string
+  ownerId: string
+  resolvedOwnerName: string
+  ownerName: string
+  dueDate: string
+  priority: string
+  description: string
+  sourceSegmentId: string
+  confirmed: boolean
+}
+const todos = ref<TodoRow[]>([])
+
+/** 新增一条空白待办（步骤3手填） */
+function addTodo() {
+  todos.value.push({
+    actionItemId: '',
+    title: '',
+    ownerId: '',
+    resolvedOwnerName: '',
+    ownerName: '',
+    dueDate: '',
+    priority: 'MEDIUM',
+    description: '',
+    sourceSegmentId: '',
+    confirmed: false,
+  })
+}
+
+function removeTodo(index: number) {
+  todos.value.splice(index, 1)
+}
+
+/** 组装提交给后端的待办事项（忽略标题为空的行） */
+function buildActionItems() {
+  return todos.value
+    .filter((row) => row.title.trim())
+    .map((row) => {
+      const ownerName = row.ownerName.trim()
+      const ownerPending = !ownerName
+      const duePending = !row.dueDate
+      const keepLinkedUser = ownerName && ownerName === row.resolvedOwnerName && row.ownerId
+      return {
+        actionItemId: row.actionItemId || '',
+        title: row.title.trim(),
+        description: row.description || '',
+        ownerId: keepLinkedUser ? row.ownerId : '',
+        ownerName,
+        ownerPending,
+        dueTime: row.dueDate ? localToGmt(row.dueDate, '23:59') : '',
+        duePending,
+        priority: row.priority || 'MEDIUM',
+        sourceSegmentId: row.sourceSegmentId || '',
+        confirmed: row.confirmed && !ownerPending && !duePending,
+      }
+    })
+}
 const summaryText = ref('')
 const keyPointsText = ref('')
 const keyPoints = computed(() =>
@@ -77,21 +144,152 @@ const keyPoints = computed(() =>
 const minutesLoaded = ref(false)
 const savingMinutes = ref(false)
 
-const recipientIds = computed(() => {
-  const ids = participants.value
-    .filter((p: any) => p && p.userId)
-    .map((p: any) => String(p.userId))
-  if (ids.length) return ids
-  return currentUserId.value ? [currentUserId.value] : []
-})
+const recipientIds = computed(() => selectedRecipients.value.map((r) => r.userId))
 
-const recipientNames = computed(() => {
-  const names = participants.value
+interface Recipient {
+  userId: string
+  name: string
+  email: string
+}
+const detailOpen = ref(false)
+const detailLoading = ref(false)
+const detailMeeting = ref<any>(null)
+const detailMinutes = ref<any>(null)
+const deletingId = ref('')
+const selectedRecipients = ref<Recipient[]>([])
+const peopleKeyword = ref('')
+const peopleCandidates = ref<Recipient[]>([])
+const searchingPeople = ref(false)
+let peopleTimer: ReturnType<typeof setTimeout> | null = null
+
+/** 已生成纪要列表（来自会议列表中的 minutes 摘要） */
+const generatedList = computed(() =>
+  meetingList.value.filter((m: any) => m?.minutes && (m.minutes.minutesId || m.minutes.status)),
+)
+
+function minutesStatusText(status?: string) {
+  if (status === 'CONFIRMED') return t('mt.minutesStatusConfirmed')
+  if (status === 'GENERATING') return t('mt.minutesStatusGenerating')
+  return t('mt.minutesStatusDraft')
+}
+
+/** 打开纪要详情弹窗：拉取当前纪要内容 */
+async function openMinutesDetail(m: any) {
+  detailMeeting.value = m
+  detailMinutes.value = null
+  detailOpen.value = true
+  detailLoading.value = true
+  try {
+    detailMinutes.value = await api.get(`/meetings/${m.meetingId}/minutes`)
+  } catch {
+    detailMinutes.value = null
+  } finally {
+    detailLoading.value = false
+  }
+}
+
+function closeMinutesDetail() {
+  detailOpen.value = false
+  detailMeeting.value = null
+  detailMinutes.value = null
+}
+
+/** 从详情进入步骤3编辑 */
+async function editFromDetail() {
+  const id = detailMeeting.value?.meetingId
+  closeMinutesDetail()
+  if (!id) return
+  selectedMeetingId.value = String(id)
+  await loadDetail(String(id))
+  await loadMinutes()
+  go(3)
+}
+
+/** 删除会议纪要（当前纪要及历史版本） */
+async function deleteMinutesOf(m: any) {
+  const id = String(m?.meetingId || '')
+  if (!id || deletingId.value) return
+  if (!window.confirm(t('mt.deleteMinutesConfirm', { title: m?.title || '' }))) return
+  deletingId.value = id
+  try {
+    await api.del(`/meetings/${id}/minutes`, true)
+    toast(t('mt.deleteMinutesDone'))
+    if (meetingId.value === id) {
+      minutes.value = null
+      minutesLoaded.value = false
+      summaryText.value = ''
+      keyPointsText.value = ''
+      todos.value = []
+    }
+    if (detailMeeting.value?.meetingId === id) closeMinutesDetail()
+    await loadMeetings()
+  } catch {
+    /* 错误提示由请求拦截器统一给出 */
+  } finally {
+    deletingId.value = ''
+  }
+}
+
+/** 默认接收人：会议参与人；没有参与人时默认当前登录用户（可继续搜索添加/删除） */
+function setDefaultRecipients() {
+  const fromParticipants: Recipient[] = participants.value
     .filter((p: any) => p && p.userId)
-    .map((p: any) => p.name || p.userId)
-  if (names.length) return names
-  return currentUserName.value ? [currentUserName.value] : []
-})
+    .map((p: any) => ({
+      userId: String(p.userId),
+      name: String(p.name || p.userName || p.email || p.userId),
+      email: String(p.email || ''),
+    }))
+  if (fromParticipants.length) {
+    selectedRecipients.value = fromParticipants
+    return
+  }
+  selectedRecipients.value = currentUserId.value
+    ? [{ userId: currentUserId.value, name: currentUserName.value || currentUserId.value, email: '' }]
+    : []
+}
+
+function onPeopleInput() {
+  if (peopleTimer) clearTimeout(peopleTimer)
+  peopleTimer = setTimeout(() => {
+    void searchPeople()
+  }, 300)
+}
+
+async function searchPeople() {
+  const kw = peopleKeyword.value.trim()
+  if (!kw) {
+    peopleCandidates.value = []
+    return
+  }
+  searchingPeople.value = true
+  try {
+    const list = await api.get('/directory/users', { keyword: kw, size: 10 })
+    peopleCandidates.value = (Array.isArray(list) ? list : []).map((u: any) => ({
+      userId: String(u?.userId || ''),
+      name: String(u?.name || u?.email || ''),
+      email: String(u?.email || ''),
+    })).filter((u: Recipient) => u.userId)
+  } catch {
+    peopleCandidates.value = []
+  } finally {
+    searchingPeople.value = false
+  }
+}
+
+function addRecipient(u: Recipient) {
+  if (!u.userId) return
+  if (selectedRecipients.value.some((r) => r.userId === u.userId)) {
+    return toast(t('mt.recipientExists'))
+  }
+  if (selectedRecipients.value.length >= 50) return toast(t('cal.maxAttendees'))
+  selectedRecipients.value.push({ userId: u.userId, name: u.name || u.email || u.userId, email: u.email || '' })
+  peopleKeyword.value = ''
+  peopleCandidates.value = []
+}
+
+function removeRecipient(index: number) {
+  selectedRecipients.value.splice(index, 1)
+}
 
 /** 转写完成才可生成纪要（BUG-R17-001：无转写时禁用按钮，避免无效 409） */
 const canGenerateMinutes = computed(() => transcript.value?.status === 'COMPLETED')
@@ -120,7 +318,7 @@ function go(n: number) {
 /** 会议列表 */
 async function loadMeetings() {
   try {
-    const d = await api.get('/meetings', { pageSize: 50 })
+    const d = await api.get('/meetings', { pageSize: 100 })
     meetingList.value = d?.list || []
   } catch {
     meetingList.value = []
@@ -244,6 +442,7 @@ async function loadDetail(id?: string) {
     summaryText.value = ''
     keyPointsText.value = ''
     todos.value = []
+    setDefaultRecipients()
     toast(t('mt.detailLoaded', { title: d.title || target }))
     await loadTranscript()
   } catch {
@@ -251,7 +450,7 @@ async function loadDetail(id?: string) {
   }
 }
 
-/** 创建会议，已选择录音文件时同时发起转写；无管理权限时仅可前进查看已选会议 */
+/** 创建会议，已选择录音文件时同时发起转写；已选已有会议时复用该会议，不再重复新建 */
 async function startFlow() {
   if (!canManage.value) {
     if (!meetingId.value) return toast(t('mt.createOrSelect'))
@@ -262,6 +461,23 @@ async function startFlow() {
   }
   if (loading.value) return
   if (uploadingAudio.value) return toast(t('mt.audioUploading', { percent: uploadPercent.value }))
+
+  if (usingExisting.value) {
+    loading.value = true
+    try {
+      if (audioFileId.value.trim()) {
+        await requestTranscription()
+      } else {
+        await loadTranscript()
+        if (transcribing.value) startTranscriptPolling()
+        go(2)
+      }
+    } finally {
+      loading.value = false
+    }
+    return
+  }
+
   if (!form.value.title.trim()) return toast(t('mt.titleRequired'))
   if (!form.value.time) return toast(t('mt.timeRequired'))
   loading.value = true
@@ -280,26 +496,35 @@ async function startFlow() {
     return
   }
 
+  if (audioFileId.value.trim()) {
+    await requestTranscription()
+  } else {
+    await loadTranscript()
+    if (transcribing.value) startTranscriptPolling()
+    go(2)
+  }
+  loading.value = false
+}
+
+/** 为当前会议发起录音转写并进入转写步骤 */
+async function requestTranscription() {
   try {
-    if (audioFileId.value.trim()) {
-      const tr = await api.post(
-        `/meetings/${meetingId.value}/transcriptions`,
-        { source: 'UPLOAD', fileId: audioFileId.value.trim(), language: 'auto' },
-        true,
-      )
-      const trId = tr?.taskId || tr?.transcriptionId
-      toast(t('mt.transcriptionAccepted', { suffix: trId ? t('common.withId', { id: trId }) : '' }))
-      transcript.value = { status: 'PENDING', progress: 5 }
-      transcriptProgress.value = 5
-      startTranscriptPolling()
-    }
+    const tr = await api.post(
+      `/meetings/${meetingId.value}/transcriptions`,
+      { source: 'UPLOAD', fileId: audioFileId.value.trim(), language: 'auto' },
+      true,
+    )
+    const trId = tr?.taskId || tr?.transcriptionId
+    toast(t('mt.transcriptionAccepted', { suffix: trId ? t('common.withId', { id: trId }) : '' }))
+    transcript.value = { status: 'PENDING', progress: 5 }
+    transcriptProgress.value = 5
+    startTranscriptPolling()
   } catch {
     /* 转写发起失败不阻断进入下一步，错误提示由拦截器给出 */
   }
   await loadTranscript()
   if (transcribing.value) startTranscriptPolling()
   go(2)
-  loading.value = false
 }
 
 /** 查询转写结果（silent=true 时用于轮询，不覆盖已有结果） */
@@ -391,9 +616,16 @@ function applyMinutes(d: any) {
   keyPointsText.value = Array.isArray(d?.keyPoints) ? d.keyPoints.join('\n') : ''
   todos.value = Array.isArray(d?.actionItems)
     ? d.actionItems.map((it: any) => ({
-      item: it.title || t('mt.unnamedTodo'),
-      owner: it.ownerName || t('mt.unassigned'),
-      due: it.dueTime || t('cal.tbd'),
+      actionItemId: it.actionItemId || '',
+      title: it.title || '',
+      ownerId: it.ownerId || '',
+      resolvedOwnerName: it.ownerName || '',
+      ownerName: it.ownerName || '',
+      dueDate: it.dueTime ? formatGmtDate(it.dueTime) : '',
+      priority: it.priority || 'MEDIUM',
+      description: it.description || '',
+      sourceSegmentId: it.sourceSegmentId || '',
+      confirmed: Boolean(it.confirmed),
     }))
     : []
   minutesLoaded.value = Boolean(
@@ -432,6 +664,7 @@ async function loadMinutes() {
     if (wasGenerating && (d?.summary || (d?.keyPoints?.length ?? 0) > 0)) {
       toast(t('mt.minutesGenerateDone'))
     }
+    if (wasGenerating) void loadMeetings()
   } catch {
     /* 错误提示由请求拦截器统一给出 */
   }
@@ -450,11 +683,17 @@ async function saveMinutes(silent = false): Promise<boolean> {
     const version = hasMinute ? Number(minutes.value.version || 0) : 0
     const d = await api.put(
       `/meetings/${meetingId.value}/minutes`,
-      { version, summary: summaryText.value, keyPoints: keyPoints.value },
+      {
+        version,
+        summary: summaryText.value,
+        keyPoints: keyPoints.value,
+        actionItems: buildActionItems(),
+      },
       true,
     )
     applyMinutes(d)
     minutesLoaded.value = true
+    void loadMeetings()
     if (!silent) toast(t('mt.minutesSaved', { version: d?.version ?? version + 1 }))
     return true
   } catch {
@@ -495,6 +734,7 @@ async function loadVersions() {
 /** 分发纪要（生成确认单，到日程管理「待我确认」确认） */
 async function confirmSend() {
   if (!meetingId.value) return toast(t('mt.createOrSelect'))
+  if (!selectedRecipients.value.length) return toast(t('mt.chooseRecipient'))
   if (!currentUserId.value) await loadCurrentUser()
   await loadMinutes()
   if (!minutes.value?.version) return toast(t('mt.noMinutesToSend'))
@@ -523,6 +763,7 @@ async function loadCurrentUser() {
     const d = await api.get('/auth/me')
     currentUserId.value = String(d?.user?.userId || '')
     currentUserName.value = String(d?.user?.name || '')
+    if (!selectedRecipients.value.length) setDefaultRecipients()
   } catch {
     /* 错误提示由请求拦截器统一给出 */
   }
@@ -567,6 +808,7 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onGuideKey)
+  if (peopleTimer) clearTimeout(peopleTimer)
   stopTranscriptPolling()
   stopMinutesPolling()
 })
@@ -592,6 +834,7 @@ onBeforeUnmount(() => {
               {{ m.title || m.meetingId }}{{ t('mt.statusWrap', { status: m.status || '—' }) }}
             </option>
           </select>
+          <div v-if="usingExisting" class="field-hint">{{ t('mt.existingSelectedHint') }}</div>
         </div>
         <div class="form-item">
           <div class="label-line">
@@ -647,7 +890,7 @@ onBeforeUnmount(() => {
             :disabled="loading || uploadingAudio"
             @click="startFlow"
           >
-            {{ loading ? t('common.creating') : !canManage ? t('mt.nextStep') : audioFileId.trim() ? t('mt.createAndTranscribe') : t('mt.createMeetingGo') }}
+            {{ startLabel }}
           </button>
         </div>
       </div>
@@ -738,17 +981,38 @@ onBeforeUnmount(() => {
                 <th>{{ t('mt.thOwner') }}</th>
                 <th>{{ t('mt.thDue') }}</th>
                 <th>{{ t('mt.thStatus') }}</th>
+                <th v-if="canManage" style="width: 64px">{{ t('mt.thAction') }}</th>
               </tr>
               <tr v-if="!todos.length">
-                <td colspan="4" style="text-align: center; color: var(--text-3)">{{ t('mt.noActionItems') }}</td>
+                <td :colspan="canManage ? 5 : 4" style="text-align: center; color: var(--text-3)">{{ t('mt.noActionItems') }}</td>
               </tr>
-              <tr v-for="todo in todos" :key="`${todo.item}-${todo.owner}`">
-                <td>{{ todo.item }}</td>
-                <td>{{ todo.owner }}</td>
-                <td>{{ todo.due }}</td>
-                <td><span class="tag tag-orange">{{ t('mt.pendingStatus') }}</span></td>
+              <tr v-for="(todo, idx) in todos" :key="`${todo.actionItemId}-${idx}`">
+                <template v-if="canManage">
+                  <td>
+                    <input v-model="todo.title" class="todo-input" :placeholder="t('mt.todoItemPh')" />
+                  </td>
+                  <td>
+                    <input v-model="todo.ownerName" class="todo-input" :placeholder="t('mt.todoOwnerPh')" />
+                  </td>
+                  <td>
+                    <input v-model="todo.dueDate" class="todo-input" type="date" />
+                  </td>
+                  <td><span class="tag tag-orange">{{ t('mt.pendingStatus') }}</span></td>
+                  <td>
+                    <button type="button" class="link-inline" @click="removeTodo(idx)">{{ t('mt.removeTodo') }}</button>
+                  </td>
+                </template>
+                <template v-else>
+                  <td>{{ todo.title || t('mt.unnamedTodo') }}</td>
+                  <td>{{ todo.ownerName || t('mt.unassigned') }}</td>
+                  <td>{{ todo.dueDate || t('cal.tbd') }}</td>
+                  <td><span class="tag tag-orange">{{ t('mt.pendingStatus') }}</span></td>
+                </template>
               </tr>
             </table>
+            <div v-if="canManage" style="margin-top: 8px">
+              <button type="button" class="btn btn-ghost btn-sm" @click="addTodo">{{ t('mt.addTodo') }}</button>
+            </div>
           </div>
         </template>
         <div style="display: flex; justify-content: flex-end; margin-top: 16px; gap: 8px">
@@ -776,10 +1040,39 @@ onBeforeUnmount(() => {
         </div>
         <div style="margin: 16px 0">
           <label style="font-size:calc(12.5px * var(--fs, 1)); color: var(--text-2)">{{ t('mt.recipients') }}</label>
-          <div style="display: flex; gap: 8px; margin-top: 8px; flex-wrap: wrap; align-items: center">
-            <span v-for="p in recipientNames" :key="p" class="tag tag-blue">{{ p }}</span>
-            <span v-if="!recipientNames.length" style="font-size:calc(12.5px * var(--fs, 1)); color: var(--text-3)">{{ t('mt.noRecipients') }}</span>
+          <div v-if="selectedRecipients.length" class="attendee-list" style="margin-top: 8px">
+            <span
+              v-for="(r, i) in selectedRecipients"
+              :key="r.userId"
+              class="tag tag-blue"
+              :title="r.email || r.name"
+            >
+              {{ r.name || r.userId }}
+              <span v-if="canManage" class="chip-x" @click="removeRecipient(i)">✕</span>
+            </span>
           </div>
+          <div v-else style="font-size:calc(12.5px * var(--fs, 1)); color: var(--text-3); margin-top: 8px">{{ t('mt.noRecipients') }}</div>
+          <template v-if="canManage">
+            <div style="display: flex; gap: 6px; margin-top: 8px">
+              <input
+                v-model="peopleKeyword"
+                :placeholder="t('mt.recipientSearchPh')"
+                style="flex: 1"
+                @input="onPeopleInput"
+                @keyup.enter="searchPeople"
+              />
+              <button type="button" class="btn btn-ghost btn-sm" :disabled="searchingPeople" @click="searchPeople">
+                {{ searchingPeople ? t('common.searching') : t('common.search') }}
+              </button>
+            </div>
+            <div v-if="peopleCandidates.length" class="people-candidates card">
+              <div v-for="u in peopleCandidates" :key="u.userId" class="people-candidate" @click="addRecipient(u)">
+                <span>{{ u.name || u.email }} <span style="color: var(--text-3)">{{ u.email }}</span></span>
+                <span style="color: var(--primary)">＋</span>
+              </div>
+            </div>
+            <div class="field-hint">{{ t('mt.recipientsHint') }}</div>
+          </template>
         </div>
         <div class="form-row">
           <div class="form-item">
@@ -794,6 +1087,106 @@ onBeforeUnmount(() => {
         <div style="display: flex; justify-content: flex-end; margin-top: 8px; gap: 8px">
           <button class="btn btn-ghost" @click="go(3)">{{ t('mt.prevStep') }}</button>
           <button v-if="canManage" class="btn btn-primary" :disabled="!minutes?.version" @click="confirmSend">{{ t('mt.confirmSend') }}</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 已生成的会议纪要列表 -->
+    <div class="card card-pad" style="max-width: 860px; margin: 16px auto 0">
+      <div class="card-title">{{ t('mt.generatedListTitle') }}</div>
+      <div v-if="!generatedList.length" class="empty-hint" style="padding: 18px 0; text-align: center">
+        {{ t('mt.generatedListEmpty') }}
+      </div>
+      <div v-else class="minutes-list">
+        <div
+          v-for="m in generatedList"
+          :key="m.meetingId"
+          class="minutes-row"
+          @click="openMinutesDetail(m)"
+        >
+          <div class="minutes-row-main">
+            <div class="minutes-row-title">{{ m.title || m.meetingId }}</div>
+            <div class="minutes-row-meta">
+              <span class="tag" :class="m.minutes?.status === 'CONFIRMED' ? 'tag-green' : 'tag-orange'">
+                {{ minutesStatusText(m.minutes?.status) }}
+              </span>
+              <span v-if="m.minutes?.version">{{ t('mt.minutesVersionLabel', { n: m.minutes.version }) }}</span>
+              <span v-if="m.updatedAt">{{ formatGmtLocal(m.updatedAt) }}</span>
+            </div>
+          </div>
+          <div class="minutes-row-actions">
+            <button type="button" class="btn btn-ghost btn-sm" @click.stop="openMinutesDetail(m)">{{ t('mt.listDetail') }}</button>
+            <button
+              v-if="canManage"
+              type="button"
+              class="btn btn-ghost btn-sm"
+              :disabled="deletingId === m.meetingId"
+              @click.stop="deleteMinutesOf(m)"
+            >{{ deletingId === m.meetingId ? t('common.submitting') : t('mt.deleteMinutes') }}</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 纪要详情弹窗 -->
+    <div v-if="detailOpen" class="modal-mask" @click.self="closeMinutesDetail">
+      <div class="card guide-card" style="width: 760px">
+        <div class="guide-head">
+          <div class="guide-title">{{ t('mt.detailTitle') }} · {{ detailMeeting?.title || '' }}</div>
+          <button type="button" class="guide-close" :aria-label="t('common.close')" @click="closeMinutesDetail">✕</button>
+        </div>
+        <div class="guide-body">
+          <div v-if="detailLoading" class="empty-hint" style="padding: 24px 0; text-align: center">{{ t('common.loading') }}</div>
+          <template v-else-if="detailMinutes && detailMinutes.status && detailMinutes.status !== 'NONE'">
+            <div class="minutes-row-meta" style="margin-bottom: 12px">
+              <span class="tag" :class="detailMinutes.status === 'CONFIRMED' ? 'tag-green' : 'tag-orange'">
+                {{ minutesStatusText(detailMinutes.status) }}
+              </span>
+              <span>{{ t('mt.minutesVersionLabel', { n: detailMinutes.version || 0 }) }}</span>
+              <span v-if="detailMinutes.updatedAt">{{ formatGmtLocal(detailMinutes.updatedAt) }}</span>
+            </div>
+            <div class="minutes-section">
+              <h4>{{ t('mt.summaryTitle') }}</h4>
+              <div class="detail-text">{{ detailMinutes.summary || t('mt.listEmptySummary') }}</div>
+            </div>
+            <div class="minutes-section">
+              <h4>{{ t('mt.keyPointsTitle') }}</h4>
+              <ul v-if="detailMinutes.keyPoints?.length" class="detail-points">
+                <li v-for="(kp, i) in detailMinutes.keyPoints" :key="i">{{ kp }}</li>
+              </ul>
+              <div v-else class="detail-text">{{ t('mt.noActionItems') }}</div>
+            </div>
+            <div class="minutes-section">
+              <h4>{{ t('mt.actionItemsTitle') }}</h4>
+              <table class="todo-table">
+                <tr>
+                  <th>{{ t('mt.thItem') }}</th>
+                  <th>{{ t('mt.thOwner') }}</th>
+                  <th>{{ t('mt.thDue') }}</th>
+                </tr>
+                <tr v-if="!detailMinutes.actionItems?.length">
+                  <td colspan="3" style="text-align: center; color: var(--text-3)">{{ t('mt.noActionItems') }}</td>
+                </tr>
+                <tr v-for="(it, i) in detailMinutes.actionItems" :key="i">
+                  <td>{{ it.title || t('mt.unnamedTodo') }}</td>
+                  <td>{{ it.ownerName || t('mt.unassigned') }}</td>
+                  <td>{{ it.dueTime ? formatGmtDate(it.dueTime) : t('cal.tbd') }}</td>
+                </tr>
+              </table>
+            </div>
+          </template>
+          <div v-else class="empty-hint" style="padding: 24px 0; text-align: center">{{ t('mt.generatedListEmpty') }}</div>
+        </div>
+        <div class="guide-actions">
+          <button
+            v-if="canManage && detailMeeting"
+            type="button"
+            class="btn btn-ghost"
+            :disabled="deletingId === detailMeeting.meetingId"
+            @click="deleteMinutesOf(detailMeeting)"
+          >{{ t('mt.deleteMinutes') }}</button>
+          <button v-if="canManage && detailMinutes?.version" type="button" class="btn btn-ghost" @click="editFromDetail">{{ t('mt.detailOpenEdit') }}</button>
+          <button type="button" class="btn btn-primary" @click="closeMinutesDetail">{{ t('common.close') }}</button>
         </div>
       </div>
     </div>
@@ -861,6 +1254,17 @@ onBeforeUnmount(() => {
 .link-inline{border:0;background:none;padding:0;color:var(--primary);font-size:calc(12px * var(--fs, 1));cursor:pointer;font-family:inherit}
 .link-inline:hover{text-decoration:underline}
 .field-hint{font-size:calc(11.5px * var(--fs, 1));color:var(--text-3);line-height:calc(1.5 * var(--lh, 1));margin-top:5px}
+.minutes-list{display:flex;flex-direction:column}
+.minutes-row{display:flex;align-items:center;gap:12px;padding:12px 4px;border-bottom:1px solid var(--border);cursor:pointer}
+.minutes-row:last-child{border-bottom:0}
+.minutes-row:hover{background:var(--bg)}
+.minutes-row-main{flex:1;min-width:0}
+.minutes-row-title{font-size:calc(13.5px * var(--fs, 1));color:var(--text);font-weight:500;margin-bottom:4px}
+.minutes-row-meta{display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:calc(12px * var(--fs, 1));color:var(--text-3)}
+.minutes-row-actions{display:flex;gap:6px;flex-shrink:0}
+.detail-text{font-size:calc(13px * var(--fs, 1));color:var(--text-2);line-height:calc(1.8 * var(--lh, 1));white-space:pre-wrap}
+.detail-points{margin:0;padding-left:20px;font-size:calc(13px * var(--fs, 1));color:var(--text-2);line-height:calc(1.8 * var(--lh, 1))}
+.todo-input{width:100%;box-sizing:border-box;padding:5px 8px;font-size:calc(12.5px * var(--fs, 1));border:1px solid var(--border);border-radius:6px;background:var(--card);color:var(--text)}
 .progress{height:8px;border-radius:999px;background:var(--bg);border:1px solid var(--border);overflow:hidden}
 .progress-fill{height:100%;border-radius:999px;background:linear-gradient(90deg,var(--primary),#60a5fa);transition:width .45s ease}
 .prog-box{width:100%}

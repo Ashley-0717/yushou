@@ -211,6 +211,24 @@ class FileServiceTest {
     }
 
     @Test
+    void taskDownloadUrlUsesPublicSignedEndpointAndIsVerifiable() {
+        FileObject file = storedFile(USER, TENANT);
+        when(mapper.selectById(file.getId())).thenReturn(file);
+        properties.setDownloadBaseUrl("https://yushou.example.com/");
+
+        String url = service.createTaskDownloadUrl(Long.parseLong(TENANT), file.getId());
+        assertThat(url).startsWith("https://yushou.example.com/api/files/" + file.getId() + "/content?expires=");
+        assertThat(url).contains("&signature=");
+        String query = url.substring(url.indexOf('?') + 1);
+        String[] params = query.split("&");
+        long expires = Long.parseLong(params[0].substring("expires=".length()));
+        String signature = params[1].substring("signature=".length());
+        assertThat(service.verifySignedAccess(file.getId(), expires, signature).getId()).isEqualTo(file.getId());
+        assertThatThrownBy(() -> service.verifySignedAccess(file.getId(), expires, "bad"))
+                .isInstanceOf(BizException.class).extracting("errorCode").isEqualTo("A0302");
+    }
+
+    @Test
     void sensitiveDownloadIssuesMaskedLinkAndServesMaskedContent() {
         FileObject file = storedFile(USER, TENANT);
         when(mapper.selectById(file.getId())).thenReturn(file);
