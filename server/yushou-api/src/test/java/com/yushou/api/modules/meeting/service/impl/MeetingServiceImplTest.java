@@ -1274,7 +1274,32 @@ class MeetingServiceImplTest {
     }
 
     @Test
-    void updateMinutes_minutesNotGeneratedReturnsA0430() {
+    void updateMinutes_minutesNotGeneratedCreatesManualDraftWhenVersionZero() {
+        stubMeeting(visibleMeeting());
+        when(minuteMapper.selectByMeeting(TENANT_ID, MEETING_ID)).thenReturn(null);
+        when(minuteMapper.updateWithVersion(anyLong(), eq(TENANT_ID), any(), any(), any(), any(),
+                eq("DRAFT"), isNull(), eq(""), isNull(), eq(0))).thenReturn(1);
+        UpdateMinutesRequest request = new UpdateMinutesRequest();
+        request.setVersion(0);
+        request.setSummary("人工填写的摘要");
+        request.setKeyPoints(List.of("要点一"));
+
+        MinutesVO vo = service.updateMinutes("1001", request);
+
+        ArgumentCaptor<MeetingMinute> inserted = ArgumentCaptor.forClass(MeetingMinute.class);
+        verify(minuteMapper).insertMinute(inserted.capture());
+        assertThat(inserted.getValue().getStatus()).isEqualTo("DRAFT");
+        assertThat(inserted.getValue().getMeetingId()).isEqualTo(MEETING_ID);
+        verify(minuteMapper).updateWithVersion(eq(inserted.getValue().getId()), eq(TENANT_ID),
+                eq("人工填写的摘要"), eq("[\"要点一\"]"), eq("[]"), eq("[]"),
+                eq("DRAFT"), isNull(), eq(""), isNull(), eq(0));
+        verify(minuteVersionMapper).insertVersion(any(MeetingMinuteVersion.class));
+        assertThat(vo.getVersion()).isEqualTo(1);
+        assertThat(vo.getSummary()).isEqualTo("人工填写的摘要");
+    }
+
+    @Test
+    void updateMinutes_minutesNotGeneratedRejectsNonZeroVersion() {
         stubMeeting(visibleMeeting());
         when(minuteMapper.selectByMeeting(TENANT_ID, MEETING_ID)).thenReturn(null);
         UpdateMinutesRequest request = new UpdateMinutesRequest();

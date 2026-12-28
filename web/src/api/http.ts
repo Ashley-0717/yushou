@@ -200,10 +200,18 @@ export const api = {
       headers: { ...idemHeaders(idempotent), ...(extraHeaders || {}) },
     }) as unknown as Promise<T>
   },
-  upload<T = any>(url: string, form: FormData, idempotent = true): Promise<T> {
-    return http.post(url, form, {
+  upload<T = any>(url: string, form: FormData, idempotent = true, onProgress?: (percent: number) => void): Promise<T> {
+    const cfg: Record<string, any> = {
       headers: { ...idemHeaders(idempotent), 'Content-Type': 'multipart/form-data' },
-    }) as unknown as Promise<T>
+    }
+    if (onProgress) {
+      cfg.onUploadProgress = (e: any) => {
+        if (e && e.total) {
+          onProgress(Math.max(0, Math.min(100, Math.round((e.loaded / e.total) * 100))))
+        }
+      }
+    }
+    return http.post(url, form, cfg) as unknown as Promise<T>
   },
 }
 
