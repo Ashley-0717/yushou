@@ -54,6 +54,7 @@ import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -175,6 +176,7 @@ public class ConfirmationExecutionServiceImpl implements ConfirmationExecutionSe
                 case "CALENDAR_CREATE" -> executeCalendarCreate(record, payload);
                 case "CALENDAR_UPDATE" -> executeCalendarUpdate(record, payload);
                 case "CALENDAR_DELETE" -> executeCalendarDelete(record, payload);
+                case "CALENDAR_INVITE" -> executeCalendarInvite(record, payload);
                 case "WORK_ITEM_SYNC" -> executeWorkItemSync(record, payload);
                 case "MINUTES_DISTRIBUTE" -> executeMinutesDistribute(record, payload);
                 default -> ExecutionOutcome.fail("C0201", "external execution is not configured for "
@@ -270,8 +272,10 @@ public class ConfirmationExecutionServiceImpl implements ConfirmationExecutionSe
         String priority = normalizeSchedulePriority(payload.get("priority"));
         String description = truncate(stringValue(payload.get("description")), 1000);
 
+        // 飞书日历邀约必须使用参会人的飞书 open_id（平台 userId 与 open_id 不是同一体系，直接传会被飞书忽略）
+        List<String> feishuAttendeeIds = resolveFeishuAttendeeIds(tenantId, attendeeIds);
         FeishuCalendarPort.CreatedEvent created = feishuCalendarPort.createEvent(
-                new FeishuCalendarPort.CreateEventCommand(title, start, end, attendeeIds, location, roomId,
+                new FeishuCalendarPort.CreateEventCommand(title, start, end, feishuAttendeeIds, location, roomId,
                         reminderMinutes, idempotencyKey(record)));
         if (created == null || !StringUtils.hasText(created.eventId())) {
             return ExecutionOutcome.fail("C0201", "feishu calendar createEvent returned empty eventId",
@@ -281,16 +285,19 @@ public class ConfirmationExecutionServiceImpl implements ConfirmationExecutionSe
         Long draftId = parseLong(payload.get("draftId"));
         Schedule existing = draftId == null ? null : scheduleMapper.selectBySourceDraftId(tenantId, draftId);
         long scheduleId;
+        String organizerName = resolveUserName(tenantId, organizerId);
         if (existing != null) {
             scheduleMapper.markCreatedSynced(existing.getId(), tenantId, created.eventId(),
                     priority, description, now);
             scheduleId = existing.getId();
+            organizerName = StringUtils.hasText(existing.getOrganizerName())
+                    ? existing.getOrganizerName() : organizerName;
         } else {
             Schedule schedule = new Schedule();
             schedule.setId(SnowflakeIdGenerator.nextId());
             schedule.setTenantId(tenantId);
             schedule.setOrganizerId(organizerId);
-            schedule.setOrganizerName(resolveUserName(tenantId, organizerId));
+            schedule.setOrganizerName(organizerName);
             schedule.setTitle(truncate(title, 100));
             schedule.setPriority(priority);
             schedule.setDescription(description);
@@ -299,7 +306,7 @@ public class ConfirmationExecutionServiceImpl implements ConfirmationExecutionSe
             schedule.setLocation(truncate(location, 200));
             schedule.setRoomId(truncate(roomId, 64));
             schedule.setRoomName("");
-            schedule.setAttendees(buildAttendeesJson(tenantId, attendeeIds));
+            schedule.setAttendees(buildAttendeesJson(tenantId, attendeeIds, organizerId));
             schedule.setReminderMinutes(toJson(reminderMinutes));
             schedule.setSource("PLATFORM");
             schedule.setExternalEventId(created.eventId());
@@ -312,6 +319,9 @@ public class ConfirmationExecutionServiceImpl implements ConfirmationExecutionSe
             scheduleMapper.insertSchedule(schedule);
             scheduleId = schedule.getId();
         }
+        // 平台内为除组织者外的每位参会人生成「待我确认」邀请，供其接受/拒绝
+        createCalendarInvitations(tenantId, organizerId, organizerName, scheduleId, title, start, end,
+                location, attendeeIds);
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("scheduleId", String.valueOf(scheduleId));
         result.put("draftId", draftId == null ? "" : String.valueOf(draftId));
@@ -363,8 +373,10 @@ public class ConfirmationExecutionServiceImpl implements ConfirmationExecutionSe
                 ? stringList(payload.get("attendeeUserIds")) : new ArrayList<>();
         List<Integer> reminderMinutes = payload.containsKey("reminderMinutes")
                 ? intList(payload.get("reminderMinutes")) : new ArrayList<>();
+        Long organizerIdObj = schedule.getOrganizerId() != null ? schedule.getOrganizerId() : record.getRequestedBy();
+        long organizerId = organizerIdObj == null ? 0L : organizerIdObj;
         String attendeesJson = payload.containsKey("attendees")
-                ? toJson(payload.get("attendees")) : buildAttendeesJson(tenantId, attendeeIds);
+                ? toJson(payload.get("attendees")) : buildAttendeesJson(tenantId, attendeeIds, organizerId);
         String priority = payload.containsKey("priority")
                 ? normalizeSchedulePriority(payload.get("priority"))
                 : normalizeSchedulePriority(schedule.getPriority());
@@ -372,10 +384,11 @@ public class ConfirmationExecutionServiceImpl implements ConfirmationExecutionSe
                 ? truncate(stringValue(payload.get("description")), 1000)
                 : nullToEmpty(schedule.getDescription());
 
+        List<String> feishuAttendeeIds = resolveFeishuAttendeeIds(tenantId, attendeeIds);
         FeishuCalendarPort.UpdatedEvent updated;
         try {
             updated = feishuCalendarPort.updateEvent(
-                    new FeishuCalendarPort.UpdateEventCommand(eventId, title, start, end, attendeeIds, location,
+                    new FeishuCalendarPort.UpdateEventCommand(eventId, title, start, end, feishuAttendeeIds, location,
                             reminderMinutes, idempotencyKey(record)));
         } catch (BizException e) {
             scheduleMapper.markSyncFailed(scheduleId, tenantId, now);
@@ -406,6 +419,23 @@ public class ConfirmationExecutionServiceImpl implements ConfirmationExecutionSe
         if (rows == 0) {
             return ExecutionOutcome.fail("A0430", "schedule is not active: " + scheduleId, "日程状态已变化，请刷新后重试。");
         }
+        if (payload.containsKey("attendeeUserIds")) {
+            List<Long> keepUserIds = new ArrayList<>();
+            for (String raw : attendeeIds) {
+                Long uid = parseLong(raw);
+                if (uid != null && uid > 0) {
+                    keepUserIds.add(uid);
+                }
+            }
+            if (organizerId > 0 && !keepUserIds.contains(organizerId)) {
+                keepUserIds.add(organizerId);
+            }
+            confirmationMapper.cancelPendingCalendarInvitesExcept(tenantId, String.valueOf(scheduleId), keepUserIds);
+            String organizerName = StringUtils.hasText(schedule.getOrganizerName())
+                    ? schedule.getOrganizerName() : resolveUserName(tenantId, organizerId);
+            createCalendarInvitations(tenantId, organizerId, organizerName, scheduleId, title, start, end,
+                    location, attendeeIds);
+        }
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("scheduleId", String.valueOf(scheduleId));
         result.put("externalEventId", toSave.getExternalEventId());
@@ -429,6 +459,7 @@ public class ConfirmationExecutionServiceImpl implements ConfirmationExecutionSe
         OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
         String eventId = firstText(payload.get("externalEventId"), schedule.getExternalEventId());
         if ("CANCELLED".equals(schedule.getStatus())) {
+            confirmationMapper.cancelPendingCalendarInvites(tenantId, String.valueOf(scheduleId));
             Map<String, Object> result = new LinkedHashMap<>();
             result.put("scheduleId", String.valueOf(scheduleId));
             result.put("externalEventId", eventId);
@@ -453,6 +484,7 @@ public class ConfirmationExecutionServiceImpl implements ConfirmationExecutionSe
             }
         }
         scheduleMapper.markCancelled(scheduleId, tenantId, now);
+        confirmationMapper.cancelPendingCalendarInvites(tenantId, String.valueOf(scheduleId));
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("scheduleId", String.valueOf(scheduleId));
         result.put("externalEventId", eventId);
@@ -875,7 +907,7 @@ public class ConfirmationExecutionServiceImpl implements ConfirmationExecutionSe
         }
     }
 
-    private String buildAttendeesJson(long tenantId, List<String> attendeeIds) {
+    private String buildAttendeesJson(long tenantId, List<String> attendeeIds, long organizerId) {
         List<Map<String, Object>> attendees = new ArrayList<>();
         if (attendeeIds != null && !attendeeIds.isEmpty()) {
             Map<String, String> nameMap = new LinkedHashMap<>();
@@ -892,18 +924,191 @@ public class ConfirmationExecutionServiceImpl implements ConfirmationExecutionSe
             } catch (Exception e) {
                 log.warn("resolve attendee names failed, tenantId={}", tenantId);
             }
+            String organizerIdText = organizerId > 0 ? String.valueOf(organizerId) : "";
             for (String id : attendeeIds) {
                 if (!StringUtils.hasText(id)) {
                     continue;
                 }
+                String userId = id.trim();
                 Map<String, Object> attendee = new LinkedHashMap<>();
-                attendee.put("userId", id.trim());
-                attendee.put("name", nameMap.getOrDefault(id.trim(), ""));
-                attendee.put("status", "INVITED");
+                attendee.put("userId", userId);
+                attendee.put("name", nameMap.getOrDefault(userId, ""));
+                // 组织者本人若也在参与人列表中，视为已接受；其余参会人初始待回复
+                attendee.put("status", userId.equals(organizerIdText) ? "ACCEPTED" : "INVITED");
                 attendees.add(attendee);
             }
         }
         return toJson(attendees);
+    }
+
+    /**
+     * 参会人平台 userId → 飞书 open_id：已带 ou_ 前缀的视为 open_id 直接透传；
+     * 其余按 user_identity(FEISHU) 映射，未绑定飞书身份的用户跳过（不把平台 ID 当 open_id 传给飞书）。
+     */
+    private List<String> resolveFeishuAttendeeIds(long tenantId, List<String> attendeeIds) {
+        if (attendeeIds == null || attendeeIds.isEmpty()) {
+            return new ArrayList<>();
+        }
+        LinkedHashSet<String> resolved = new LinkedHashSet<>();
+        for (String raw : attendeeIds) {
+            if (!StringUtils.hasText(raw)) {
+                continue;
+            }
+            String id = raw.trim();
+            if (id.startsWith("ou_")) {
+                resolved.add(id);
+                continue;
+            }
+            Long userId = parseLong(id);
+            if (userId == null || userId <= 0) {
+                continue;
+            }
+            String openId = resolveFeishuOpenId(tenantId, userId);
+            if (StringUtils.hasText(openId)) {
+                resolved.add(openId);
+            } else {
+                log.warn("attendee has no feishu open_id binding, skip calendar invite, tenantId={}, userId={}",
+                        tenantId, userId);
+            }
+        }
+        return new ArrayList<>(resolved);
+    }
+
+    /** 为日程参会人（除组织者）创建平台「待我确认」邀请；同一日程同一参会人已创建过则跳过。 */
+    private void createCalendarInvitations(long tenantId, long organizerId, String organizerName, long scheduleId,
+                                           String title, OffsetDateTime start, OffsetDateTime end,
+                                           String location, List<String> attendeeIds) {
+        if (attendeeIds == null || attendeeIds.isEmpty() || start == null || end == null) {
+            return;
+        }
+        OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
+        OffsetDateTime expiresAt = end.isAfter(now) ? end : now.plusHours(24);
+        LinkedHashSet<Long> targetUserIds = new LinkedHashSet<>();
+        for (String raw : attendeeIds) {
+            Long uid = parseLong(raw);
+            if (uid == null || uid <= 0 || uid == organizerId) {
+                continue;
+            }
+            targetUserIds.add(uid);
+        }
+        String scheduleIdText = String.valueOf(scheduleId);
+        for (Long uid : targetUserIds) {
+            try {
+                if (confirmationMapper.countCalendarInvite(tenantId, uid, scheduleIdText) > 0) {
+                    continue;
+                }
+                Map<String, Object> invitePayload = new LinkedHashMap<>();
+                invitePayload.put("scheduleId", scheduleIdText);
+                invitePayload.put("title", nullToEmpty(title));
+                invitePayload.put("startTime", TimeFormat.gmt(start));
+                invitePayload.put("endTime", TimeFormat.gmt(end));
+                invitePayload.put("location", nullToEmpty(location));
+                invitePayload.put("organizerId", String.valueOf(organizerId));
+                invitePayload.put("organizerName", nullToEmpty(organizerName));
+                String inviteTitle = truncate("日程邀请：" + nullToEmpty(title), 128);
+                StringBuilder summary = new StringBuilder("发起人：").append(nullToEmpty(organizerName))
+                        .append("；时间：").append(TimeFormat.gmt(start)).append(" 至 ").append(TimeFormat.gmt(end));
+                if (StringUtils.hasText(location)) {
+                    summary.append("；地点：").append(location);
+                }
+                confirmationMapper.insertCalendarInvite(SnowflakeIdGenerator.nextId(), tenantId, uid,
+                        inviteTitle, truncate(summary.toString(), 300), toJson(invitePayload), expiresAt);
+            } catch (Exception e) {
+                log.warn("create calendar invitation failed, scheduleId={}, attendeeId={}", scheduleId, uid, e);
+            }
+        }
+    }
+
+    private List<Map<String, Object>> parseAttendeesJson(String json) {
+        if (!StringUtils.hasText(json)) {
+            return new ArrayList<>();
+        }
+        try {
+            List<Map<String, Object>> parsed = objectMapper.readValue(json,
+                    new TypeReference<List<Map<String, Object>>>() {
+                    });
+            List<Map<String, Object>> result = new ArrayList<>();
+            if (parsed != null) {
+                for (Map<String, Object> item : parsed) {
+                    if (item != null) {
+                        result.add(item);
+                    }
+                }
+            }
+            return result;
+        } catch (Exception e) {
+            return new ArrayList<>();
+        }
+    }
+
+    /** 回写参会人回复状态（ACCEPTED / DECLINED）；参会人不在名单中返回 false。 */
+    private boolean updateAttendeeStatus(Schedule schedule, long attendeeId, String status) {
+        if (schedule == null || schedule.getId() == null) {
+            return false;
+        }
+        List<Map<String, Object>> attendees = parseAttendeesJson(schedule.getAttendees());
+        String attendeeIdText = String.valueOf(attendeeId);
+        boolean found = false;
+        for (Map<String, Object> attendee : attendees) {
+            if (attendeeIdText.equals(stringValue(attendee.get("userId")).trim())) {
+                attendee.put("status", status);
+                found = true;
+            }
+        }
+        if (!found) {
+            return false;
+        }
+        long tenantId = schedule.getTenantId() == null ? 0L : schedule.getTenantId();
+        return scheduleMapper.updateAttendees(schedule.getId(), tenantId, toJson(attendees),
+                OffsetDateTime.now(ZoneOffset.UTC)) > 0;
+    }
+
+    private ExecutionOutcome executeCalendarInvite(Confirmation record, Map<String, Object> payload) {
+        long tenantId = tenant(record);
+        Long scheduleId = parseLong(payload.get("scheduleId"));
+        if (scheduleId == null || scheduleId <= 0) {
+            return ExecutionOutcome.fail("A0402", "payload.scheduleId is missing or invalid", "日程邀请信息不完整，无法处理。");
+        }
+        long attendeeId = record.getRequestedBy() == null ? 0L : record.getRequestedBy();
+        Schedule schedule = scheduleMapper.selectByIdAndTenant(scheduleId, tenantId);
+        if (schedule == null) {
+            return ExecutionOutcome.fail("A0420", "schedule not found: " + scheduleId, "日程不存在或已被删除。");
+        }
+        if ("CANCELLED".equals(schedule.getStatus())) {
+            return ExecutionOutcome.fail("A0430", "schedule is cancelled: " + scheduleId, "日程已取消，无需回复。");
+        }
+        if (!updateAttendeeStatus(schedule, attendeeId, "ACCEPTED")) {
+            return ExecutionOutcome.fail("A0420", "attendee not found in schedule: " + attendeeId,
+                    "日程中未找到你的邀请记录。");
+        }
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("scheduleId", String.valueOf(scheduleId));
+        result.put("attendeeId", String.valueOf(attendeeId));
+        result.put("attendeeStatus", "ACCEPTED");
+        return ExecutionOutcome.ok(result);
+    }
+
+    @Override
+    public void handleInvitationRejected(long confirmationId, long tenantId) {
+        try {
+            Confirmation record = confirmationMapper.selectCenterById(confirmationId, tenantId);
+            if (record == null || !"CALENDAR_INVITE".equals(record.getConfirmationType())) {
+                return;
+            }
+            Map<String, Object> payload = parseMap(record.getPayload());
+            Long scheduleId = parseLong(payload.get("scheduleId"));
+            if (scheduleId == null || scheduleId <= 0) {
+                return;
+            }
+            Schedule schedule = scheduleMapper.selectByIdAndTenant(scheduleId, tenantId);
+            if (schedule == null) {
+                return;
+            }
+            long attendeeId = record.getRequestedBy() == null ? 0L : record.getRequestedBy();
+            updateAttendeeStatus(schedule, attendeeId, "DECLINED");
+        } catch (Exception e) {
+            log.warn("handle invitation rejected failed, confirmationId={}", confirmationId, e);
+        }
     }
 
     private Long parseLong(Object value) {

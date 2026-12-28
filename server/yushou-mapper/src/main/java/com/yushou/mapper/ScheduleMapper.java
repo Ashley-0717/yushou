@@ -152,8 +152,17 @@ public interface ScheduleMapper extends BaseMapper<Schedule> {
             """)
     int updateFromConfirmation(@Param("s") Schedule schedule, @Param("now") OffsetDateTime now);
 
-    /** 11.7 确认执行成功：取消日程并回写同步状态。 */
+    /** 参会人回复邀请（CALENDAR_INVITE 执行/拒绝）：仅回写 attendees 状态，不改版本号以免影响改期编辑。 */
     @Update("""
+            UPDATE schedule
+               SET attendees = CAST(#{attendees} AS jsonb),
+                   updated_at = #{now,jdbcType=TIMESTAMP}
+             WHERE id = #{id} AND tenant_id = #{tenantId}
+            """)
+    int updateAttendees(@Param("id") long id, @Param("tenantId") long tenantId,
+                        @Param("attendees") String attendees, @Param("now") OffsetDateTime now);
+
+    /** 11.7 确认执行成功：取消日程并回写同步状态。 */    @Update("""
             UPDATE schedule
                SET status = 'CANCELLED',
                    sync_status = 'SYNCED',

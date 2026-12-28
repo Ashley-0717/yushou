@@ -48,7 +48,7 @@ public class ConfirmationServiceImpl implements ConfirmationService {
             "PENDING", "EXECUTING", "EXECUTED", "REJECTED", "FAILED", "EXPIRED", "CANCELLED");
     private static final Set<String> TYPES = Set.of(
             "CALENDAR_CREATE", "CALENDAR_UPDATE", "CALENDAR_DELETE", "WORK_ITEM_SYNC",
-            "MINUTES_DISTRIBUTE", "MESSAGE_SEND", "DOCUMENT_DELETE", "APPROVAL_SUBMIT");
+            "MINUTES_DISTRIBUTE", "MESSAGE_SEND", "DOCUMENT_DELETE", "APPROVAL_SUBMIT", "CALENDAR_INVITE");
     private static final Set<String> DECISIONS = Set.of("APPROVE", "REJECT", "MODIFY");
     private static final Set<String> TERMINAL_TASK_STATUSES = Set.of("SUCCEEDED", "FAILED", "CANCELLED");
     private static final int DEFAULT_PAGE_SIZE = 20;
@@ -249,6 +249,9 @@ public class ConfirmationServiceImpl implements ConfirmationService {
                 throw new BizException(ErrorCode.STATE_CONFLICT, "confirmation status changed, please refresh and retry");
             }
             stepMapper.failByConfirmation(tenantId, confirmationId, "USER_REJECTED", "user rejected confirmation");
+            if ("CALENDAR_INVITE".equals(record.getConfirmationType())) {
+                executionService.handleInvitationRejected(confirmationId, tenantId);
+            }
             if (task != null && !TERMINAL_TASK_STATUSES.contains(task.getStatus())) {
                 stepMapper.skipPendingSteps(task.getId(), tenantId);
                 taskExecution.failTask(task.getId(), tenantId, "USER_REJECTED",
