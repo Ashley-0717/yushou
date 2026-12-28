@@ -169,8 +169,18 @@ public class MeetingMinutesHandler implements TaskSceneHandler {
                 generateMode = "RULE";
             }
             List<String> keyPoints = draft.keyPoints();
-            List<Map<String, Object>> resolutions = draft.resolutions();
-            List<Map<String, Object>> actionItems = draft.actionItems();
+            List<Map<String, Object>> resolutions = new ArrayList<>(draft.resolutions());
+            List<Map<String, Object>> actionItems = new ArrayList<>(draft.actionItems());
+            // 录音内容优先：模型未给出待办/决议时用转写文本规则抽取补齐，保证步骤3能直接看到可编辑待办
+            if (actionItems.isEmpty() || resolutions.isEmpty()) {
+                MeetingMinutesModelGenerator.Draft ruleDraft = ruleDraft(meeting, segments, instruction, now);
+                if (actionItems.isEmpty() && !ruleDraft.actionItems().isEmpty()) {
+                    actionItems.addAll(ruleDraft.actionItems());
+                }
+                if (resolutions.isEmpty() && !ruleDraft.resolutions().isEmpty()) {
+                    resolutions.addAll(ruleDraft.resolutions());
+                }
+            }
             String summary = draft.summary();
             if (!StringUtils.hasText(summary)) {
                 summary = defaultSummary(meeting, segments.size(), keyPoints.size(),
