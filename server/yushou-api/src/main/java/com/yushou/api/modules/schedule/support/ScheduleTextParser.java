@@ -22,6 +22,7 @@ import java.time.format.DateTimeParseException;
 import java.time.temporal.TemporalAdjusters;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -81,6 +82,30 @@ public class ScheduleTextParser {
     private static final Pattern LOCATION_PLACE =
             Pattern.compile("(?:地点|位置)\\s*[:：]?\\s*([^\\s，,。；;]+)");
 
+    /** 参与人强引导词（带“人/者”后缀，可直接跟名单）：参与人：张三 / 参会人 李四 / 参与者：王五 */
+    private static final Pattern ATTENDEE_STRONG =
+            Pattern.compile("(?:参与人|参会人|参加人|与会人|参与者)\\s*[:：]?\\s*");
+    /** 参与人弱引导词（“参与/参会/参加”须冒号或空白分隔，避免“参与评审”误判）：参与：张三 / 参会 李四 */
+    private static final Pattern ATTENDEE_WEAK =
+            Pattern.compile("(?:参与|参会|参加)\\s*(?:[:：]\\s*|\\s+)");
+    /** 动词引导（邀请/叫上/拉上 + 姓名）：邀请王五 / 叫上张三、李四 */
+    private static final Pattern ATTENDEE_VERB =
+            Pattern.compile("(?:邀请|叫上|拉上)\\s*[:：]?\\s*");
+    /** 参与人名单分隔符：顿号/中英文逗号/斜杠/和/与/跟/及/以及 */
+    private static final Pattern ATTENDEE_SEPARATOR =
+            Pattern.compile("\\s*(?:[、,，/]|以及|和|与|跟|及)\\s*");
+    /** 参与人名单终止标点（句子边界） */
+    private static final String ATTENDEE_STOP_CHARS = "。；;！!？?\n\r";
+    /** 动词/弱引导名单中若出现事件性词语，多为“邀请客户参加发布会”这类标题补语，不按参与人抽取 */
+    private static final Pattern ATTENDEE_EVENT_WORDS =
+            Pattern.compile("会议|开会|评审|讨论|培训|活动|发布|沟通|分享|答辩|面试|复盘|汇报|路演|团建|出差|值班");
+    /** 参与人 token 上限（与 MAX_DRAFT_ATTENDEES 一致）与 token 长度上限 */
+    private static final int MAX_ATTENDEE_TOKENS = 50;
+    private static final int MAX_ATTENDEE_TOKEN_LENGTH = 30;
+    /** 动词引导名单的总长度/词元数上限，超过视为普通文本 */
+    private static final int MAX_VERB_ATTENDEE_SEGMENT_LENGTH = 60;
+    private static final int MAX_VERB_ATTENDEE_TOKENS = 8;
+
     /** 标题前缀填充词（和产品部评审→产品部评审、开项目周会→项目周会、14:30-16:00 产品评审→产品评审） */
     private static final Pattern TITLE_FILLER = Pattern.compile(
             "^(?:(?:和|与|跟|同|约|在|去|到|至|开|召开|参加|举办|安排|组织|进行|讨论|请|帮我|麻烦|预约|订|一个|一场|一下)+|[-~—–\\s]+)");
@@ -137,6 +162,11 @@ public class ScheduleTextParser {
                     rule.reminderMinutes = new ArrayList<>(model.reminderMinutes());
                     usedModel = true;
                 }
+                // 参与人只在规则未解析出时采用模型结果（规则优先）
+                if (rule.attendeeTokens.isEmpty() && !model.attendees().isEmpty()) {
+                    rule.attendeeTokens = new ArrayList<>(model.attendees());
+                    usedModel = true;
+                }
             }
         }
         return new ParsedSchedule(
@@ -145,7 +175,8 @@ public class ScheduleTextParser {
                 rule.endTime,
                 StringUtils.hasText(rule.location) ? truncate(rule.location, MAX_LOCATION_LENGTH) : null,
                 rule.reminderMinutes,
-                usedModel);
+                usedModel,
+                rule.attendeeTokens);
     }
 
     // =====================================================================
@@ -260,6 +291,9 @@ public class ScheduleTextParser {
                 removals.add(new Span(place.start(), place.end()));
             }
         }
+
+        // 5.5) 参与人：显式引导词后的名单（姓名/邮箱/userId），整段移出标题；边界为已识别片段与句末标点
+        extractAttendees(text, removals, result);
 
         // 6) 计算本地日期时间 → 转 GMT
         LocalTime startLocalTime = times.isEmpty() ? null : timeOf(times.get(0));
@@ -418,6 +452,113 @@ public class ScheduleTextParser {
         return rounded > 0 ? rounded : null;
     }
 
+    /**
+     * 抽取参与人片段：引导词（参与人/参会人/参加人/与会人/参与者、参与/参会/参加+冒号或空白、邀请/叫上/拉上）
+     * 后的名单，名单由顿号/逗号/斜杠/和/与/跟/及/以及 分隔，到下一个已识别片段（日期/时间/地点/提醒/时长）
+     * 或句末标点为止；名单内每个词元原样保留为 token（不推断拆分），并把整段加入 removals 以免混入标题。
+     *
+     * <p>不做泛化词解析（“全员/大家/所有人”按未匹配 token 原样保留）。动词/弱引导若名单像标题补语
+     * （含事件性词语、过长、词元过多）则整段放弃，避免“邀请客户参加发布会”被误当参与人。</p>
+     */
+    private static void extractAttendees(String text, List<Span> removals, RuleResult result) {
+        List<Guide> guides = new ArrayList<>();
+        Matcher strong = ATTENDEE_STRONG.matcher(text);
+        while (strong.find()) {
+            guides.add(new Guide(strong.start(), strong.end(), GuideKind.STRONG));
+        }
+        Matcher weak = ATTENDEE_WEAK.matcher(text);
+        while (weak.find()) {
+            guides.add(new Guide(weak.start(), weak.end(), GuideKind.WEAK));
+        }
+        Matcher verb = ATTENDEE_VERB.matcher(text);
+        while (verb.find()) {
+            guides.add(new Guide(verb.start(), verb.end(), GuideKind.VERB));
+        }
+        if (guides.isEmpty()) {
+            return;
+        }
+        // 长引导优先（同起点时 end 大者先），按出现顺序处理
+        guides.sort(Comparator.comparingInt(Guide::start).thenComparing(Comparator.comparingInt(Guide::end).reversed()));
+        LinkedHashSet<String> seen = new LinkedHashSet<>();
+        int acceptedEnd = -1;
+        for (Guide guide : guides) {
+            if (guide.start() < acceptedEnd) {
+                continue;
+            }
+            if (overlapsAny(guide.start(), guide.end(), removals)) {
+                continue;
+            }
+            int limit = text.length();
+            for (Span span : removals) {
+                if (span.start() > guide.end() && span.start() < limit) {
+                    limit = span.start();
+                }
+            }
+            for (Guide other : guides) {
+                if (other.start() > guide.end() && other.start() < limit) {
+                    limit = other.start();
+                }
+            }
+            for (int i = guide.end(); i < limit; i++) {
+                if (ATTENDEE_STOP_CHARS.indexOf(text.charAt(i)) >= 0) {
+                    limit = i;
+                    break;
+                }
+            }
+            String segment = text.substring(guide.end(), limit);
+            if (!StringUtils.hasText(segment)) {
+                continue;
+            }
+            if (guide.kind() == GuideKind.VERB) {
+                // 动词引导：名单到第一个空白为止，再校验是否像名单而非标题补语
+                int ws = firstWhitespaceIndex(segment);
+                if (ws >= 0) {
+                    segment = segment.substring(0, ws);
+                    limit = guide.end() + ws;
+                }
+                String trimmed = segment.trim();
+                if (trimmed.isEmpty() || trimmed.length() > MAX_VERB_ATTENDEE_SEGMENT_LENGTH
+                        || ATTENDEE_EVENT_WORDS.matcher(trimmed).find()) {
+                    continue;
+                }
+            } else if (guide.kind() == GuideKind.WEAK) {
+                if (ATTENDEE_EVENT_WORDS.matcher(segment.trim()).find()) {
+                    continue;
+                }
+            }
+            List<String> tokens = new ArrayList<>();
+            for (String raw : ATTENDEE_SEPARATOR.split(segment)) {
+                String token = raw.trim();
+                if (token.isEmpty() || token.length() > MAX_ATTENDEE_TOKEN_LENGTH) {
+                    continue;
+                }
+                tokens.add(token);
+            }
+            if (tokens.isEmpty() || (guide.kind() == GuideKind.VERB && tokens.size() > MAX_VERB_ATTENDEE_TOKENS)) {
+                continue;
+            }
+            removals.add(new Span(guide.start(), limit));
+            acceptedEnd = Math.max(acceptedEnd, limit);
+            for (String token : tokens) {
+                if (result.attendeeTokens.size() >= MAX_ATTENDEE_TOKENS) {
+                    break;
+                }
+                if (seen.add(token)) {
+                    result.attendeeTokens.add(token);
+                }
+            }
+        }
+    }
+
+    private static int firstWhitespaceIndex(String value) {
+        for (int i = 0; i < value.length(); i++) {
+            if (Character.isWhitespace(value.charAt(i))) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
     private static String extractTitle(String text, List<Span> removals) {
         boolean[] removed = new boolean[text.length()];
         for (Span span : removals) {
@@ -462,9 +603,10 @@ public class ScheduleTextParser {
         }
         String nowLocal = now.atZoneSameInstant(zone).format(DATE_TIME_FMT);
         String systemPrompt = "你是日程解析助手。请从用户的日程描述中提取字段，只输出一个 JSON 对象，不要输出解释或 Markdown。"
-                + "字段：title（去掉日期、时间、地点、提醒后的日程主题，无法判断用空串）、"
+                + "字段：title（去掉日期、时间、地点、提醒、参与人后的日程主题，无法判断用空串）、"
                 + "startTime（格式 yyyy-MM-dd HH:mm:ss，按给定时区）、endTime（同格式，无法判断用空串）、"
-                + "location（地点，没有用空串）、reminderMinutes（提前提醒分钟整数数组）。"
+                + "location（地点，没有用空串）、reminderMinutes（提前提醒分钟整数数组）、"
+                + "attendees（用户提到的参与人姓名或邮箱字符串数组，未提及用空数组）。"
                 + "当前时间（时区 " + zone.getId() + "）：" + nowLocal;
         List<Map<String, Object>> messages = List.of(
                 Map.of("role", "system", "content", systemPrompt),
@@ -499,10 +641,27 @@ public class ScheduleTextParser {
                 }
             }
         }
+        List<String> attendees = new ArrayList<>();
+        JsonNode attendeeNode = node.get("attendees");
+        if (attendeeNode != null && attendeeNode.isArray()) {
+            LinkedHashSet<String> seen = new LinkedHashSet<>();
+            for (JsonNode item : attendeeNode) {
+                if (item == null || !item.isTextual()) {
+                    continue;
+                }
+                String token = item.asText().trim();
+                if (token.isEmpty() || token.length() > MAX_ATTENDEE_TOKEN_LENGTH) {
+                    continue;
+                }
+                if (seen.add(token) && attendees.size() < MAX_ATTENDEE_TOKENS) {
+                    attendees.add(token);
+                }
+            }
+        }
         return new ModelResult(StringUtils.hasText(title) ? truncate(title.trim(), MAX_TITLE_LENGTH) : null,
                 start, end,
                 StringUtils.hasText(location) ? truncate(location.trim(), MAX_LOCATION_LENGTH) : null,
-                reminders);
+                reminders, attendees);
     }
 
     private JsonNode readJsonObject(String reply) {
@@ -645,20 +804,35 @@ public class ScheduleTextParser {
     // 内部数据结构
     // =====================================================================
 
-    /** 解析结果：时间为 GMT，未识别字段为 null/空列表。 */
+    /** 解析结果：时间为 GMT，未识别字段为 null/空列表；attendeeTokens 为原文中的参与人标识（保持顺序、去重）。 */
     public record ParsedSchedule(String title, OffsetDateTime startTime, OffsetDateTime endTime,
-                                 String location, List<Integer> reminderMinutes, boolean usedModel) {
+                                 String location, List<Integer> reminderMinutes, boolean usedModel,
+                                 List<String> attendeeTokens) {
+
+        /** 兼容旧调用（无参与人字段）。 */
+        public ParsedSchedule(String title, OffsetDateTime startTime, OffsetDateTime endTime,
+                              String location, List<Integer> reminderMinutes, boolean usedModel) {
+            this(title, startTime, endTime, location, reminderMinutes, usedModel, List.of());
+        }
 
         public static ParsedSchedule empty() {
-            return new ParsedSchedule(null, null, null, null, List.of(), false);
+            return new ParsedSchedule(null, null, null, null, List.of(), false, List.of());
         }
     }
 
     private record ModelResult(String title, OffsetDateTime startTime, OffsetDateTime endTime,
-                               String location, List<Integer> reminderMinutes) {
+                               String location, List<Integer> reminderMinutes, List<String> attendees) {
     }
 
     private record Span(int start, int end) {
+    }
+
+    private enum GuideKind {
+        STRONG, WEAK, VERB
+    }
+
+    /** 参与人引导词匹配片段：[start, end) 为引导词本身，名单从 end 开始。 */
+    private record Guide(int start, int end, GuideKind kind) {
     }
 
     /** hour 为已按上/下午修正后的 24 小时制小时；hasPeriod 表示原文是否带时段词。 */
@@ -671,5 +845,6 @@ public class ScheduleTextParser {
         private OffsetDateTime endTime;
         private String location;
         private List<Integer> reminderMinutes = new ArrayList<>();
+        private List<String> attendeeTokens = new ArrayList<>();
     }
 }
