@@ -378,10 +378,10 @@ onMounted(() => {
 }
 .qa-kb-panel-head {
   padding: 10px 12px;
-  font-size: 12px;
+  font-size:calc(12px * var(--fs, 1));
   color: var(--text-2);
   border-bottom: 1px solid var(--border);
-  line-height: 1.6;
+  line-height:calc(1.6 * var(--lh, 1));
 }
 .qa-kb-row {
   display: flex;
@@ -390,7 +390,7 @@ onMounted(() => {
   padding: 8px 12px;
   cursor: pointer;
   border-bottom: 1px solid #f3f4f6;
-  font-size: 13px;
+  font-size:calc(13px * var(--fs, 1));
 }
 .qa-kb-row:hover {
   background: #fafbfc;
@@ -414,14 +414,14 @@ onMounted(() => {
 }
 .qa-remove {
   cursor: pointer;
-  font-size: 10px;
+  font-size:calc(10px * var(--fs, 1));
   opacity: 0.65;
 }
 .qa-remove:hover {
   opacity: 1;
 }
 .qa-sub {
-  font-size: 11.5px;
+  font-size:calc(11.5px * var(--fs, 1));
   color: var(--text-3);
 }
 .qa-msg-attach {
@@ -429,7 +429,7 @@ onMounted(() => {
   gap: 8px;
   flex-wrap: wrap;
   margin-top: 4px;
-  font-size: 11.5px;
+  font-size:calc(11.5px * var(--fs, 1));
   color: var(--text-2);
 }
 .qa-cites {
@@ -457,7 +457,7 @@ onMounted(() => {
   border: 1px solid var(--border);
   border-radius: 12px;
   background: #fff;
-  font-size: 16px;
+  font-size:calc(16px * var(--fs, 1));
 }
 .chat-input-inner .tool-btn:disabled {
   opacity: 0.5;
