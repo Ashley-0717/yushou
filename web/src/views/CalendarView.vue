@@ -535,7 +535,7 @@ onBeforeUnmount(() => {
                 {{ v.label }}视图
               </button>
             </div>
-            <button type="button" class="btn btn-primary btn-sm" @click="showCreate = true">＋ 智能创建日程</button>
+            <button type="button" class="btn btn-primary btn-sm" @click="showCreate = true">＋ 创建日程</button>
           </div>
         </div>
 
