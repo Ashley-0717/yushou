@@ -15,6 +15,7 @@ const mainMenus = [
 
 const sceneMenus = [
   { path: '/meeting', ico: '📝', label: '会议纪要' },
+  { path: '/knowledge', ico: '📚', label: '知识库' },
   { path: '/kb', ico: '🔍', label: '知识问答' },
   { path: '/calendar', ico: '📅', label: '日程管理' },
   { path: '/docs', ico: '📄', label: '文档处理' },

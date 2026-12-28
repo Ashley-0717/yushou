@@ -188,8 +188,10 @@ export const api = {
       headers: { ...idemHeaders(idempotent), ...(extraHeaders || {}) },
     }) as unknown as Promise<T>
   },
-  del<T = any>(url: string, idempotent = false): Promise<T> {
-    return http.delete(url, { headers: idemHeaders(idempotent) }) as unknown as Promise<T>
+  del<T = any>(url: string, idempotent = false, extraHeaders?: Record<string, string>): Promise<T> {
+    return http.delete(url, {
+      headers: { ...idemHeaders(idempotent), ...(extraHeaders || {}) },
+    }) as unknown as Promise<T>
   },
   upload<T = any>(url: string, form: FormData, idempotent = true): Promise<T> {
     return http.post(url, form, {
