@@ -25,6 +25,7 @@ import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 import java.io.IOException;
 import java.io.InputStream;
+import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
@@ -235,15 +236,20 @@ public class FileServiceImpl implements FileService {
             throw BizException.notFound("file not found: " + fileId);
         }
         long ttlSeconds = Math.max(properties.getDownloadUrlTtlSeconds(), 3600L);
-        return storageService.createDownloadUrl(file.getId(), file.getObjectKey(), file.getName(),
-                Duration.ofSeconds(ttlSeconds));
+        long expires = Instant.now().plusSeconds(ttlSeconds).getEpochSecond();
+        String signature = signTask(file.getId(), file.getObjectKey(), expires);
+        String encodedName = URLEncoder.encode(file.getName() == null ? "" : file.getName(), StandardCharsets.UTF_8);
+        return downloadBase() + "/api/files/" + file.getId() + "/content?expires=" + expires
+                + "&signature=" + signature + "&name=" + encodedName;
     }
 
-    /** 本地存储适配器的签名链接校验；通过后交给 Controller 流式输出。 */
+    /** 签名下载链接校验（本地存储签名或后台任务签名）；通过后交给 Controller 流式输出。 */
     @Override
     public FileObject verifySignedAccess(Long fileId, long expires, String signature) {
         FileObject file = requireFile(fileId);
-        if (!storageService.verifyDownloadUrl(file.getId(), file.getObjectKey(), expires, signature)) {
+        boolean valid = storageService.verifyDownloadUrl(file.getId(), file.getObjectKey(), expires, signature)
+                || verifyTask(file.getId(), file.getObjectKey(), expires, signature);
+        if (!valid) {
             throw BizException.dataForbidden("download link is invalid or expired");
         }
         return file;
@@ -271,6 +277,27 @@ public class FileServiceImpl implements FileService {
         } catch (Exception e) {
             throw new IllegalStateException("failed to sign masked download url", e);
         }
+    }
+
+    /** 后台任务（ASR 拉取录音）公网下载链接签名：绑定 fileId + objectKey + 过期时间。 */
+    private String signTask(Long fileId, String objectKey, long expires) {
+        try {
+            Mac mac = Mac.getInstance("HmacSHA256");
+            mac.init(new SecretKeySpec(maskedSignKey, "HmacSHA256"));
+            String payload = "task:" + fileId + ":" + objectKey + ":" + expires;
+            return HexFormat.of().formatHex(mac.doFinal(payload.getBytes(StandardCharsets.UTF_8)));
+        } catch (Exception e) {
+            throw new IllegalStateException("failed to sign task download url", e);
+        }
+    }
+
+    private boolean verifyTask(Long fileId, String objectKey, long expires, String signature) {
+        if (expires < Instant.now().getEpochSecond() || signature == null || signature.isBlank()) {
+            return false;
+        }
+        String expected = signTask(fileId, objectKey, expires);
+        return MessageDigest.isEqual(expected.getBytes(StandardCharsets.UTF_8),
+                signature.getBytes(StandardCharsets.UTF_8));
     }
 
     /** 5.8 更新资料时校验头像文件归属与规格。 */
