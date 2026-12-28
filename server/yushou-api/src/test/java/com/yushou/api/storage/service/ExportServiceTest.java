@@ -67,7 +67,7 @@ class ExportServiceTest {
         objectMapper = new ObjectMapper();
         service = new ExportServiceImpl(taskMapper, fileMapper, storage, processor, properties, objectMapper,
                 permissionProvider);
-        login(Set.of("meeting:read", "task:read", "document:read", "work_item:read", "audit:export"));
+        login(Set.of("meeting:read", "task:read", "document:read", "work_item:read", "export:create", "audit:export"));
     }
 
     @AfterEach
@@ -151,7 +151,7 @@ class ExportServiceTest {
 
     @Test
     void createChecksSourcePermission() {
-        login(Set.of("task:read"));
+        login(Set.of("task:read", "export:create"));
         assertThatThrownBy(() -> service.create(request("MEETING_MINUTES", "1", "DOCX")))
                 .isInstanceOf(BizException.class).extracting("errorCode").isEqualTo("A0301");
 
@@ -162,10 +162,28 @@ class ExportServiceTest {
     }
 
     @Test
+    void createRequiresExportCreatePermissionExceptAuditLog() {
+        // 有业务读权限但没有「创建导出」权限（export:create）不可导出文件
+        login(Set.of("task:read", "document:read"));
+        assertThatThrownBy(() -> service.create(request("TASK_RESULT", "123", "XLSX")))
+                .isInstanceOf(BizException.class).extracting("errorCode").isEqualTo("A0301");
+        assertThatThrownBy(() -> service.create(request("DOCUMENT_DRAFT", "123", "DOCX")))
+                .isInstanceOf(BizException.class).extracting("errorCode").isEqualTo("A0301");
+        verifyNoInteractions(taskMapper, processor);
+
+        // 安全审计员仅持有 audit:export 时可导出审计日志
+        login(Set.of("audit:export"));
+        ExportCreateResponse audit = service.create(request("AUDIT_LOG", null, "CSV"));
+        assertThat(audit.status()).isEqualTo("PENDING");
+        verify(taskMapper).insert(any(ExportTask.class));
+        verify(processor).processAsync(anyLong(), isNull());
+    }
+
+    @Test
     void permissionProviderOverridesJwtPermissions() {
         login(Set.of());
         PermissionProvider provider = mock(PermissionProvider.class);
-        when(provider.permissionsOf(any())).thenReturn(Set.of("task:read"));
+        when(provider.permissionsOf(any())).thenReturn(Set.of("task:read", "export:create"));
         when(permissionProvider.getIfAvailable()).thenReturn(provider);
 
         ExportCreateResponse response = service.create(request("TASK_RESULT", "123", "XLSX"));

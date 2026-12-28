@@ -6,6 +6,7 @@ import ScheduleCreateDrawer from '../components/calendar/ScheduleCreateDrawer.vu
 import SchedulePopover from '../components/calendar/SchedulePopover.vue'
 import YearView from '../components/calendar/YearView.vue'
 import { api } from '../api/http'
+import { useUser } from '../composables/useUser'
 import {
   addDays,
   formatGmtTime,
@@ -61,6 +62,9 @@ interface PopoverState {
 
 const route = useRoute()
 const router = useRouter()
+const { hasPermission } = useUser()
+/** 创建日程需 schedule:manage，无权限不展示入口 */
+const canManageSchedule = computed(() => hasPermission('schedule:manage'))
 
 const views: Array<{ key: ViewKey; labelKey: string }> = [
   { key: 'week', labelKey: 'cal.viewWeek' },
@@ -542,7 +546,7 @@ onBeforeUnmount(() => {
                 {{ t(v.labelKey) }}
               </button>
             </div>
-            <button type="button" class="btn btn-primary btn-sm" @click="showCreate = true">{{ t('cal.createEventBtn') }}</button>
+            <button v-if="canManageSchedule" type="button" class="btn btn-primary btn-sm" @click="showCreate = true">{{ t('cal.createEventBtn') }}</button>
           </div>
         </div>
 

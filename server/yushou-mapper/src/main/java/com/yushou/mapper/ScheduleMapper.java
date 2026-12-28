@@ -18,16 +18,19 @@ import java.util.List;
  * 第十一章日程管理：schedule 表访问（11.4 列表 / 11.5 详情 / 11.1/11.2/11.6/11.8 冲突检测）。
  *
  * <p>可见性口径：组织者或参会人（attendees JSONB 数组元素 userId 匹配）可见；
+ * 数据范围为全租户（q.allScope=true）的管理者/平台管理员可见租户内全部日程；
  * 他人日程不返回任何细节，仅通过 11.8 忙闲接口给出占用时段。
  * attendees / reminder_minutes 为 jsonb，这里统一用 ::text 读取为 JSON 字符串。</p>
  */
 @Mapper
 public interface ScheduleMapper extends BaseMapper<Schedule> {
 
-    /** 可见性条件：本人组织或本人参会（配合 q.userId / q.userIdText）。 */
+    /** 可见性条件：本人组织或本人参会；数据范围为全租户（q.allScope=true）时可见租户内全部日程。 */
     String VISIBLE_CONDITION = """
-            (s.organizer_id = #{q.userId}
-             OR EXISTS (SELECT 1 FROM jsonb_array_elements(s.attendees) a WHERE a->>'userId' = #{q.userIdText}))
+            (<choose><when test="q.allScope">TRUE</when><otherwise>
+             s.organizer_id = #{q.userId}
+             OR EXISTS (SELECT 1 FROM jsonb_array_elements(s.attendees) a WHERE a->>'userId' = #{q.userIdText})
+             </otherwise></choose>)
             """;
 
     String COLUMNS = """

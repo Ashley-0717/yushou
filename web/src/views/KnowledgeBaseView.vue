@@ -93,11 +93,13 @@ const pages = ref(0)
 
 const me = ref<{ userId: string; roles: string[]; permissions: string[] }>({ userId: '', roles: [], permissions: [] })
 const canManage = computed(() => me.value.permissions.includes('kb:manage'))
-const KB_DELETE_ROLES = ['KB_ADMIN', 'EXECUTIVE', 'PLATFORM_ADMIN']
-const isKbDeleteRole = computed(() => me.value.roles.some((r) => KB_DELETE_ROLES.includes(r)))
 
+/**
+ * 管理/删除限定在可见范围内（本人 / ACL / 公开）：列表只返回当前用户可见的知识库，
+ * 因此非 owner 的 kb:manage 持有者可管理列表中可见的知识库；最终由服务端二次校验。
+ */
 function canDelete(row: KbRow): boolean {
-  return row.ownerId === me.value.userId || canManage.value || isKbDeleteRole.value
+  return row.ownerId === me.value.userId || canManage.value
 }
 
 // ------------------------------------------------------------------ 7.2 新建

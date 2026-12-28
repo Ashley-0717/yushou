@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
+import { useUser } from '../../composables/useUser'
 import { toast } from '../../composables/useToast'
 import { api } from '../../api/http'
 import { t } from '../../i18n'
@@ -20,6 +21,10 @@ const emit = defineEmits<{
   (e: 'close'): void
   (e: 'changed'): void
 }>()
+
+const { hasPermission } = useUser()
+/** 修改/删除/评论待办需 work_item:manage，无权限不展示对应操作 */
+const canManageWork = computed(() => hasPermission('work_item:manage'))
 
 const loading = ref(false)
 const detail = ref<any>(null)
@@ -179,13 +184,13 @@ async function deleteItem() {
             <textarea v-model="editDesc" class="chat-input" style="width: 100%; min-height: 64px" maxlength="2000" :placeholder="t('cal.descPh')"></textarea>
           </div>
 
-          <div class="drawer-actions">
+          <div v-if="canManageWork" class="drawer-actions">
             <button class="btn btn-primary btn-sm" :disabled="saving" @click="saveItem">{{ saving ? t('common.saving') : t('common.save') }}</button>
             <button class="btn btn-danger-ghost btn-sm" @click="deleteItem">{{ t('common.delete') }}</button>
           </div>
 
           <div class="drawer-section-title">{{ t('cal.commentsTitle') }}</div>
-          <div class="wi-comment-form">
+          <div v-if="canManageWork" class="wi-comment-form">
             <input v-model="commentText" :placeholder="t('cal.commentPh')" @keyup.enter="addComment" />
             <button class="btn btn-ghost btn-sm" @click="addComment">{{ t('cal.send') }}</button>
           </div>

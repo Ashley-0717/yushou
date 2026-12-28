@@ -30,6 +30,7 @@ import com.yushou.api.modules.meeting.vo.TranscriptSegmentVO;
 import com.yushou.api.modules.meeting.vo.TranscriptSpeakerVO;
 import com.yushou.api.modules.meeting.vo.TranscriptVO;
 import com.yushou.api.modules.support.ContractTestSupport;
+import com.yushou.api.support.RoleBasedDataScope;
 import com.yushou.common.api.PageQuery;
 import com.yushou.common.api.PageResult;
 import com.yushou.common.exception.BizException;
@@ -125,7 +126,7 @@ class MeetingServiceImplTest {
         objectMapper = ContractTestSupport.objectMapper();
         service = new MeetingServiceImpl(meetingMapper, transcriptionMapper, segmentMapper, minuteMapper,
                 minuteVersionMapper, taskPort, confirmationPort, fileServicePort, userDirectoryPort,
-                auditPort, objectMapper);
+                auditPort, new RoleBasedDataScope(), objectMapper);
         AuthContext.set(new UserPrincipal(USER, TENANT, "d-1", "张三", "zhangsan@example.com",
                 Set.of("EMPLOYEE"), Set.of("meeting:read", "meeting:manage"), 1));
     }

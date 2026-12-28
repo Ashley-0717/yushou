@@ -146,6 +146,7 @@ public class DocumentServiceImpl implements DocumentService {
     @Transactional
     public DocumentView upload(MultipartFile file, String sensitivityLevelRaw, String kbIdRaw, String nameRaw) {
         UserPrincipal user = docAccess.requireUser();
+        docAccess.requirePermission(user, "document:upload");
         long tenantId = KbIds.parseId(user.tenantId(), "tenantId");
         long userId = KbIds.parseId(user.userId(), "userId");
         if (file == null || file.isEmpty()) {
@@ -276,6 +277,7 @@ public class DocumentServiceImpl implements DocumentService {
                                                 Integer pageNum, Integer pageSize,
                                                 String sortByRaw, String sortOrderRaw) {
         UserPrincipal user = docAccess.requireUser();
+        docAccess.requirePermission(user, "document:read");
         long tenantId = KbIds.parseId(user.tenantId(), "tenantId");
         long userId = KbIds.parseId(user.userId(), "userId");
 
@@ -360,6 +362,7 @@ public class DocumentServiceImpl implements DocumentService {
     @Override
     public DocumentView detail(String documentIdRaw) {
         UserPrincipal user = docAccess.requireUser();
+        docAccess.requirePermission(user, "document:read");
         long tenantId = KbIds.parseId(user.tenantId(), "tenantId");
         long documentId = docAccess.parseId(documentIdRaw, "documentId");
         Document doc = documentMapper.selectActive(documentId, tenantId);
@@ -377,6 +380,7 @@ public class DocumentServiceImpl implements DocumentService {
     @Transactional
     public DocumentDeleteOutcome delete(String documentIdRaw) {
         UserPrincipal user = docAccess.requireUser();
+        docAccess.requirePermission(user, "document:process");
         long tenantId = KbIds.parseId(user.tenantId(), "tenantId");
         long userId = KbIds.parseId(user.userId(), "userId");
         long documentId = docAccess.parseId(documentIdRaw, "documentId");
@@ -422,6 +426,7 @@ public class DocumentServiceImpl implements DocumentService {
     @Override
     public ParseResultResponse parseResult(String documentIdRaw, Integer pageNo, String blockTypeRaw) {
         UserPrincipal user = docAccess.requireUser();
+        docAccess.requirePermission(user, "document:read");
         long tenantId = KbIds.parseId(user.tenantId(), "tenantId");
         long documentId = docAccess.parseId(documentIdRaw, "documentId");
         if (pageNo != null && pageNo < 1) {

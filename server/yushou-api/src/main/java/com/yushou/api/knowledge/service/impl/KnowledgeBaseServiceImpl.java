@@ -157,7 +157,11 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
             throw new BizException(ErrorCode.PARAM_OUT_OF_RANGE, "pageSize must be between 1 and 100");
         }
 
-        long total = kbMapper.countVisible(tenantId, userId, user.userId(), user.deptId(), List.copyOf(user.roles()),
+        // 租户级知识库管理员（知识库管理员/管理者/平台管理员）可见所属租户内全部用户的知识库，仍严格按 tenantId 隔离
+        boolean tenantKbAdmin = access.isTenantKbAdmin(user);
+        long total = tenantKbAdmin
+                ? kbMapper.countTenantAll(tenantId, kw, sens, enabled)
+                : kbMapper.countVisible(tenantId, userId, user.userId(), user.deptId(), List.copyOf(user.roles()),
                 kw, sens, enabled);
         if (total == 0) {
             return PageResult.empty(page, size);
@@ -167,7 +171,9 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
             page = (int) pages;
         }
         long offset = (long) (page - 1) * size;
-        List<KnowledgeBase> rows = kbMapper.selectVisible(tenantId, userId, user.userId(), user.deptId(),
+        List<KnowledgeBase> rows = tenantKbAdmin
+                ? kbMapper.selectTenantAll(tenantId, kw, sens, enabled, sort, order, size, offset)
+                : kbMapper.selectVisible(tenantId, userId, user.userId(), user.deptId(),
                 List.copyOf(user.roles()), kw, sens, enabled, sort, order, size, offset);
         if (rows.isEmpty()) {
             return PageResult.of(page, size, total, List.of());

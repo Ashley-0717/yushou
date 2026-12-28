@@ -14,15 +14,18 @@ import java.util.List;
  * 第十章会议纪要：meeting 表访问。
  *
  * <p>可见性口径（10.2/10.3）：创建者、主持人或参会人（participants JSONB 数组元素 userId 匹配）可见；
+ * 数据范围为全租户（q.allScope=true）时可见租户内全部会议；
  * 逻辑删除列 deleted_at 由自定义 SQL 显式过滤。</p>
  */
 @Mapper
 public interface MeetingMapper extends BaseMapper<Meeting> {
 
     String VISIBLE_CONDITION = """
-            (m.creator_id = #{q.userId} OR m.host_id = #{q.userId}
+            (<choose><when test="q.allScope">TRUE</when><otherwise>
+             m.creator_id = #{q.userId} OR m.host_id = #{q.userId}
              OR EXISTS (SELECT 1 FROM jsonb_array_elements(m.participants) p
-                        WHERE p->>'userId' = #{q.userIdText}))
+                        WHERE p->>'userId' = #{q.userIdText})
+             </otherwise></choose>)
             """;
 
     @Select("""

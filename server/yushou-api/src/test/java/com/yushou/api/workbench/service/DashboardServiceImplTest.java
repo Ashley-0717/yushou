@@ -12,6 +12,7 @@ import com.yushou.api.workbench.dto.TodayScheduleItem;
 import com.yushou.api.workbench.dto.WorkItemsSummary;
 import com.yushou.api.workbench.enums.SceneDef;
 import com.yushou.api.workbench.service.impl.DashboardServiceImpl;
+import com.yushou.api.support.RoleBasedDataScope;
 import com.yushou.common.exception.BizException;
 import com.yushou.mapper.AppUserMapper;
 import com.yushou.mapper.ConfirmationMapper;
@@ -69,7 +70,7 @@ class DashboardServiceImplTest {
         notificationMapper = mock(NotificationMapper.class);
         objectMapper = new ObjectMapper();
         service = new DashboardServiceImpl(appUserMapper, scheduleMapper, confirmationMapper,
-                workItemMapper, taskMapper, notificationMapper, objectMapper);
+                workItemMapper, taskMapper, notificationMapper, new RoleBasedDataScope(), objectMapper);
 
         when(appUserMapper.selectOne(any())).thenReturn(null);
         when(scheduleMapper.selectList(any())).thenReturn(List.of());

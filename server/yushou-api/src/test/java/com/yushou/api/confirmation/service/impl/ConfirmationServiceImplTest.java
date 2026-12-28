@@ -7,6 +7,7 @@ import com.yushou.api.confirmation.dto.DecisionRequest;
 import com.yushou.api.confirmation.service.ConfirmationExecutionService;
 import com.yushou.api.framework.auth.UserPrincipal;
 import com.yushou.api.knowledge.service.KbAccessService;
+import com.yushou.api.support.RoleBasedDataScope;
 import com.yushou.api.task.service.TaskExecutionService;
 import com.yushou.common.api.PageResult;
 import com.yushou.mapper.ConfirmationMapper;
@@ -59,7 +60,7 @@ class ConfirmationServiceImplTest {
         kbAccess = mock(KbAccessService.class);
         AuditService audit = mock(AuditService.class);
         service = new ConfirmationServiceImpl(confirmationMapper, taskMapper, stepMapper, taskExecution,
-                executionService, kbAccess, audit, objectMapper);
+                executionService, kbAccess, audit, new RoleBasedDataScope(), objectMapper);
 
         when(kbAccess.requireUser()).thenReturn(new UserPrincipal(String.valueOf(USER_ID),
                 String.valueOf(TENANT_ID), "d-1", "张三", "zhangsan@example.com",

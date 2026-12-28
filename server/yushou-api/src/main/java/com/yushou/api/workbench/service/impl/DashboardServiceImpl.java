@@ -1,5 +1,7 @@
 package com.yushou.api.workbench.service.impl;
 
+import com.yushou.api.auth.service.DataScopeService;
+import com.yushou.api.auth.service.EffectiveDataScope;
 import com.yushou.api.workbench.service.DashboardService;
 
 import com.yushou.api.framework.auth.AuthContext;
@@ -63,6 +65,7 @@ public class DashboardServiceImpl implements DashboardService {
     private final WorkItemMapper workItemMapper;
     private final TaskMapper taskMapper;
     private final NotificationMapper notificationMapper;
+    private final DataScopeService dataScopeService;
     private final ObjectMapper objectMapper;
 
     public DashboardServiceImpl(AppUserMapper appUserMapper,
@@ -71,6 +74,7 @@ public class DashboardServiceImpl implements DashboardService {
                             WorkItemMapper workItemMapper,
                             TaskMapper taskMapper,
                             NotificationMapper notificationMapper,
+                            DataScopeService dataScopeService,
                             ObjectMapper objectMapper) {
         this.appUserMapper = appUserMapper;
         this.scheduleMapper = scheduleMapper;
@@ -78,6 +82,7 @@ public class DashboardServiceImpl implements DashboardService {
         this.workItemMapper = workItemMapper;
         this.taskMapper = taskMapper;
         this.notificationMapper = notificationMapper;
+        this.dataScopeService = dataScopeService;
         this.objectMapper = objectMapper;
     }
 
@@ -233,11 +238,13 @@ public class DashboardServiceImpl implements DashboardService {
         return new DeptMetrics(rate, overdueCount, activeTaskCount, memberCount);
     }
 
+    /** 视图口径由统一数据范围解析决定：ALL → EXECUTIVE（租户汇总），DEPT/CUSTOM_DEPT → DEPT_MANAGER，SELF → EMPLOYEE */
     private String resolveRoleView(UserPrincipal user) {
-        if (user.hasRole("EXECUTIVE") || user.hasRole("PLATFORM_ADMIN")) {
+        EffectiveDataScope scope = dataScopeService.resolve(user);
+        if (scope.isAll()) {
             return "EXECUTIVE";
         }
-        if (user.hasRole("DEPT_MANAGER")) {
+        if (scope.hasDept()) {
             return "DEPT_MANAGER";
         }
         return "EMPLOYEE";

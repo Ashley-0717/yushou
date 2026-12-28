@@ -3,6 +3,7 @@ package com.yushou.api.modules.schedule.service.impl;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.yushou.api.auth.service.PreferenceService;
+import com.yushou.api.auth.service.DataScopeService;
 import com.yushou.api.framework.auth.AuthContext;
 import com.yushou.api.framework.auth.UserPrincipal;
 import com.yushou.api.modules.common.port.AuditPort;
@@ -153,6 +154,7 @@ public class ScheduleServiceImpl implements ScheduleService {
     private final MeetingMapper meetingMapper;
     private final MeetingRoomMapper meetingRoomMapper;
     private final PreferenceService preferenceService;
+    private final DataScopeService dataScopeService;
 
     /** 11.8 忙闲结果短期缓存（按租户 + 用户列表 + 时间范围），失败结果不缓存 */
     private final Map<String, CachedBusy> freeBusyCache = new ConcurrentHashMap<>();
@@ -567,7 +569,8 @@ public class ScheduleServiceImpl implements ScheduleService {
         query.requireAllowedSortBy(SCHEDULE_SORT_FIELDS);
 
         String userIdText = String.valueOf(userId);
-        ScheduleListCondition condition = new ScheduleListCondition(tenantId, userId, userIdText,
+        boolean allScope = dataScopeService.isAllScope(principal);
+        ScheduleListCondition condition = new ScheduleListCondition(tenantId, userId, userIdText, allScope,
                 rangeStart, rangeEnd, asc, 0, 0L);
         long total = scheduleMapper.countVisible(condition);
         if (total <= 0) {
@@ -597,7 +600,7 @@ public class ScheduleServiceImpl implements ScheduleService {
         long tenantId = principalTenantId(principal);
         long userId = principalUserId(principal);
         Schedule schedule = requireSchedule(tenantId, scheduleId);
-        if (!canView(schedule, userId)) {
+        if (!canView(schedule, userId, dataScopeService.isAllScope(principal))) {
             throw BizException.of(ErrorCode.DATA_FORBIDDEN, "no access to schedule: " + scheduleId);
         }
         ScheduleVO vo = toScheduleVO(schedule);
@@ -625,9 +628,9 @@ public class ScheduleServiceImpl implements ScheduleService {
             throw BizException.of(ErrorCode.PARAM_MISSING, "version is required");
         }
         Schedule schedule = requireSchedule(tenantId, scheduleId);
-        if (schedule.getOrganizerId() == null || schedule.getOrganizerId() != userId) {
+        if (!canManage(schedule, userId, principal)) {
             throw BizException.of(ErrorCode.DATA_FORBIDDEN,
-                    "only organizer can modify schedule: " + scheduleId);
+                    "only organizer or tenant admin can modify schedule: " + scheduleId);
         }
         if ("CANCELLED".equals(schedule.getStatus())) {
             throw BizException.of(ErrorCode.STATE_CONFLICT, "schedule is cancelled: " + scheduleId);
@@ -753,9 +756,9 @@ public class ScheduleServiceImpl implements ScheduleService {
         long userId = principalUserId(principal);
         String tenantIdText = String.valueOf(tenantId);
         Schedule schedule = requireSchedule(tenantId, scheduleId);
-        if (schedule.getOrganizerId() == null || schedule.getOrganizerId() != userId) {
+        if (!canManage(schedule, userId, principal)) {
             throw BizException.of(ErrorCode.DATA_FORBIDDEN,
-                    "only organizer can cancel schedule: " + scheduleId);
+                    "only organizer or tenant admin can cancel schedule: " + scheduleId);
         }
         if ("CANCELLED".equals(schedule.getStatus())) {
             throw BizException.of(ErrorCode.STATE_CONFLICT, "schedule already cancelled: " + scheduleId);
@@ -1055,7 +1058,8 @@ public class ScheduleServiceImpl implements ScheduleService {
         OffsetDateTime rangeEnd = localEndExclusive.atStartOfDay(zone).toOffsetDateTime()
                 .withOffsetSameInstant(ZoneOffset.UTC);
 
-        ScheduleCalendarCondition countQuery = new ScheduleCalendarCondition(tenantId, userId, userIdText,
+        boolean allScope = dataScopeService.isAllScope(principal);
+        ScheduleCalendarCondition countQuery = new ScheduleCalendarCondition(tenantId, userId, userIdText, allScope,
                 rangeStart, rangeEnd, 0);
         List<OffsetDateTime> startTimes = scheduleMapper.selectCalendarStartTimes(countQuery);
         if (startTimes == null) {
@@ -1101,7 +1105,7 @@ public class ScheduleServiceImpl implements ScheduleService {
         vo.setTruncated(truncated);
         List<CalendarScheduleItemVO> items = new ArrayList<>();
         if (total > 0) {
-            ScheduleCalendarCondition itemQuery = new ScheduleCalendarCondition(tenantId, userId, userIdText,
+            ScheduleCalendarCondition itemQuery = new ScheduleCalendarCondition(tenantId, userId, userIdText, allScope,
                     rangeStart, rangeEnd, MAX_CALENDAR_ITEMS);
             List<Schedule> rows = scheduleMapper.selectCalendarItems(itemQuery);
             if (rows != null) {
@@ -1459,8 +1463,11 @@ public class ScheduleServiceImpl implements ScheduleService {
         return schedule;
     }
 
-    /** 可见性：本人组织或本人参会（attendees JSONB userId 匹配）。 */
-    private boolean canView(Schedule schedule, long userId) {
+    /** 可见性：本人组织或本人参会（attendees JSONB userId 匹配），或数据范围为全租户（ALL） */
+    private boolean canView(Schedule schedule, long userId, boolean allScope) {
+        if (allScope) {
+            return true;
+        }
         if (schedule.getOrganizerId() != null && schedule.getOrganizerId() == userId) {
             return true;
         }
@@ -1471,6 +1478,14 @@ public class ScheduleServiceImpl implements ScheduleService {
             }
         }
         return false;
+    }
+
+    /** 修改/取消权限：组织者本人，或数据范围为全租户（ALL）的管理者/平台管理员 */
+    private boolean canManage(Schedule schedule, long userId, UserPrincipal principal) {
+        if (dataScopeService.isAllScope(principal)) {
+            return true;
+        }
+        return schedule.getOrganizerId() != null && schedule.getOrganizerId() == userId;
     }
 
     private List<ScheduleDraftAttendeeVO> buildDraftAttendees(String tenantIdText, List<String> attendeeIds) {

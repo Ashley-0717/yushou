@@ -23,6 +23,8 @@ import com.yushou.api.admin.support.AdminJson;
 import com.yushou.api.admin.support.AdminPage;
 import com.yushou.api.admin.support.AdminTime;
 import com.yushou.api.admin.support.Masking;
+import com.yushou.api.framework.auth.AuthContext;
+import com.yushou.api.framework.auth.UserPrincipal;
 import com.yushou.common.api.ErrorCode;
 import com.yushou.common.api.PageQuery;
 import com.yushou.common.api.PageResult;
@@ -53,6 +55,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -133,6 +136,8 @@ public class AdminUserServiceImpl implements AdminUserService {
                 }
             }
         }
+        // 平台管理员为跨租户最高权限角色，仅平台管理员本人可授予
+        requireCanGrantPlatformAdmin(roles, roleIds);
         OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
         AppUser user = new AppUser();
         user.setId(IdWorker.getId());
@@ -324,6 +329,7 @@ public class AdminUserServiceImpl implements AdminUserService {
         long tenantId = AdminAuthSupport.tenantId();
         long id = AdminIds.require(userId, "userId");
         AppUser user = requireUser(id, tenantId);
+        requireCanManageTarget(tenantId, id, roleMap(tenantId));
         user.setStatus(status);
         user.setSessionVersion((user.getSessionVersion() == null ? 0 : user.getSessionVersion()) + 1);
         user.setUpdatedAt(OffsetDateTime.now(ZoneOffset.UTC));
@@ -361,6 +367,8 @@ public class AdminUserServiceImpl implements AdminUserService {
                 roleIds.add(parsed);
             }
         }
+        requireCanManageTarget(tenantId, id, roles);
+        requireCanGrantPlatformAdmin(roles, roleIds);
         userRoleMapper.delete(new LambdaQueryWrapper<UserRole>()
                 .eq(UserRole::getTenantId, tenantId).eq(UserRole::getUserId, id));
         OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
@@ -405,6 +413,44 @@ public class AdminUserServiceImpl implements AdminUserService {
             module.getPermissions().add(item);
         }
         return new ArrayList<>(grouped.values());
+    }
+
+    /** 非平台管理员（如具备 admin:user:write 的管理者）不得管理平台管理员账号。 */
+    private void requireCanManageTarget(long tenantId, long targetUserId, Map<Long, Role> roles) {
+        if (isPlatformAdminActor()) {
+            return;
+        }
+        List<UserRole> bindings = userRoleMapper.selectList(new LambdaQueryWrapper<UserRole>()
+                .eq(UserRole::getTenantId, tenantId).eq(UserRole::getUserId, targetUserId));
+        boolean targetIsPlatformAdmin = bindings != null && bindings.stream()
+                .map(UserRole::getRoleId)
+                .map(roles::get)
+                .filter(Objects::nonNull)
+                .anyMatch(r -> "PLATFORM_ADMIN".equals(r.getCode()));
+        if (targetIsPlatformAdmin) {
+            throw BizException.of(ErrorCode.DATA_FORBIDDEN,
+                    "only platform admin can manage platform admin users");
+        }
+    }
+
+    /** 平台管理员为跨租户最高权限角色，仅平台管理员本人可授予。 */
+    private void requireCanGrantPlatformAdmin(Map<Long, Role> roles, List<Long> roleIds) {
+        if (isPlatformAdminActor()) {
+            return;
+        }
+        boolean grantsPlatformAdmin = roleIds.stream()
+                .map(roles::get)
+                .filter(Objects::nonNull)
+                .anyMatch(r -> "PLATFORM_ADMIN".equals(r.getCode()));
+        if (grantsPlatformAdmin) {
+            throw BizException.of(ErrorCode.DATA_FORBIDDEN,
+                    "only platform admin can grant PLATFORM_ADMIN role");
+        }
+    }
+
+    private boolean isPlatformAdminActor() {
+        UserPrincipal principal = AuthContext.require();
+        return principal.roles() != null && principal.roles().contains("PLATFORM_ADMIN");
     }
 
     private AppUser requireUser(long id, long tenantId) {
