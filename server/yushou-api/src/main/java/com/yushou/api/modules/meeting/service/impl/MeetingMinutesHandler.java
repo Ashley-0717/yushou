@@ -158,8 +158,11 @@ public class MeetingMinutesHandler implements TaskSceneHandler {
             if (segments == null || segments.isEmpty()) {
                 throw new BizException(ErrorCode.STATE_CONFLICT, "transcript is empty, cannot generate minutes");
             }
+            minuteMapper.markProgress(minutesId, tenantId, 30);
+            minuteMapper.markProgress(minutesId, tenantId, 45);
             MeetingMinutesModelGenerator.Draft draft = modelGenerator == null ? null
                     : modelGenerator.generate(meeting.getTitle(), instruction, segments, now);
+            minuteMapper.markProgress(minutesId, tenantId, 85);
             String generateMode = "QWEN";
             if (draft == null) {
                 draft = ruleDraft(meeting, segments, instruction, now);

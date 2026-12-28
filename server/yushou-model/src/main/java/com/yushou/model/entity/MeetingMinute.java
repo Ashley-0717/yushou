@@ -30,6 +30,9 @@ public class MeetingMinute {
     @Version
     private Integer version;
 
+    /** 生成进度 0~100（仅 GENERATING 状态有效） */
+    private Integer progress;
+
     private Long templateId;
 
     private String summary;

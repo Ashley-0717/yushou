@@ -161,6 +161,18 @@ public class FileServiceImpl implements FileService {
         return new DownloadUrlResponse(String.valueOf(file.getId()), file.getName(), url, (int) ttlSeconds);
     }
 
+    /** 供后台任务（无登录态，如语音识别拉取录音）生成可访问的下载链接，有效期至少 1 小时。 */
+    @Override
+    public String createTaskDownloadUrl(long tenantId, long fileId) {
+        FileObject file = requireFile(fileId);
+        if (!Objects.equals(file.getTenantId(), tenantId)) {
+            throw BizException.notFound("file not found: " + fileId);
+        }
+        long ttlSeconds = Math.max(properties.getDownloadUrlTtlSeconds(), 3600L);
+        return storageService.createDownloadUrl(file.getId(), file.getObjectKey(), file.getName(),
+                Duration.ofSeconds(ttlSeconds));
+    }
+
     /** 本地存储适配器的签名链接校验；通过后交给 Controller 流式输出。 */
     @Override
     public FileObject verifySignedAccess(Long fileId, long expires, String signature) {

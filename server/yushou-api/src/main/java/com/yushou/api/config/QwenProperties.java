@@ -48,4 +48,21 @@ public class QwenProperties {
 
     /** 熔断保持时间（秒） */
     private int circuitBreakerOpenSeconds = 30;
+
+    /** 非实时语音识别（复用同一 DashScope API Key） */
+    private Asr asr = new Asr();
+
+    @Data
+    public static class Asr {
+        /** DashScope 原生 API 地址（非 OpenAI 兼容模式） */
+        private String baseUrl = "https://dashscope.aliyuncs.com/api/v1";
+        /** 异步文件转写模型 */
+        private String model = "qwen-audio-3.1-asr-flash-filetrans";
+        /** 查询任务状态间隔（毫秒） */
+        private int pollIntervalMillis = 3000;
+        /** 等待转写完成超时（秒） */
+        private int timeoutSeconds = 1800;
+        /** 是否开启说话人分离（单声道音频） */
+        private boolean diarizationEnabled = true;
+    }
 }

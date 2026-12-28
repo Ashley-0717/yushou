@@ -472,6 +472,7 @@ public class MeetingServiceImpl implements MeetingService {
             newMinute.setMeetingId(meeting.getId());
             newMinute.setStatus("GENERATING");
             newMinute.setVersion(0);
+            newMinute.setProgress(10);
             newMinute.setTemplateId(effectiveTemplateId);
             newMinute.setSummary("");
             newMinute.setKeyPoints("[]");
@@ -528,16 +529,40 @@ public class MeetingServiceImpl implements MeetingService {
             throw BizException.of(ErrorCode.PARAM_MISSING, "version is required");
         }
         MeetingMinute minute = minuteMapper.selectByMeeting(tenantId, meeting.getId());
+        long minuteId;
+        int expectedVersion;
         if (minute == null) {
-            throw BizException.of(ErrorCode.STATE_CONFLICT, "minutes not generated yet for meeting: " + meetingId);
-        }
-        if ("GENERATING".equals(minute.getStatus())) {
-            throw BizException.of(ErrorCode.STATE_CONFLICT, "minutes is being generated, please retry later");
-        }
-        int expectedVersion = minute.getVersion() == null ? 0 : minute.getVersion();
-        if (request.getVersion().intValue() != expectedVersion) {
-            throw BizException.of(ErrorCode.STATE_CONFLICT,
-                    "minutes version mismatch: request " + request.getVersion() + ", current " + expectedVersion);
+            // 未生成过纪要时允许手动创建第一版（版本号视为 0），便于暂时无法自动生成时仍能保存并分发
+            if (request.getVersion().intValue() != 0) {
+                throw BizException.of(ErrorCode.STATE_CONFLICT,
+                        "minutes version mismatch: request " + request.getVersion() + ", current 0");
+            }
+            expectedVersion = 0;
+            minuteId = SnowflakeIdGenerator.nextId();
+            MeetingMinute created = new MeetingMinute();
+            created.setId(minuteId);
+            created.setTenantId(tenantId);
+            created.setMeetingId(meeting.getId());
+            created.setStatus("DRAFT");
+            created.setVersion(0);
+            created.setProgress(0);
+            created.setTemplateId(meeting.getTemplateId());
+            created.setSummary("");
+            created.setKeyPoints("[]");
+            created.setResolutions("[]");
+            created.setActionItems("[]");
+            minuteMapper.insertMinute(created);
+            minute = created;
+        } else {
+            if ("GENERATING".equals(minute.getStatus())) {
+                throw BizException.of(ErrorCode.STATE_CONFLICT, "minutes is being generated, please retry later");
+            }
+            expectedVersion = minute.getVersion() == null ? 0 : minute.getVersion();
+            if (request.getVersion().intValue() != expectedVersion) {
+                throw BizException.of(ErrorCode.STATE_CONFLICT,
+                        "minutes version mismatch: request " + request.getVersion() + ", current " + expectedVersion);
+            }
+            minuteId = minute.getId();
         }
 
         // 未传字段保持原值；显式 null 清空（summary -> ""，列表 -> []）
@@ -559,7 +584,7 @@ public class MeetingServiceImpl implements MeetingService {
         // 人工编辑后纪要回到 DRAFT（若原为 CONFIRMED 则清空确认信息），确认动作由 10.11 分发执行器完成
         String newStatus = "DRAFT";
 
-        int updated = minuteMapper.updateWithVersion(minute.getId(), tenantId, summary, keyPointsJson,
+        int updated = minuteMapper.updateWithVersion(minuteId, tenantId, summary, keyPointsJson,
                 resolutionsJson, actionItemsJson, newStatus, null, "", null, expectedVersion);
         if (updated == 0) {
             throw BizException.of(ErrorCode.STATE_CONFLICT, "minutes was modified concurrently, please refresh and retry");
@@ -568,7 +593,7 @@ public class MeetingServiceImpl implements MeetingService {
         MeetingMinuteVersion version = new MeetingMinuteVersion();
         version.setId(SnowflakeIdGenerator.nextId());
         version.setTenantId(tenantId);
-        version.setMinuteId(minute.getId());
+        version.setMinuteId(minuteId);
         version.setMeetingId(meeting.getId());
         version.setVersion(newVersion);
         version.setSummary(summary);
@@ -581,12 +606,13 @@ public class MeetingServiceImpl implements MeetingService {
         minuteVersionMapper.insertVersion(version);
 
         audit(principal, "meeting.minutes.update", String.valueOf(meeting.getId()),
-                AuditOutcome.success("minutesId=" + minute.getId() + ",version=" + newVersion));
+                AuditOutcome.success("minutesId=" + minuteId + ",version=" + newVersion));
 
         MeetingMinute reloaded = minuteMapper.selectByMeeting(tenantId, meeting.getId());
         if (reloaded != null) {
             return toMinutesVO(reloaded);
         }
+        minute.setId(minuteId);
         minute.setVersion(newVersion);
         minute.setStatus(newStatus);
         minute.setSummary(summary);
@@ -1090,6 +1116,7 @@ public class MeetingServiceImpl implements MeetingService {
             brief.setMinutesId(String.valueOf(minute.getId()));
             brief.setStatus(nullToEmpty(minute.getStatus()));
             brief.setVersion(minute.getVersion() == null ? 0 : minute.getVersion());
+            brief.setProgress(minute.getProgress() == null ? 0 : minute.getProgress());
         }
         vo.setFailedReason(parseFailedReason(meeting.getFailedReason()));
         vo.setCreatedAt(TimeFormat.gmt(meeting.getCreatedAt()));
@@ -1138,6 +1165,7 @@ public class MeetingServiceImpl implements MeetingService {
         vo.setMeetingId(minute.getMeetingId() == null ? "" : String.valueOf(minute.getMeetingId()));
         vo.setStatus(nullToEmpty(minute.getStatus()));
         vo.setVersion(minute.getVersion() == null ? 0 : minute.getVersion());
+        vo.setProgress(minute.getProgress() == null ? 0 : minute.getProgress());
         vo.setTemplateId(minute.getTemplateId() == null ? "" : String.valueOf(minute.getTemplateId()));
         vo.setSummary(nullToEmpty(minute.getSummary()));
         vo.setKeyPoints(parseStringList(minute.getKeyPoints()));
