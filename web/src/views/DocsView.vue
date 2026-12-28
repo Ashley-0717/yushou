@@ -14,6 +14,8 @@ const points = ref<Array<{ loc: string; text: string }>>([])
 const loading = ref(false)
 const loadError = ref('')
 const fileInput = ref<HTMLInputElement | null>(null)
+/** 上传密级（必填，L1 / L2 / L3；默认 L2，对应式样书测试数据） */
+const sensitivity = ref('L2')
 
 /** 查询我的文档 */
 async function load() {
@@ -100,6 +102,7 @@ async function onFileChange(e: Event) {
   const form = new FormData()
   form.append('file', file)
   form.append('name', file.name)
+  form.append('sensitivityLevel', sensitivity.value)
   try {
     const d = await api.upload('/documents', form, true)
     toast(`上传成功：${d?.documentId || d?.id || file.name}`)
@@ -123,11 +126,19 @@ onMounted(load)
             <span style="font-size: 18px">📤</span> 上传文档开始处理
           </div>
           <input ref="fileInput" type="file" style="display: none" @change="onFileChange" />
-          <div style="display: flex; justify-content: space-between; align-items: center; margin-top: 8px">
+          <div style="display: flex; justify-content: space-between; align-items: center; margin-top: 8px; gap: 8px; flex-wrap: wrap">
             <span style="font-size: 11.5px; color: var(--text-3)">支持 PDF / Word / PPT / 图片等常见格式</span>
-            <button class="btn btn-ghost btn-sm" :disabled="loading" @click="load">
-              {{ loading ? '加载中…' : '↻ 刷新列表' }}
-            </button>
+            <div style="display: flex; align-items: center; gap: 8px">
+              <label style="font-size: 11.5px; color: var(--text-3)">密级</label>
+              <select v-model="sensitivity" aria-label="文档密级" style="font-size: 12px">
+                <option value="L1">L1 公开</option>
+                <option value="L2">L2 内部</option>
+                <option value="L3">L3 敏感</option>
+              </select>
+              <button class="btn btn-ghost btn-sm" :disabled="loading" @click="load">
+                {{ loading ? '加载中…' : '↻ 刷新列表' }}
+              </button>
+            </div>
           </div>
         </div>
         <div v-if="!docs.length" class="empty-hint" style="padding: 24px 16px">
