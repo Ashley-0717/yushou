@@ -18,6 +18,7 @@ import {
 } from '../composables/useAppearance'
 import { api } from '../api/http'
 import { formatGmtLocal } from '../utils/date'
+import { roleLabels } from '../utils/labels'
 
 const route = useRoute()
 const router = useRouter()
@@ -58,18 +59,7 @@ watch(
   },
 )
 
-const roleKeyByCode: Record<string, string> = {
-  EMPLOYEE: 'profile.roleEmployee',
-  DEPT_MANAGER: 'profile.roleDeptManager',
-  EXECUTIVE: 'profile.roleExecutive',
-  PLATFORM_ADMIN: 'profile.rolePlatformAdmin',
-  KB_ADMIN: 'profile.roleKbAdmin',
-  SECURITY_AUDITOR: 'profile.roleSecurityAuditor',
-}
-
-const roleText = computed(() =>
-  (user.value?.roles || []).map((r) => (roleKeyByCode[r] ? t(roleKeyByCode[r]) : r)),
-)
+const roleText = computed(() => roleLabels(user.value?.roles))
 
 const tenantName = computed(() => tenant.value?.name || user.value?.tenantName || '')
 

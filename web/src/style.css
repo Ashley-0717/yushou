@@ -252,8 +252,9 @@ tr:hover td{background:#fafbfc}
 /* ===== 用户头像（全局） ===== */
 .user-avatar{display:inline-flex;align-items:center;justify-content:center;border-radius:50%;color:#fff;font-weight:600;flex-shrink:0;overflow:hidden;line-height:1;user-select:none}
 .user-avatar img{width:100%;height:100%;object-fit:cover;display:block}
-.topbar-avatar-btn{border:none;background:transparent;padding:0;cursor:pointer;border-radius:50%;display:flex;align-items:center;justify-content:center}
-.topbar-avatar-btn:hover{box-shadow:0 0 0 2px var(--primary-light)}
+.topbar-identity{display:inline-flex;align-items:center;gap:6px;height:34px;padding:0 12px;border-radius:17px;background:var(--primary-light);color:var(--primary);border:1px solid color-mix(in srgb,var(--primary) 22%,transparent);font-size:calc(13px * var(--fs, 1));font-weight:600;white-space:nowrap;max-width:190px;cursor:default;user-select:none}
+.topbar-identity-ico{flex-shrink:0}
+.topbar-identity-text{overflow:hidden;text-overflow:ellipsis}
 .sidebar .user-card-link{cursor:pointer;border-radius:0;transition:.15s}
 .sidebar .user-card-link:hover{background:var(--sidebar-hover,rgba(255,255,255,.06))}
 .sidebar .user-card-link.active{background:rgba(var(--primary-rgb,37,99,235),.3);box-shadow:inset 3px 0 0 var(--primary)}
@@ -637,6 +638,7 @@ tr:hover td{background:#fafbfc}
 
 /* 背景图开启时：卡片/顶栏半透明玻璃化，让背景透出且内容可读 */
 html[data-bg="1"] .topbar{background:rgba(255,255,255,.8);backdrop-filter:saturate(1.3) blur(10px)}
+html[data-bg="1"] .topbar-identity{background:rgba(var(--primary-rgb,37,99,235),.14)}
 html[data-bg="1"] .card,html[data-bg="1"] .p-card{background:rgba(255,255,255,.86);backdrop-filter:blur(8px)}
 html[data-bg="1"] .profile-tabs,html[data-bg="1"] .chat-input-bar{background:rgba(255,255,255,.84);backdrop-filter:blur(8px)}
 html[data-bg="1"] .notif-panel{background:rgba(255,255,255,.94);backdrop-filter:blur(10px)}

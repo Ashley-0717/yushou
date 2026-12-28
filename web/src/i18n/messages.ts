@@ -1015,6 +1015,8 @@ export const zhCN: MessageDict = {
   'shell.msgTaskFailed': '任务失败',
   'shell.msgReminder': '日程提醒',
   'shell.msgSystem': '系统通知',
+  // ===== 顶栏身份标识 =====
+  'shell.identityTooltip': '当前身份：{roles}',
 }
 
 export const enUS: MessageDict = {
@@ -2028,4 +2030,6 @@ export const enUS: MessageDict = {
   'shell.msgTaskFailed': 'Task failed',
   'shell.msgReminder': 'Event reminder',
   'shell.msgSystem': 'System notice',
+  // ===== 顶栏身份标识 =====
+  'shell.identityTooltip': 'Signed in as: {roles}',
 }

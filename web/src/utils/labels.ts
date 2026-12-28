@@ -116,3 +116,32 @@ export function scheduleSyncLabel(s?: string | null): string {
   const key = map[String(s || '').toUpperCase()]
   return key ? t(key) : s ? String(s) : t('labels.syncNotSynced')
 }
+
+const ROLE_KEYS: Record<string, string> = {
+  EMPLOYEE: 'profile.roleEmployee',
+  DEPT_MANAGER: 'profile.roleDeptManager',
+  EXECUTIVE: 'profile.roleExecutive',
+  PLATFORM_ADMIN: 'profile.rolePlatformAdmin',
+  KB_ADMIN: 'profile.roleKbAdmin',
+  SECURITY_AUDITOR: 'profile.roleSecurityAuditor',
+}
+
+/** 角色编码 → 展示名称（未知编码原样回退） */
+export function roleLabel(code?: string | null): string {
+  const key = ROLE_KEYS[String(code || '').toUpperCase()]
+  return key ? t(key) : String(code || '')
+}
+
+/** 多角色依次翻译（保持后端返回顺序） */
+export function roleLabels(roles?: string[] | null): string[] {
+  return (roles || []).map((r) => roleLabel(r)).filter(Boolean)
+}
+
+/** 窄区域展示的主身份：按权限从高到低取第一个已知角色 */
+const ROLE_PRIORITY = ['PLATFORM_ADMIN', 'EXECUTIVE', 'DEPT_MANAGER', 'KB_ADMIN', 'SECURITY_AUDITOR', 'EMPLOYEE']
+
+export function primaryRoleLabel(roles?: string[] | null): string {
+  const list = (roles || []).map((r) => String(r || '').toUpperCase()).filter(Boolean)
+  const primary = ROLE_PRIORITY.find((code) => list.includes(code)) || list[0] || ''
+  return primary ? roleLabel(primary) : ''
+}
