@@ -186,7 +186,6 @@ async function onAudioChange(e: Event) {
 }
 
 async function uploadAudio(file: File): Promise<boolean> {
-  if (!canManage.value) return false
   audioFileName.value = file.name || ''
   audioFileId.value = ''
   uploadingAudio.value = true
@@ -594,7 +593,7 @@ onBeforeUnmount(() => {
             </option>
           </select>
         </div>
-        <div v-if="canManage" class="form-item">
+        <div class="form-item">
           <div class="label-line">
             <label>{{ t('mt.audioFile') }}</label>
             <button type="button" class="link-inline" @click="showGuide = true">{{ t('mt.howToGet') }}</button>
