@@ -17,6 +17,7 @@ public record WorkItemListCondition(
         List<String> statuses,
         String priority,
         Long ownerId,
+        OffsetDateTime dueAfter,
         OffsetDateTime dueBefore,
         String keyword,
         String sortBy,
@@ -27,12 +28,12 @@ public record WorkItemListCondition(
     /** 12.3 看板查询条件：只填充数据范围字段，不含过滤/排序/分页。 */
     public static WorkItemListCondition board(long tenantId, String view, long userId, Long deptId) {
         return new WorkItemListCondition(tenantId, view, userId, deptId,
-                null, null, null, null, null, null, null, 0, 0L);
+                null, null, null, null, null, null, null, null, 0, 0L);
     }
 
     /** 返回同一组过滤条件下带分页参数的新条件对象。 */
     public WorkItemListCondition withPage(int pageSize, long pageOffset) {
         return new WorkItemListCondition(tenantId, view, userId, deptId, statuses, priority,
-                ownerId, dueBefore, keyword, sortBy, sortOrder, pageSize, pageOffset);
+                ownerId, dueAfter, dueBefore, keyword, sortBy, sortOrder, pageSize, pageOffset);
     }
 }

@@ -13,6 +13,7 @@ import com.yushou.api.modules.schedule.dto.UpdateScheduleRequest;
 import com.yushou.api.modules.schedule.service.ScheduleService;
 import com.yushou.api.modules.schedule.vo.FreeBusyVO;
 import com.yushou.api.modules.schedule.vo.RoomAvailabilityVO;
+import com.yushou.api.modules.schedule.vo.ScheduleCalendarVO;
 import com.yushou.api.modules.schedule.vo.ScheduleDraftVO;
 import com.yushou.api.modules.schedule.vo.ScheduleVO;
 import com.yushou.common.api.ApiResponse;
@@ -29,6 +30,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -85,6 +87,16 @@ public class ScheduleController {
         query.validate();
         query.requireAllowedSortBy(SCHEDULE_SORT_FIELDS);
         return ApiResponse.ok(scheduleService.list(query));
+    }
+
+    /** 11.10 日历聚合（周/月/年视图；YEAR 仅返回统计） */
+    @GetMapping("/schedules/calendar")
+    @RequirePermissions("schedule:read")
+    public ApiResponse<ScheduleCalendarVO> calendar(
+            @RequestParam(required = false) String view,
+            @RequestParam(required = false) String anchorDate,
+            @RequestParam(required = false) String timeZone) {
+        return ApiResponse.ok(scheduleService.calendar(view, anchorDate, timeZone));
     }
 
     /** 11.5 日程详情 */

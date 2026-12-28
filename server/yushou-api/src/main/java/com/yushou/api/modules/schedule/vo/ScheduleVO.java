@@ -13,6 +13,12 @@ import java.util.List;
 public class ScheduleVO {
     private String scheduleId = "";
     private String title = "";
+    /** 优先级：LOW / MEDIUM / HIGH / URGENT，默认 MEDIUM */
+    private String priority = "MEDIUM";
+    /** 描述/备注 */
+    private String description = "";
+    /** 关联会议纪要 ID（仅 11.5 详情按 meeting.related_schedule_id 反查，列表/日历为空） */
+    private String relatedMeetingId = "";
     private String startTime = "";
     private String endTime = "";
     private String location = "";

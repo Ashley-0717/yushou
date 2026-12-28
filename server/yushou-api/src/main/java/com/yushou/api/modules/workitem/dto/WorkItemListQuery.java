@@ -31,6 +31,10 @@ public class WorkItemListQuery extends PageQuery {
 
     private String ownerId;
 
+    /** 截止时间下界（GMT）；查询 dueTime >= dueAfter（仅对有 due_time 的待办生效） */
+    @DateTimeFormat(pattern = "yyyy-MM-dd HH:mm:ss")
+    private LocalDateTime dueAfter;
+
     /** 截止时间上界（GMT）；查询 dueTime < dueBefore */
     @DateTimeFormat(pattern = "yyyy-MM-dd HH:mm:ss")
     private LocalDateTime dueBefore;

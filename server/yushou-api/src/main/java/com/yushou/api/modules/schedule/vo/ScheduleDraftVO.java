@@ -17,6 +17,10 @@ public class ScheduleDraftVO {
     private String rawText = "";
     private String timeZone = "Asia/Shanghai";
     private String title = "";
+    /** 优先级：LOW / MEDIUM / HIGH / URGENT，默认 MEDIUM */
+    private String priority = "MEDIUM";
+    /** 描述/备注 */
+    private String description = "";
     private String startTime = "";
     private String endTime = "";
     private String location = "";
