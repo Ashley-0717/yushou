@@ -5,6 +5,7 @@ import { toast } from '../composables/useToast'
 import { useUser } from '../composables/useUser'
 import { api } from '../api/http'
 import { t } from '../i18n'
+import { formatGmtDate, localToGmt } from '../utils/date'
 
 const route = useRoute()
 const { hasPermission } = useUser()
@@ -74,7 +75,64 @@ const minutesPercent = computed(() =>
 )
 
 const transcripts = ref<Array<{ time: string; speaker: string; color: string; text: string }>>([])
-const todos = ref<Array<{ item: string; owner: string; due: string }>>([])
+interface TodoRow {
+  actionItemId: string
+  title: string
+  ownerId: string
+  resolvedOwnerName: string
+  ownerName: string
+  dueDate: string
+  priority: string
+  description: string
+  sourceSegmentId: string
+  confirmed: boolean
+}
+const todos = ref<TodoRow[]>([])
+
+/** 新增一条空白待办（步骤3手填） */
+function addTodo() {
+  todos.value.push({
+    actionItemId: '',
+    title: '',
+    ownerId: '',
+    resolvedOwnerName: '',
+    ownerName: '',
+    dueDate: '',
+    priority: 'MEDIUM',
+    description: '',
+    sourceSegmentId: '',
+    confirmed: false,
+  })
+}
+
+function removeTodo(index: number) {
+  todos.value.splice(index, 1)
+}
+
+/** 组装提交给后端的待办事项（忽略标题为空的行） */
+function buildActionItems() {
+  return todos.value
+    .filter((row) => row.title.trim())
+    .map((row) => {
+      const ownerName = row.ownerName.trim()
+      const ownerPending = !ownerName
+      const duePending = !row.dueDate
+      const keepLinkedUser = ownerName && ownerName === row.resolvedOwnerName && row.ownerId
+      return {
+        actionItemId: row.actionItemId || '',
+        title: row.title.trim(),
+        description: row.description || '',
+        ownerId: keepLinkedUser ? row.ownerId : '',
+        ownerName,
+        ownerPending,
+        dueTime: row.dueDate ? localToGmt(row.dueDate, '23:59') : '',
+        duePending,
+        priority: row.priority || 'MEDIUM',
+        sourceSegmentId: row.sourceSegmentId || '',
+        confirmed: row.confirmed && !ownerPending && !duePending,
+      }
+    })
+}
 const summaryText = ref('')
 const keyPointsText = ref('')
 const keyPoints = computed(() =>
@@ -426,9 +484,16 @@ function applyMinutes(d: any) {
   keyPointsText.value = Array.isArray(d?.keyPoints) ? d.keyPoints.join('\n') : ''
   todos.value = Array.isArray(d?.actionItems)
     ? d.actionItems.map((it: any) => ({
-      item: it.title || t('mt.unnamedTodo'),
-      owner: it.ownerName || t('mt.unassigned'),
-      due: it.dueTime || t('cal.tbd'),
+      actionItemId: it.actionItemId || '',
+      title: it.title || '',
+      ownerId: it.ownerId || '',
+      resolvedOwnerName: it.ownerName || '',
+      ownerName: it.ownerName || '',
+      dueDate: it.dueTime ? formatGmtDate(it.dueTime) : '',
+      priority: it.priority || 'MEDIUM',
+      description: it.description || '',
+      sourceSegmentId: it.sourceSegmentId || '',
+      confirmed: Boolean(it.confirmed),
     }))
     : []
   minutesLoaded.value = Boolean(
@@ -485,7 +550,12 @@ async function saveMinutes(silent = false): Promise<boolean> {
     const version = hasMinute ? Number(minutes.value.version || 0) : 0
     const d = await api.put(
       `/meetings/${meetingId.value}/minutes`,
-      { version, summary: summaryText.value, keyPoints: keyPoints.value },
+      {
+        version,
+        summary: summaryText.value,
+        keyPoints: keyPoints.value,
+        actionItems: buildActionItems(),
+      },
       true,
     )
     applyMinutes(d)
@@ -774,17 +844,38 @@ onBeforeUnmount(() => {
                 <th>{{ t('mt.thOwner') }}</th>
                 <th>{{ t('mt.thDue') }}</th>
                 <th>{{ t('mt.thStatus') }}</th>
+                <th v-if="canManage" style="width: 64px">{{ t('mt.thAction') }}</th>
               </tr>
               <tr v-if="!todos.length">
-                <td colspan="4" style="text-align: center; color: var(--text-3)">{{ t('mt.noActionItems') }}</td>
+                <td :colspan="canManage ? 5 : 4" style="text-align: center; color: var(--text-3)">{{ t('mt.noActionItems') }}</td>
               </tr>
-              <tr v-for="todo in todos" :key="`${todo.item}-${todo.owner}`">
-                <td>{{ todo.item }}</td>
-                <td>{{ todo.owner }}</td>
-                <td>{{ todo.due }}</td>
-                <td><span class="tag tag-orange">{{ t('mt.pendingStatus') }}</span></td>
+              <tr v-for="(todo, idx) in todos" :key="`${todo.actionItemId}-${idx}`">
+                <template v-if="canManage">
+                  <td>
+                    <input v-model="todo.title" class="todo-input" :placeholder="t('mt.todoItemPh')" />
+                  </td>
+                  <td>
+                    <input v-model="todo.ownerName" class="todo-input" :placeholder="t('mt.todoOwnerPh')" />
+                  </td>
+                  <td>
+                    <input v-model="todo.dueDate" class="todo-input" type="date" />
+                  </td>
+                  <td><span class="tag tag-orange">{{ t('mt.pendingStatus') }}</span></td>
+                  <td>
+                    <button type="button" class="link-inline" @click="removeTodo(idx)">{{ t('mt.removeTodo') }}</button>
+                  </td>
+                </template>
+                <template v-else>
+                  <td>{{ todo.title || t('mt.unnamedTodo') }}</td>
+                  <td>{{ todo.ownerName || t('mt.unassigned') }}</td>
+                  <td>{{ todo.dueDate || t('cal.tbd') }}</td>
+                  <td><span class="tag tag-orange">{{ t('mt.pendingStatus') }}</span></td>
+                </template>
               </tr>
             </table>
+            <div v-if="canManage" style="margin-top: 8px">
+              <button type="button" class="btn btn-ghost btn-sm" @click="addTodo">{{ t('mt.addTodo') }}</button>
+            </div>
           </div>
         </template>
         <div style="display: flex; justify-content: flex-end; margin-top: 16px; gap: 8px">
@@ -897,6 +988,7 @@ onBeforeUnmount(() => {
 .link-inline{border:0;background:none;padding:0;color:var(--primary);font-size:calc(12px * var(--fs, 1));cursor:pointer;font-family:inherit}
 .link-inline:hover{text-decoration:underline}
 .field-hint{font-size:calc(11.5px * var(--fs, 1));color:var(--text-3);line-height:calc(1.5 * var(--lh, 1));margin-top:5px}
+.todo-input{width:100%;box-sizing:border-box;padding:5px 8px;font-size:calc(12.5px * var(--fs, 1));border:1px solid var(--border);border-radius:6px;background:var(--card);color:var(--text)}
 .progress{height:8px;border-radius:999px;background:var(--bg);border:1px solid var(--border);overflow:hidden}
 .progress-fill{height:100%;border-radius:999px;background:linear-gradient(90deg,var(--primary),#60a5fa);transition:width .45s ease}
 .prog-box{width:100%}
