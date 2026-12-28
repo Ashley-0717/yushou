@@ -18,6 +18,8 @@ import com.yushou.mapper.AppUserMapper;
 import com.yushou.mapper.ConfirmationCommandMapper;
 import com.yushou.mapper.FileObjectMapper;
 import com.yushou.mapper.UserIdentityMapper;
+import com.yushou.mapper.condition.AttendeeLookupCondition;
+import com.yushou.mapper.condition.DirectorySearchCondition;
 import com.yushou.model.entity.AppUser;
 import com.yushou.model.entity.Confirmation;
 import com.yushou.model.entity.FileObject;
@@ -33,6 +35,7 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -462,4 +465,85 @@ class B3PortAdaptersTest {
         verify(commandMapper, times(2)).selectActiveByPayloadField(anyLong(), anyString(), anyLong(),
                 anyString(), anyString(), any(OffsetDateTime.class));
     }
+
+    @Test
+    void userDirectoryPort_resolveByTokensMatchesByNameEmailIdAndKeepsAmbiguity() {
+        AppUserMapper appUserMapper = mock(AppUserMapper.class);
+        UserDirectoryPort port = new B3PortAdapters().userDirectoryPort(appUserMapper, mock(UserIdentityMapper.class));
+        AppUser lisi = appUser(2001L, TENANT_ID, "李四", "lisi@example.com", "ACTIVE");
+        AppUser zhangA = appUser(2002L, TENANT_ID, "张伟", "zhangwei@example.com", "ACTIVE");
+        AppUser zhangB = appUser(2003L, TENANT_ID, "张伟", "zhangwei2@example.com", "ACTIVE");
+        AppUser left = appUser(2004L, TENANT_ID, "王五", "wangwu@example.com", "LEFT");
+        AppUser otherTenant = appUser(3001L, OTHER_TENANT_ID, "赵六", "zhaoliu@example.com", "ACTIVE");
+        when(appUserMapper.selectBatchIds(any())).thenReturn(List.of(lisi, otherTenant));
+        when(appUserMapper.selectActiveByEmailOrName(any()))
+                .thenReturn(List.of(lisi, zhangA, zhangB, left, otherTenant));
+
+        List<UserDirectoryPort.UserMatch> matches = port.resolveByTokens(TENANT, List.of(
+                "2001", "李四", "张伟", "王五", "LiSi@Example.com", "missing@example.com", "3001", "李四"));
+
+        assertThat(matches).extracting(UserDirectoryPort.UserMatch::token)
+                .containsExactly("2001", "李四", "张伟", "王五", "LiSi@Example.com", "missing@example.com", "3001");
+        assertThat(matches.get(0).status()).isEqualTo(UserDirectoryPort.MatchStatus.MATCHED);
+        assertThat(matches.get(0).user().name()).isEqualTo("李四");
+        assertThat(matches.get(1).status()).isEqualTo(UserDirectoryPort.MatchStatus.MATCHED);
+        assertThat(matches.get(2).status()).isEqualTo(UserDirectoryPort.MatchStatus.AMBIGUOUS);
+        assertThat(matches.get(2).candidates()).extracting(UserDirectoryPort.UserInfo::userId)
+                .containsExactly("2002", "2003");
+        assertThat(matches.get(2).user()).isNull();
+        // 离职用户不参与匹配（ACTIVE 过滤）
+        assertThat(matches.get(3).status()).isEqualTo(UserDirectoryPort.MatchStatus.NOT_FOUND);
+        // 邮箱忽略大小写匹配
+        assertThat(matches.get(4).status()).isEqualTo(UserDirectoryPort.MatchStatus.MATCHED);
+        assertThat(matches.get(4).user().userId()).isEqualTo("2001");
+        assertThat(matches.get(5).status()).isEqualTo(UserDirectoryPort.MatchStatus.NOT_FOUND);
+        // 纯数字 token 按 userId 查，跨租户用户不可见
+        assertThat(matches.get(6).status()).isEqualTo(UserDirectoryPort.MatchStatus.NOT_FOUND);
+
+        ArgumentCaptor<AttendeeLookupCondition> captor = ArgumentCaptor.forClass(AttendeeLookupCondition.class);
+        verify(appUserMapper).selectActiveByEmailOrName(captor.capture());
+        AttendeeLookupCondition condition = captor.getValue();
+        assertThat(condition.tenantId()).isEqualTo(TENANT_ID);
+        assertThat(condition.emailsLower()).containsExactly("lisi@example.com", "missing@example.com");
+        assertThat(condition.namesLower()).containsExactly("李四", "张伟", "王五");
+    }
+
+    @Test
+    void userDirectoryPort_resolveByTokensCapsTokensAtFifty() {
+        AppUserMapper appUserMapper = mock(AppUserMapper.class);
+        UserDirectoryPort port = new B3PortAdapters().userDirectoryPort(appUserMapper, mock(UserIdentityMapper.class));
+        when(appUserMapper.selectActiveByEmailOrName(any())).thenReturn(List.of());
+        List<String> tokens = new ArrayList<>();
+        for (int i = 0; i < 60; i++) {
+            tokens.add("用户" + i);
+        }
+
+        List<UserDirectoryPort.UserMatch> matches = port.resolveByTokens(TENANT, tokens);
+
+        assertThat(matches).hasSize(50);
+        ArgumentCaptor<AttendeeLookupCondition> captor = ArgumentCaptor.forClass(AttendeeLookupCondition.class);
+        verify(appUserMapper).selectActiveByEmailOrName(captor.capture());
+        assertThat(captor.getValue().namesLower()).hasSize(50);
+    }
+
+    @Test
+    void userDirectoryPort_searchEscapesKeywordAndClampsLimit() {
+        AppUserMapper appUserMapper = mock(AppUserMapper.class);
+        UserDirectoryPort port = new B3PortAdapters().userDirectoryPort(appUserMapper, mock(UserIdentityMapper.class));
+        AppUser lisi = appUser(2001L, TENANT_ID, "李四", "lisi@example.com", "ACTIVE");
+        when(appUserMapper.searchActiveUsers(any())).thenReturn(List.of(lisi));
+
+        List<UserDirectoryPort.UserInfo> result = port.search(TENANT, " Li%_ ", 999);
+
+        assertThat(result).extracting(UserDirectoryPort.UserInfo::userId).containsExactly("2001");
+        ArgumentCaptor<DirectorySearchCondition> captor = ArgumentCaptor.forClass(DirectorySearchCondition.class);
+        verify(appUserMapper).searchActiveUsers(captor.capture());
+        DirectorySearchCondition condition = captor.getValue();
+        assertThat(condition.tenantId()).isEqualTo(TENANT_ID);
+        assertThat(condition.keyword()).isEqualTo("li\\%\\_");
+        assertThat(condition.limit()).isEqualTo(50);
+        assertThat(port.search(TENANT, "   ", 10)).isEmpty();
+        assertThat(port.search(TENANT, null, 10)).isEmpty();
+    }
+
 }

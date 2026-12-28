@@ -177,4 +177,101 @@ class ScheduleTextParserTest {
         assertThat(ScheduleTextParser.parseNumber("abc")).isEqualTo(-1);
         assertThat(ScheduleTextParser.parseNumber(null)).isEqualTo(-1);
     }
+
+    // =====================================================================
+    // 11.1 自然语言参与人抽取
+    // =====================================================================
+
+    @Test
+    void parse_attendeeAfterExplicitGuideIsExtractedAndRemovedFromTitle() {
+        ScheduleTextParser.ParsedSchedule parsed = parser.parse(
+                "下周五晚上八点到十点 新人欢迎会 参与人 Linda", SHANGHAI, NOW);
+
+        assertThat(parsed.title()).isEqualTo("新人欢迎会");
+        assertThat(parsed.attendeeTokens()).containsExactly("Linda");
+        assertThat(parsed.startTime()).isEqualTo(OffsetDateTime.of(2027, 1, 1, 12, 0, 0, 0, ZoneOffset.UTC));
+        assertThat(parsed.endTime()).isEqualTo(OffsetDateTime.of(2027, 1, 1, 14, 0, 0, 0, ZoneOffset.UTC));
+        verify(qwenService, never()).chat(anyList());
+    }
+
+    @Test
+    void parse_attendeeListWithSeparators() {
+        ScheduleTextParser.ParsedSchedule parsed = parser.parse(
+                "明天上午10点周会 参会人：张三、李四、王五", SHANGHAI, NOW);
+
+        assertThat(parsed.title()).isEqualTo("周会");
+        assertThat(parsed.attendeeTokens()).containsExactly("张三", "李四", "王五");
+    }
+
+    @Test
+    void parse_verbGuideInviteExtractsName() {
+        ScheduleTextParser.ParsedSchedule parsed = parser.parse(
+                "下周三下午两点评审 邀请王五", SHANGHAI, NOW);
+
+        assertThat(parsed.title()).isEqualTo("评审");
+        assertThat(parsed.attendeeTokens()).containsExactly("王五");
+    }
+
+    @Test
+    void parse_attendeeEmailAndNameWithLocation() {
+        ScheduleTextParser.ParsedSchedule parsed = parser.parse(
+                "今天下午2:30-4:00 项目评审，地点：三楼，参与人：a@b.com 和 陈默", SHANGHAI, NOW);
+
+        assertThat(parsed.title()).isEqualTo("项目评审");
+        assertThat(parsed.location()).isEqualTo("三楼");
+        assertThat(parsed.attendeeTokens()).containsExactly("a@b.com", "陈默");
+        assertThat(parsed.startTime()).isEqualTo(OffsetDateTime.of(2026, 12, 25, 6, 30, 0, 0, ZoneOffset.UTC));
+        assertThat(parsed.endTime()).isEqualTo(OffsetDateTime.of(2026, 12, 25, 8, 0, 0, 0, ZoneOffset.UTC));
+    }
+
+    @Test
+    void parse_noAttendeeGuideDoesNotExtractAttendee() {
+        ScheduleTextParser.ParsedSchedule parsed = parser.parse(
+                "下周三下午两点和产品部评审，会议室 A，提前 15 分钟提醒", SHANGHAI, NOW);
+
+        assertThat(parsed.attendeeTokens()).isEmpty();
+        assertThat(parsed.title()).isEqualTo("产品部评审");
+    }
+
+    @Test
+    void parse_weakGuideWithoutSeparatorDoesNotExtract() {
+        ScheduleTextParser.ParsedSchedule parsed = parser.parse("明天下午两点参与评审", SHANGHAI, NOW);
+
+        assertThat(parsed.attendeeTokens()).isEmpty();
+        assertThat(parsed.title()).isEqualTo("参与评审");
+    }
+
+    @Test
+    void parse_verbGuideWithEventWordsIsNotAttendee() {
+        ScheduleTextParser.ParsedSchedule parsed = parser.parse("明天下午两点邀请客户参加产品评审", SHANGHAI, NOW);
+
+        assertThat(parsed.attendeeTokens()).isEmpty();
+        assertThat(parsed.title()).contains("邀请客户");
+    }
+
+    @Test
+    void parse_modelAttendeesFillWhenRulesFoundNoAttendee() {
+        when(qwenService.chat(anyList())).thenReturn(reply("""
+                {"title":"","startTime":"2026-12-30 14:00:00","endTime":"","location":"","reminderMinutes":[],
+                 "attendees":["王五","lisi@example.com","", "王五"]}
+                """));
+        ScheduleTextParser.ParsedSchedule parsed = parser.parse("下周三和产品部评审", SHANGHAI, NOW);
+
+        assertThat(parsed.attendeeTokens()).containsExactly("王五", "lisi@example.com");
+        assertThat(parsed.usedModel()).isTrue();
+    }
+
+    @Test
+    void parse_modelAttendeesIgnoredWhenRulesFoundAttendee() {
+        when(qwenService.chat(anyList())).thenReturn(reply("""
+                {"title":"","startTime":"2026-12-30 14:00:00","endTime":"","location":"","reminderMinutes":[],
+                 "attendees":["李四"]}
+                """));
+        ScheduleTextParser.ParsedSchedule parsed = parser.parse("下周三评审 参与人 张三", SHANGHAI, NOW);
+
+        assertThat(parsed.title()).isEqualTo("评审");
+        assertThat(parsed.attendeeTokens()).containsExactly("张三");
+        assertThat(parsed.usedModel()).isTrue();
+    }
+
 }

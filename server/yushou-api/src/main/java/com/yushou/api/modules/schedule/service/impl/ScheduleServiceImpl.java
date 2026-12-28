@@ -168,6 +168,7 @@ public class ScheduleServiceImpl implements ScheduleService {
         OffsetDateTime endTime = null;
         String location = null;
         List<Integer> reminderMinutes = new ArrayList<>();
+        List<String> parsedAttendees = List.of();
 
         if (hasText) {
             source = "NATURAL_LANGUAGE";
@@ -178,6 +179,7 @@ public class ScheduleServiceImpl implements ScheduleService {
                 endTime = parsed.endTime();
                 location = blankToNull(parsed.location());
                 reminderMinutes = validateReminderMinutes(parsed.reminderMinutes());
+                parsedAttendees = parsed.attendeeTokens() == null ? List.of() : parsed.attendeeTokens();
             }
         } else {
             source = "STRUCTURED";
@@ -209,6 +211,8 @@ public class ScheduleServiceImpl implements ScheduleService {
         }
 
         List<ScheduleDraftAttendeeVO> attendees = buildDraftAttendees(tenantIdText, attendeeIds);
+        // 自然语言解析出的参与人（姓名/邮箱/userId）解析为目录用户并追加；结构化 attendeeUserIds 优先、去重
+        appendResolvedAttendees(attendees, tenantIdText, parsedAttendees);
         String roomId = nullToEmpty(request.getRoomId()).trim();
         // V1.0 未接入会议室数据源：roomName 留空，也不做 ROOM_BUSY 检测
         String roomName = "";
@@ -253,7 +257,7 @@ public class ScheduleServiceImpl implements ScheduleService {
 
         audit(principal, "schedule.draft.create", String.valueOf(draft.getId()),
                 AuditOutcome.success("status=" + status + ",conflicts=" + conflicts.size()
-                        + ",missingFields=" + missingFields.size()));
+                        + ",missingFields=" + missingFields.size() + "," + attendeeStats(attendees)));
         return toDraftVO(draft);
     }
 
@@ -371,7 +375,7 @@ public class ScheduleServiceImpl implements ScheduleService {
 
         audit(principal, "schedule.draft.update", String.valueOf(draft.getId()),
                 AuditOutcome.success("status=" + status + ",version=" + draft.getVersion()
-                        + ",conflicts=" + conflicts.size()));
+                        + ",conflicts=" + conflicts.size() + "," + attendeeStats(attendees)));
         return toDraftVO(draft);
     }
 
@@ -1184,6 +1188,101 @@ public class ScheduleServiceImpl implements ScheduleService {
             result.add(vo);
         }
         return result;
+    }
+
+    /**
+     * 11.1 自然语言参与人：把解析出的 token（姓名/邮箱/userId）经目录解析后追加到草稿参会人列表。
+     *
+     * <p>MATCHED → userId/name/email + matchedFlag=true；AMBIGUOUS → userId=""、name=原文、matchedFlag=false、
+     * ambiguous=true（不自动选人）；NOT_FOUND → userId=""、name=原文、matchedFlag=false。与结构化入参及已追加项
+     * 按 userId / 文本去重，总数不超过 {@link #MAX_DRAFT_ATTENDEES}。未匹配/歧义不阻断草稿创建，
+     * 也不参与冲突检测（toParticipants 跳过空 userId）。</p>
+     */
+    private void appendResolvedAttendees(List<ScheduleDraftAttendeeVO> attendees, String tenantIdText,
+                                         List<String> tokens) {
+        if (attendees == null || tokens == null || tokens.isEmpty()) {
+            return;
+        }
+        List<UserDirectoryPort.UserMatch> matches = userDirectoryPort.resolveByTokens(tenantIdText, tokens);
+        if (matches == null || matches.isEmpty()) {
+            return;
+        }
+        Set<String> existingUserIds = new HashSet<>();
+        Set<String> existingNames = new HashSet<>();
+        for (ScheduleDraftAttendeeVO attendee : attendees) {
+            if (attendee == null) {
+                continue;
+            }
+            if (StringUtils.hasText(attendee.getUserId())) {
+                existingUserIds.add(attendee.getUserId().trim());
+            }
+            if (StringUtils.hasText(attendee.getName())) {
+                existingNames.add(attendee.getName().trim().toLowerCase());
+            }
+        }
+        for (UserDirectoryPort.UserMatch match : matches) {
+            if (match == null || !StringUtils.hasText(match.token())) {
+                continue;
+            }
+            if (attendees.size() >= MAX_DRAFT_ATTENDEES) {
+                break;
+            }
+            String token = match.token().trim();
+            if (match.status() == UserDirectoryPort.MatchStatus.MATCHED
+                    && match.user() != null && StringUtils.hasText(match.user().userId())) {
+                String matchedId = match.user().userId().trim();
+                if (!existingUserIds.add(matchedId)) {
+                    continue;
+                }
+                ScheduleDraftAttendeeVO vo = new ScheduleDraftAttendeeVO();
+                vo.setUserId(matchedId);
+                vo.setName(nullToEmpty(match.user().name()));
+                vo.setEmail(nullToEmpty(match.user().email()));
+                vo.setMatchedFlag(true);
+                vo.setAmbiguous(false);
+                vo.setBusyFlag(false);
+                attendees.add(vo);
+                if (StringUtils.hasText(vo.getName())) {
+                    existingNames.add(vo.getName().trim().toLowerCase());
+                }
+                continue;
+            }
+            boolean ambiguous = match.status() == UserDirectoryPort.MatchStatus.AMBIGUOUS;
+            // 结构化入参已给出同一标识（如未命中的数字 userId）或同名项时不重复追加
+            if (existingUserIds.contains(token) || !existingNames.add(token.toLowerCase())) {
+                continue;
+            }
+            ScheduleDraftAttendeeVO vo = new ScheduleDraftAttendeeVO();
+            vo.setUserId("");
+            vo.setName(token);
+            vo.setEmail("");
+            vo.setMatchedFlag(false);
+            vo.setAmbiguous(ambiguous);
+            vo.setBusyFlag(false);
+            attendees.add(vo);
+        }
+    }
+
+    /** 审计统计：参与人匹配数/总数、未匹配（非歧义）数、歧义数；只记数字，不打印姓名原文。 */
+    private static String attendeeStats(List<ScheduleDraftAttendeeVO> attendees) {
+        int total = 0;
+        int matched = 0;
+        int ambiguous = 0;
+        if (attendees != null) {
+            for (ScheduleDraftAttendeeVO attendee : attendees) {
+                if (attendee == null) {
+                    continue;
+                }
+                total++;
+                if (Boolean.TRUE.equals(attendee.getMatchedFlag())) {
+                    matched++;
+                } else if (Boolean.TRUE.equals(attendee.getAmbiguous())) {
+                    ambiguous++;
+                }
+            }
+        }
+        return "attendees=" + matched + "/" + total
+                + ",unmatched=" + (total - matched - ambiguous) + ",ambiguous=" + ambiguous;
     }
 
     /** 11.6 参会人变更：保留既有参会人的姓名/状态，新参会人经目录解析姓名并置 INVITED。 */

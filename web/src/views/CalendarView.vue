@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { toast } from '../composables/useToast'
 import { api } from '../api/http'
 
@@ -21,14 +21,39 @@ function buildWeek() {
   })
 }
 
+interface DraftAttendee {
+  userId: string
+  name: string
+  email: string
+  matchedFlag: boolean
+  ambiguous?: boolean
+}
+
+interface DirectoryUser {
+  userId: string
+  name: string
+  email: string
+}
+
 const draftText = ref('')
 const draft = ref({
   title: '',
   date: '',
   start: '',
   end: '',
-  people: '',
 })
+/** 结构化参与人：已匹配（matchedFlag=true）提交 attendeeUserIds；未匹配/歧义仅展示与提示 */
+const draftAttendees = ref<DraftAttendee[]>([])
+/** 参与人选择器（人员检索 GET /directory/users） */
+const peopleKeyword = ref('')
+const peopleCandidates = ref<DirectoryUser[]>([])
+const searchingPeople = ref(false)
+const unmatchedNames = computed(() =>
+  draftAttendees.value.filter((a) => !a.matchedFlag && !a.ambiguous).map((a) => a.name || a.userId),
+)
+const ambiguousNames = computed(() =>
+  draftAttendees.value.filter((a) => a.ambiguous).map((a) => a.name || a.userId),
+)
 
 const weekDays = buildWeek()
 
@@ -100,8 +125,17 @@ function applyDraft(d: any) {
     date: s?.date || '',
     start: s?.time || '',
     end: e?.time || '',
-    people: Array.isArray(d?.attendees) ? d.attendees.map((a: any) => a.name || a.userId).join('、') : '',
   }
+  const list: any[] = Array.isArray(d?.attendees) ? d.attendees : []
+  draftAttendees.value = list.map((a: any) => ({
+    userId: String(a?.userId || ''),
+    name: String(a?.name || a?.userId || ''),
+    email: String(a?.email || ''),
+    matchedFlag: Boolean(a?.matchedFlag),
+    ambiguous: Boolean(a?.ambiguous),
+  }))
+  peopleKeyword.value = ''
+  peopleCandidates.value = []
 }
 
 /** 创建日程草稿（自然语言解析 + 冲突检测） */
@@ -116,7 +150,9 @@ async function parseDraft() {
     const d = await api.post('/schedule_drafts', { text: draftText.value.trim(), timeZone: 'Asia/Shanghai' }, true)
     applyDraft(d)
     const conflictTip = conflicts.value.length ? `，冲突 ${conflicts.value.length} 项` : ''
-    toast(`草稿已生成${conflictTip}`)
+    const unmatchedCount = draftAttendees.value.filter((a) => !a.matchedFlag).length
+    const attendeeTip = unmatchedCount ? `，${unmatchedCount} 位参与人未匹配` : ''
+    toast(`草稿已生成${conflictTip}${attendeeTip}`)
     await loadWeek()
   } catch {
     /* 错误提示由请求拦截器统一给出 */
@@ -125,27 +161,73 @@ async function parseDraft() {
   }
 }
 
-/** 按建议时间修改草稿并重新检测 */
+/** 由草稿编辑表单构造 PUT 请求体：title / 时间（GMT 字符串）/ 已匹配参与人 userId（去重、上限 50） */
+function buildDraftPayload(): Record<string, any> | null {
+  if (!draft.value.date || !draft.value.start || !draft.value.end) return null
+  const startTime = localToGmt(draft.value.date, draft.value.start)
+  const endTime = localToGmt(draft.value.date, draft.value.end)
+  if (!startTime || !endTime) return null
+  const ids = Array.from(
+    new Set(draftAttendees.value.filter((a) => a.matchedFlag && a.userId).map((a) => a.userId)),
+  ).slice(0, 50)
+  return {
+    version: draftVersion.value,
+    title: draft.value.title,
+    startTime,
+    endTime,
+    attendeeUserIds: ids,
+  }
+}
+
+/** 保存草稿编辑（标题/起止时间/参与人）并重新检测；409/A0430 由拦截器提示 */
+async function saveDraft(silent = false): Promise<boolean> {
+  if (!draftId.value) {
+    toast('请先点击「解析并生成草稿」')
+    return false
+  }
+  const payload = buildDraftPayload()
+  if (!payload) {
+    toast('请先填写完整的日期与起止时间')
+    return false
+  }
+  try {
+    const d = await api.put(`/schedule_drafts/${draftId.value}`, payload, true)
+    applyDraft(d)
+    if (!silent) toast(`草稿已保存并重新检测：${draftStatus.value}`)
+    return true
+  } catch {
+    /* 错误提示由请求拦截器统一给出（版本冲突 A0430 时请重新解析草稿） */
+    return false
+  }
+}
+
+/** 按建议时间修改草稿并重新检测（连同当前表单编辑与参与人一起提交） */
 async function adoptSuggested() {
   if (!draftId.value) return toast('请先点击「解析并生成草稿」')
   const alt = alternatives.value[0]
   if (!alt) return toast('当前没有可用的建议时间，可直接编辑表单后重新解析')
-  try {
-    const d = await api.put(
-      `/schedule_drafts/${draftId.value}`,
-      { version: draftVersion.value, startTime: alt.startTime, endTime: alt.endTime },
-      true,
-    )
-    applyDraft(d)
-    toast(`已按建议时间重新检测：${draftStatus.value}`)
-  } catch {
-    /* 错误提示由请求拦截器统一给出 */
-  }
+  const s = gmtToLocal(alt.startTime || '')
+  const e = gmtToLocal(alt.endTime || '')
+  if (!s || !e) return toast('建议时间格式异常')
+  draft.value.date = s.date
+  draft.value.start = s.time
+  draft.value.end = e.time
+  const saved = await saveDraft(true)
+  if (saved) toast(`已按建议时间重新检测：${draftStatus.value}`)
 }
 
-/** 提交创建日程（返回确认单，到待办提醒确认） */
+/** 提交创建日程（返回确认单，到待办提醒确认）：先保存当前编辑，再对未匹配参与人确认后提交 */
 async function forceCreate() {
   if (!draftId.value) return toast('请先点击「解析并生成草稿」')
+  const saved = await saveDraft(true)
+  if (!saved) return
+  const unmatched = draftAttendees.value.filter((a) => !a.matchedFlag).map((a) => a.name || a.userId)
+  if (unmatched.length) {
+    const ok = window.confirm(
+      `以下参与人未匹配到平台成员，创建日程时将不会邀请：${unmatched.join('、')}。是否继续？`,
+    )
+    if (!ok) return
+  }
   try {
     const d = await api.post('/schedules', { draftId: draftId.value }, true)
     toast(`创建日程确认单已生成${d?.confirmationId ? `：${d.confirmationId}` : ''}，请到待办提醒确认`)
@@ -153,6 +235,54 @@ async function forceCreate() {
   } catch {
     /* 冲突或草稿状态不符合要求时后端会返回业务错误，拦截器已提示 */
   }
+}
+
+let peopleTimer: ReturnType<typeof setTimeout> | null = null
+
+/** 参与人选择器：输入防抖后检索当前租户在职成员（姓名/邮箱） */
+function onPeopleInput() {
+  if (peopleTimer) clearTimeout(peopleTimer)
+  peopleTimer = setTimeout(() => {
+    searchPeople()
+  }, 300)
+}
+
+async function searchPeople() {
+  const kw = peopleKeyword.value.trim()
+  if (!kw) {
+    peopleCandidates.value = []
+    return
+  }
+  searchingPeople.value = true
+  try {
+    const list = await api.get('/directory/users', { keyword: kw, size: 10 })
+    peopleCandidates.value = Array.isArray(list) ? list : []
+  } catch {
+    peopleCandidates.value = []
+  } finally {
+    searchingPeople.value = false
+  }
+}
+
+/** 选中候选成员加入参与人（已匹配，提交时进入 attendeeUserIds） */
+function addAttendee(u: DirectoryUser) {
+  if (draftAttendees.value.length >= 50) return toast('参与人最多 50 人')
+  if (draftAttendees.value.some((a) => a.matchedFlag && a.userId === u.userId)) {
+    return toast('该成员已在参与人中')
+  }
+  draftAttendees.value.push({
+    userId: String(u.userId || ''),
+    name: String(u.name || u.email || ''),
+    email: String(u.email || ''),
+    matchedFlag: true,
+    ambiguous: false,
+  })
+  peopleKeyword.value = ''
+  peopleCandidates.value = []
+}
+
+function removeAttendee(index: number) {
+  draftAttendees.value.splice(index, 1)
 }
 
 /** 查询本周日程并刷新周视图 */
@@ -325,7 +455,51 @@ onMounted(() => {
           </div>
           <div class="form-item" style="margin-bottom: 10px">
             <label>参与人</label>
-            <input v-model="draft.people" placeholder="解析后自动填入" />
+            <div v-if="draftAttendees.length" style="display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px">
+              <span
+                v-for="(a, i) in draftAttendees"
+                :key="`${a.userId || a.name}-${i}`"
+                class="tag"
+                :class="a.matchedFlag ? 'tag-blue' : a.ambiguous ? 'tag-orange' : 'tag-red'"
+                :title="a.matchedFlag ? a.email || a.name : '未匹配参与人不参与冲突检测，提交创建时不邀请'"
+              >
+                {{ a.matchedFlag ? a.name || a.userId : `${a.name}${a.ambiguous ? '（同名待确认）' : '（未匹配）'}` }}
+                <span style="margin-left: 4px; cursor: pointer" @click="removeAttendee(i)">✕</span>
+              </span>
+            </div>
+            <div style="display: flex; gap: 6px">
+              <input
+                v-model="peopleKeyword"
+                placeholder="搜索姓名或邮箱添加参与人"
+                style="flex: 1"
+                @input="onPeopleInput"
+                @keyup.enter="searchPeople"
+              />
+              <button class="btn btn-ghost btn-sm" :disabled="searchingPeople" @click="searchPeople">
+                {{ searchingPeople ? '搜索中…' : '搜索' }}
+              </button>
+            </div>
+            <div
+              v-if="peopleCandidates.length"
+              class="card"
+              style="margin-top: 6px; padding: 6px; max-height: 180px; overflow: auto"
+            >
+              <div
+                v-for="u in peopleCandidates"
+                :key="u.userId"
+                style="padding: 4px 6px; cursor: pointer; font-size: 12.5px; display: flex; justify-content: space-between; gap: 8px"
+                @click="addAttendee(u)"
+              >
+                <span>{{ u.name || u.email }} <span style="color: var(--text-3)">{{ u.email }}</span></span>
+                <span style="color: var(--primary)">＋</span>
+              </div>
+            </div>
+            <div v-if="unmatchedNames.length" style="font-size: 11.5px; color: var(--red); margin-top: 6px">
+              以下参与人未找到对应成员：{{ unmatchedNames.join('、') }}，请选择或移除
+            </div>
+            <div v-else-if="ambiguousNames.length" style="font-size: 11.5px; color: var(--orange); margin-top: 6px">
+              存在同名成员（{{ ambiguousNames.join('、') }}），请搜索选择具体成员或移除
+            </div>
           </div>
           <div class="conflict-box">
             <template v-if="conflicts.length">
@@ -346,7 +520,8 @@ onMounted(() => {
               输入日程描述并点击「解析并生成草稿」后，将在此显示冲突与缺失字段提示
             </template>
           </div>
-          <div style="display: flex; gap: 8px; margin-top: 12px">
+          <div style="display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap">
+            <button class="btn btn-ghost btn-sm" @click="saveDraft()">保存并重新检测</button>
             <button class="btn btn-primary btn-sm" @click="adoptSuggested">采用建议时间</button>
             <button class="btn btn-ghost btn-sm" @click="forceCreate">仍按原时间创建</button>
           </div>

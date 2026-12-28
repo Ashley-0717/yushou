@@ -1528,4 +1528,103 @@ class ScheduleServiceImplTest {
         query.setEndTime(LocalDateTime.of(2026, 12, 30, 6, 0));
         assertBiz(() -> service.roomAvailability(query), "A0402");
     }
+
+    // =====================================================================
+    // 11.1 自然语言参与人解析
+    // =====================================================================
+
+    @Test
+    void createDraft_naturalLanguageAttendeesResolvedAndUnmatchedKept() {
+        when(textParser.parse(anyString(), any(), any())).thenReturn(new ScheduleTextParser.ParsedSchedule(
+                "新人欢迎会", DEC30_START, DEC30_END, null, List.of(), false, List.of("陈默", "Linda")));
+        when(userDirectoryPort.resolveByTokens(eq(TENANT), anyCollection())).thenReturn(List.of(
+                UserDirectoryPort.UserMatch.matched("陈默", new UserDirectoryPort.UserInfo(
+                        ATTENDEE, TENANT, "陈默", "chenmo@example.com", "d-2", "ACTIVE")),
+                UserDirectoryPort.UserMatch.notFound("Linda")));
+        CreateScheduleDraftRequest request = new CreateScheduleDraftRequest();
+        request.setText("下周三下午两点新人欢迎会 参与人 陈默、Linda");
+
+        ScheduleDraftVO vo = service.createDraft(request);
+
+        assertThat(vo.getTitle()).isEqualTo("新人欢迎会");
+        assertThat(vo.getStatus()).isEqualTo("READY");
+        assertThat(vo.getAttendees()).hasSize(2);
+        assertThat(vo.getAttendees()).extracting(ScheduleDraftAttendeeVO::getUserId,
+                        ScheduleDraftAttendeeVO::getName, ScheduleDraftAttendeeVO::getMatchedFlag,
+                        ScheduleDraftAttendeeVO::getAmbiguous)
+                .containsExactly(tuple(ATTENDEE, "陈默", true, false), tuple("", "Linda", false, false));
+        ArgumentCaptor<AuditPort.AuditEvent> auditCaptor = ArgumentCaptor.forClass(AuditPort.AuditEvent.class);
+        verify(auditPort).record(auditCaptor.capture());
+        assertThat(auditCaptor.getValue().detail()).contains("attendees=1/2,unmatched=1,ambiguous=0");
+        verify(feishuCalendarPort).listFreeBusy(eq(List.of(USER, ATTENDEE)), eq(DEC30_START), eq(DEC30_END));
+    }
+
+    @Test
+    void createDraft_structuredAttendeeIdsTakePrecedenceOverParsedTokens() {
+        when(textParser.parse(anyString(), any(), any())).thenReturn(new ScheduleTextParser.ParsedSchedule(
+                "产品评审", DEC30_START, DEC30_END, null, List.of(), false, List.of("陈默", "Linda")));
+        when(userDirectoryPort.resolveByTokens(eq(TENANT), anyCollection())).thenReturn(List.of(
+                UserDirectoryPort.UserMatch.matched("陈默", new UserDirectoryPort.UserInfo(
+                        ATTENDEE, TENANT, "陈默", "chenmo@example.com", "d-2", "ACTIVE")),
+                UserDirectoryPort.UserMatch.notFound("Linda")));
+        CreateScheduleDraftRequest request = new CreateScheduleDraftRequest();
+        request.setText("下周三产品评审 参与人 陈默、Linda");
+        request.setTitle("产品评审");
+        request.setStartTime(LocalDateTime.of(2026, 12, 30, 6, 0));
+        request.setEndTime(LocalDateTime.of(2026, 12, 30, 7, 0));
+        request.setAttendeeUserIds(new ArrayList<>(List.of(ATTENDEE)));
+
+        ScheduleDraftVO vo = service.createDraft(request);
+
+        assertThat(vo.getAttendees()).hasSize(2);
+        assertThat(vo.getAttendees().get(0).getUserId()).isEqualTo(ATTENDEE);
+        assertThat(vo.getAttendees().get(0).getMatchedFlag()).isTrue();
+        assertThat(vo.getAttendees().get(1).getName()).isEqualTo("Linda");
+        assertThat(vo.getAttendees().get(1).getMatchedFlag()).isFalse();
+        verify(userDirectoryPort).resolveByTokens(eq(TENANT), eq(List.of("陈默", "Linda")));
+    }
+
+    @Test
+    void createDraft_ambiguousAttendeeMarkedAndExcludedFromConflictDetection() {
+        when(textParser.parse(anyString(), any(), any())).thenReturn(new ScheduleTextParser.ParsedSchedule(
+                "评审", DEC30_START, DEC30_END, null, List.of(), false, List.of("张伟")));
+        UserDirectoryPort.UserInfo zhangA = new UserDirectoryPort.UserInfo(
+                ATTENDEE, TENANT, "张伟", "zhangwei@example.com", "d-2", "ACTIVE");
+        UserDirectoryPort.UserInfo zhangB = new UserDirectoryPort.UserInfo(
+                ATTENDEE2, TENANT, "张伟", "zhangwei2@example.com", "d-2", "ACTIVE");
+        when(userDirectoryPort.resolveByTokens(eq(TENANT), anyCollection()))
+                .thenReturn(List.of(UserDirectoryPort.UserMatch.ambiguous("张伟", List.of(zhangA, zhangB))));
+        CreateScheduleDraftRequest request = new CreateScheduleDraftRequest();
+        request.setText("下周三评审 参与人 张伟");
+
+        ScheduleDraftVO vo = service.createDraft(request);
+
+        assertThat(vo.getStatus()).isEqualTo("READY");
+        assertThat(vo.getAttendees()).extracting(ScheduleDraftAttendeeVO::getUserId,
+                        ScheduleDraftAttendeeVO::getName, ScheduleDraftAttendeeVO::getMatchedFlag,
+                        ScheduleDraftAttendeeVO::getAmbiguous)
+                .containsExactly(tuple("", "张伟", false, true));
+        ArgumentCaptor<ScheduleOverlapQuery> overlapCaptor = ArgumentCaptor.forClass(ScheduleOverlapQuery.class);
+        verify(scheduleMapper).selectOverlappingForUsers(overlapCaptor.capture());
+        assertThat(overlapCaptor.getValue().userIds()).containsExactly(USER);
+        ArgumentCaptor<AuditPort.AuditEvent> auditCaptor = ArgumentCaptor.forClass(AuditPort.AuditEvent.class);
+        verify(auditPort).record(auditCaptor.capture());
+        assertThat(auditCaptor.getValue().detail()).contains("attendees=0/1,unmatched=0,ambiguous=1");
+    }
+
+    @Test
+    void updateDraft_auditDetailIncludesAttendeeStats() {
+        ScheduleDraft draft = draft();
+        when(draftMapper.selectActive(TENANT_ID, 5001L)).thenReturn(draft);
+        UpdateScheduleDraftRequest request = new UpdateScheduleDraftRequest();
+        request.setVersion(0);
+        request.setTitle("产品评审");
+
+        service.updateDraft("5001", request);
+
+        ArgumentCaptor<AuditPort.AuditEvent> auditCaptor = ArgumentCaptor.forClass(AuditPort.AuditEvent.class);
+        verify(auditPort).record(auditCaptor.capture());
+        assertThat(auditCaptor.getValue().detail()).contains("attendees=1/1,unmatched=0,ambiguous=0");
+    }
+
 }
