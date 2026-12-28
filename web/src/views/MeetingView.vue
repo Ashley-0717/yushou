@@ -431,6 +431,50 @@ function stepClass(n: number) {
 
 function go(n: number) {
   step.value = Math.min(4, Math.max(1, n))
+  persistActiveMeeting()
+}
+
+/* ===== 当前会议上下文持久化：切换页面/刷新后自动恢复，转写与纪要生成在后台继续 ===== */
+const ACTIVE_MEETING_KEY = 'yushou.meeting.active'
+
+/** 保存当前会议与步骤，离开页面再回来可恢复现场并继续轮询转写/纪要进度 */
+function persistActiveMeeting(stepOverride?: number) {
+  try {
+    if (!meetingId.value) {
+      sessionStorage.removeItem(ACTIVE_MEETING_KEY)
+      return
+    }
+    sessionStorage.setItem(ACTIVE_MEETING_KEY, JSON.stringify({
+      meetingId: meetingId.value,
+      step: stepOverride ?? step.value,
+    }))
+  } catch {
+    /* 忽略隐私模式等存储异常 */
+  }
+}
+
+/** 清除当前会议上下文（切回新建会议/解除已有会议关联时） */
+function clearActiveMeeting() {
+  try {
+    sessionStorage.removeItem(ACTIVE_MEETING_KEY)
+  } catch {
+    /* 忽略隐私模式等存储异常 */
+  }
+}
+
+function readActiveMeeting(): { meetingId: string; step: number } | null {
+  try {
+    const raw = sessionStorage.getItem(ACTIVE_MEETING_KEY)
+    if (!raw) return null
+    const parsed = JSON.parse(raw)
+    if (!parsed || !parsed.meetingId) return null
+    return {
+      meetingId: String(parsed.meetingId),
+      step: Math.min(4, Math.max(1, Number(parsed.step) || 1)),
+    }
+  } catch {
+    return null
+  }
 }
 
 /** 会议列表 */
@@ -548,6 +592,7 @@ function detachExistingIfEdited() {
   if (!selectedMeetingId.value) return
   selectedMeetingId.value = ''
   meetingId.value = ''
+  clearActiveMeeting()
   participants.value = []
   transcript.value = null
   transcriptProgress.value = 0
@@ -568,6 +613,7 @@ function detachExistingIfEdited() {
 /** 切回新建会议：清空已有会议带来的主题/时间/议程及转写纪要状态 */
 function resetForNewMeeting() {
   meetingId.value = ''
+  clearActiveMeeting()
   form.value = { title: '', time: '', remark: '' }
   participants.value = []
   transcript.value = null
@@ -604,6 +650,7 @@ async function loadDetail(id?: string) {
   try {
     const d = await api.get(`/meetings/${target}`)
     meetingId.value = String(d.meetingId || target)
+    persistActiveMeeting()
     form.value.title = d.title || ''
     form.value.time = d.startTime ? String(d.startTime).replace(' ', 'T').slice(0, 16) : ''
     form.value.remark = d.agenda || ''
@@ -663,6 +710,7 @@ async function startFlow() {
       true,
     )
     meetingId.value = String(d?.meetingId || '')
+    persistActiveMeeting(1)
     toast(t('mt.created', { suffix: meetingId.value ? t('common.withId', { id: meetingId.value }) : '' }))
     await loadMeetings()
   } catch {
@@ -984,6 +1032,17 @@ onMounted(async () => {
     await loadDetail(qid)
     await loadMinutes()
     if (minutes.value && minutes.value.status && minutes.value.status !== 'NONE') go(3)
+    return
+  }
+  // 从其他页面返回：恢复上次会议与步骤，转写/纪要若仍在后台生成则自动继续轮询
+  const saved = readActiveMeeting()
+  if (saved) {
+    selectedMeetingId.value = saved.meetingId
+    await loadDetail(saved.meetingId)
+    if (meetingId.value === saved.meetingId) {
+      await loadMinutes()
+      if (saved.step >= 2 && saved.step <= 4) go(saved.step)
+    }
   }
 })
 
