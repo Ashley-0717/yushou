@@ -1,12 +1,16 @@
 package com.yushou.mapper;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
+import com.yushou.mapper.condition.AttendeeLookupCondition;
+import com.yushou.mapper.condition.DirectorySearchCondition;
 import com.yushou.model.entity.AppUser;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
 import org.apache.ibatis.annotations.Update;
 import org.springframework.stereotype.Component;
+
+import java.util.List;
 
 
 
@@ -93,4 +97,48 @@ public interface AppUserMapper extends BaseMapper<AppUser> {
     int updateNameAndBumpSession(@Param("tenantId") long tenantId,
                                  @Param("userId") long userId,
                                  @Param("name") String name);
+
+    /**
+     * 11.1 自然语言参与人解析：同租户在职（ACTIVE）用户按小写化邮箱/姓名批量匹配。
+     * 只回传最小字段，避免读取 jsonb 偏好列。
+     */
+    @Select("""
+            <script>
+            SELECT id, tenant_id, dept_id, name, email, status
+            FROM app_user
+            WHERE tenant_id = #{q.tenantId}
+              AND deleted_at IS NULL
+              AND status = 'ACTIVE'
+              AND (
+                <if test="q.emailsLower != null and q.emailsLower.size() > 0">
+                  LOWER(email) IN
+                  <foreach collection="q.emailsLower" item="e" open="(" separator="," close=")">#{e}</foreach>
+                </if>
+                <if test="q.emailsLower != null and q.emailsLower.size() > 0 and q.namesLower != null and q.namesLower.size() > 0">
+                  OR
+                </if>
+                <if test="q.namesLower != null and q.namesLower.size() > 0">
+                  LOWER(name) IN
+                  <foreach collection="q.namesLower" item="n" open="(" separator="," close=")">#{n}</foreach>
+                </if>
+              )
+            </script>
+            """)
+    List<AppUser> selectActiveByEmailOrName(@Param("q") AttendeeLookupCondition condition);
+
+    /**
+     * 参与人选择器：当前租户在职用户按姓名/邮箱模糊检索（keyword 已小写化并转义 LIKE 通配符）。
+     */
+    @Select("""
+            SELECT id, tenant_id, dept_id, name, email, status
+            FROM app_user
+            WHERE tenant_id = #{q.tenantId}
+              AND deleted_at IS NULL
+              AND status = 'ACTIVE'
+              AND (LOWER(name) LIKE CONCAT('%', #{q.keyword}, '%') ESCAPE '\\'
+                   OR LOWER(email) LIKE CONCAT('%', #{q.keyword}, '%') ESCAPE '\\')
+            ORDER BY name, id
+            LIMIT #{q.limit}
+            """)
+    List<AppUser> searchActiveUsers(@Param("q") DirectorySearchCondition condition);
 }

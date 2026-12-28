@@ -181,6 +181,16 @@ public class B3PortStubAutoConfiguration {
         public Optional<UserIdentity> findByFeishuIdentity(String openId, String feishuUserId) {
             return Optional.empty();
         }
+
+        @Override
+        public List<UserMatch> resolveByTokens(String tenantId, Collection<String> tokens) {
+            return List.of();
+        }
+
+        @Override
+        public List<UserInfo> search(String tenantId, String keyword, int limit) {
+            return List.of();
+        }
     }
 
     static class StubFileServicePort implements FileServicePort {

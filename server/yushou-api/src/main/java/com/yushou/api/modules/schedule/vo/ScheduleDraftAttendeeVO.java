@@ -12,4 +12,6 @@ public class ScheduleDraftAttendeeVO {
     private Boolean busyFlag = false;
     /** 是否成功匹配到平台/飞书用户 */
     private Boolean matchedFlag = false;
+    /** 是否同名歧义（matchedFlag=false 且命中多个同名用户，需用户选择或移除） */
+    private Boolean ambiguous = false;
 }
