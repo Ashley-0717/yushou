@@ -2,10 +2,13 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { toast } from '../composables/useToast'
+import { useUser } from '../composables/useUser'
+import UserAvatar from '../components/UserAvatar.vue'
 import { api } from '../api/http'
 
 const route = useRoute()
 const router = useRouter()
+const { user, userName, canManageUsers, loadMe } = useUser()
 
 const mainMenus = [
   { path: '/', ico: '🏠', label: '工作台' },
@@ -19,13 +22,9 @@ const sceneMenus = [
   { path: '/kb', ico: '🔍', label: '知识问答' },
   { path: '/calendar', ico: '📅', label: '日程管理' },
   { path: '/docs', ico: '📄', label: '文档处理' },
-  { path: '/todo', ico: '✅', label: '待办提醒' },
 ]
 
 const pageTitle = computed(() => (route.meta.title as string) || '工作台')
-const userName = ref(localStorage.getItem('yushou_user') || '')
-const avatarChar = computed(() => (userName.value ? userName.value.slice(0, 1) : '?'))
-const canManageUsers = ref(false)
 
 const notifOpen = ref(false)
 const notifications = ref<any[]>([])
@@ -39,18 +38,15 @@ function go(path: string) {
   router.push(path)
 }
 
-/** 5.4 当前用户：把顶栏头像名换成后端真实身份 */
-async function loadMe() {
+function goProfile() {
+  notifOpen.value = false
+  router.push('/profile')
+}
+
+/** 5.4 当前用户：顶栏/侧栏头像与姓名使用后端真实身份 */
+async function initUser() {
   try {
-    const me = await api.get('/auth/me')
-    const name = me?.user?.name
-    if (name) {
-      userName.value = name
-      localStorage.setItem('yushou_user', name)
-    }
-    const roles: string[] = me?.user?.roles || []
-    const permissions: string[] = me?.user?.permissions || []
-    canManageUsers.value = roles.includes('PLATFORM_ADMIN') || permissions.includes('admin:user:write')
+    await loadMe(true)
   } catch {
     if (!localStorage.getItem('yushou_token')) {
       router.replace('/login')
@@ -84,22 +80,6 @@ async function markAllRead() {
   }
 }
 
-/** 5.3 退出登录 */
-async function logout() {
-  try {
-    await api.post('/auth/logout', {
-      refreshToken: localStorage.getItem('yushou_refresh_token') || undefined,
-    })
-  } catch {
-    /* 忽略：本地登录态照常清除 */
-  } finally {
-    localStorage.removeItem('yushou_token')
-    localStorage.removeItem('yushou_refresh_token')
-    localStorage.removeItem('yushou_user')
-    router.push('/login')
-  }
-}
-
 function toggleNotif() {
   notifOpen.value = !notifOpen.value
   if (notifOpen.value) void loadNotifications()
@@ -111,7 +91,7 @@ function closePanels() {
 
 onMounted(() => {
   document.addEventListener('click', closePanels)
-  void loadMe()
+  void initUser()
 })
 onBeforeUnmount(() => document.removeEventListener('click', closePanels))
 </script>
@@ -158,13 +138,11 @@ onBeforeUnmount(() => document.removeEventListener('click', closePanels))
           </div>
         </template>
       </nav>
-      <div class="user-card">
-        <div class="avatar">{{ avatarChar }}</div>
-        <div>
+      <div class="user-card user-card-link" :class="{ active: isActive('/profile') }" title="进入用户中心" @click="goProfile">
+        <UserAvatar :name="userName" :url="user?.avatarUrl" :size="34" />
+        <div style="min-width: 0">
           <div class="user-name">{{ userName || '未登录' }}</div>
-          <div class="user-role" style="cursor: pointer" title="退出登录" @click.stop="logout">
-            点击退出登录
-          </div>
+          <div class="user-role">用户中心 ›</div>
         </div>
       </div>
     </aside>
@@ -177,7 +155,9 @@ onBeforeUnmount(() => document.removeEventListener('click', closePanels))
         <button class="icon-btn" title="消息通知" @click.stop="toggleNotif">
           🔔<span class="badge-dot"></span>
         </button>
-        <div class="avatar avatar-sm">{{ avatarChar }}</div>
+        <button class="topbar-avatar-btn" title="用户中心" @click.stop="goProfile">
+          <UserAvatar :name="userName" :url="user?.avatarUrl" :size="32" />
+        </button>
 
         <div v-if="notifOpen" class="notif-panel" @click.stop>
           <div class="notif-head">

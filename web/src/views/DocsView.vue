@@ -564,7 +564,7 @@ async function pollSummary(documentId: string, taskId: string) {
   }
 }
 
-/** 8.4 删除文档 DELETE /api/documents/{documentId}（返回 202 + DOCUMENT_DELETE 确认单，待待办提醒确认） */
+/** 8.4 删除文档 DELETE /api/documents/{documentId}（返回 202 + DOCUMENT_DELETE 确认单，待日程管理「待我确认」确认） */
 async function confirmDelete() {
   const target = deleteTarget.value
   if (!target || deleting.value) return
@@ -572,7 +572,7 @@ async function confirmDelete() {
   try {
     const r = await api.del(`/documents/${encodeURIComponent(target.documentId)}`, true)
     if (r?.confirmationId) {
-      toast(`删除确认单已生成（${r.confirmationId}），请在 24 小时内到「待办提醒」确认`)
+      toast(`删除确认单已生成（${r.confirmationId}），请在 24 小时内到「日程管理 → 待我确认」确认`)
     } else {
       toast(`文档已删除：${target.name}`)
     }
@@ -897,7 +897,7 @@ onMounted(() => {
         <div class="card-title" style="margin-bottom: 8px">删除文档 · {{ deleteTarget.name }}</div>
         <div class="kb-warn">
           删除不会立即执行：系统将生成一张 <b>DOCUMENT_DELETE</b> 删除确认单（24 小时内有效），<br />
-          需到「待办提醒」中确认后才会真正删除文档及切片；若您之前在文档页有权限，确认前文档仍可正常查看。
+          需到「日程管理 → 待我确认」中确认后才会真正删除文档及切片；若您之前在文档页有权限，确认前文档仍可正常查看。
         </div>
         <div class="empty-hint" style="text-align: left; padding: 8px 0 0">
           documentId：<code>{{ deleteTarget.documentId }}</code>

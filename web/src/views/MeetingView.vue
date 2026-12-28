@@ -1,8 +1,10 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { useRoute } from 'vue-router'
 import { toast } from '../composables/useToast'
 import { api } from '../api/http'
 
+const route = useRoute()
 const step = ref(1)
 const wizSteps = [
   { n: 1, label: '创建会议' },
@@ -22,6 +24,7 @@ const meetingId = ref('')
 const meetingList = ref<any[]>([])
 const selectedMeetingId = ref('')
 const audioFileId = ref('')
+const showGuide = ref(false)
 const transcript = ref<any>(null)
 const minutes = ref<any>(null)
 const versions = ref<any[]>([])
@@ -267,7 +270,7 @@ async function loadVersions() {
   go(4)
 }
 
-/** 分发纪要（生成确认单，到待办提醒确认） */
+/** 分发纪要（生成确认单，到日程管理「待我确认」确认） */
 async function confirmSend() {
   if (!meetingId.value) return toast('请先创建或选择会议')
   if (!currentUserId.value) await loadCurrentUser()
@@ -286,7 +289,7 @@ async function confirmSend() {
       },
       true,
     )
-    toast(`分发确认单已生成${d?.confirmationId ? `：${d.confirmationId}` : ''}，请到待办提醒确认`)
+    toast(`分发确认单已生成${d?.confirmationId ? `：${d.confirmationId}` : ''}，请在日程管理「待我确认」中确认`)
     step.value = 1
   } catch {
     /* 错误提示由请求拦截器统一给出 */
@@ -303,10 +306,44 @@ async function loadCurrentUser() {
   }
 }
 
-onMounted(() => {
-  loadMeetings()
+function onGuideKey(e: KeyboardEvent) {
+  if (e.key === 'Escape') showGuide.value = false
+}
+
+/** 示例会议时间：明天 14:00（datetime-local 值） */
+function tomorrowAt14(): string {
+  const d = new Date()
+  d.setDate(d.getDate() + 1)
+  const p = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T14:00`
+}
+
+/** 一键回填示例案例：产品评审会 / 明天 14:00 / 评审 V1.2 需求范围与上线时间 */
+function fillExample() {
+  form.value.title = '产品评审会'
+  form.value.time = tomorrowAt14()
+  form.value.remark = '评审 V1.2 需求范围与上线时间'
+  audioFileId.value = ''
+  step.value = 1
+  showGuide.value = false
+  toast('已填入示例，点击「创建会议 →」开始体验')
+}
+
+onMounted(async () => {
+  window.addEventListener('keydown', onGuideKey)
+  await loadMeetings()
   loadCurrentUser()
+  // 支持从日程浮窗「查看会议纪要」带 meetingId 跳转直达
+  const qid = typeof route.query.meetingId === 'string' ? route.query.meetingId : ''
+  if (qid) {
+    selectedMeetingId.value = qid
+    await loadDetail(qid)
+    await loadMinutes()
+    if (minutes.value && minutes.value.status && minutes.value.status !== 'NONE') go(3)
+  }
 })
+
+onBeforeUnmount(() => window.removeEventListener('keydown', onGuideKey))
 </script>
 
 <template>
@@ -314,7 +351,10 @@ onMounted(() => {
     <div class="card card-pad" style="max-width: 860px; margin: 0 auto">
       <div class="card-title">
         会议纪要
-        <span class="more" @click="loadMeetings">↻ 刷新会议列表</span>
+        <span class="title-actions">
+          <span class="guide-entry" @click="showGuide = true">📖 使用指南</span>
+          <span class="more" @click="loadMeetings">↻ 刷新会议列表</span>
+        </span>
       </div>
 
       <div class="form-row" style="margin-bottom: 12px">
@@ -328,8 +368,12 @@ onMounted(() => {
           </select>
         </div>
         <div class="form-item">
-          <label>录音文件 ID（可选）</label>
-          <input v-model="audioFileId" placeholder="创建会议后按此 ID 发起转写，留空则仅创建会议" />
+          <div class="label-line">
+            <label>录音文件 ID（可选）</label>
+            <button type="button" class="link-inline" @click="showGuide = true">如何获取？</button>
+          </div>
+          <input v-model="audioFileId" placeholder="留空则仅创建会议；填入平台文件编号可尝试发起转写" />
+          <div class="field-hint">平台文件编号（fileId），上传录音后由系统返回，不是本地文件名；当前版本建议留空。</div>
         </div>
       </div>
 
@@ -363,7 +407,7 @@ onMounted(() => {
         </div>
         <div style="display: flex; justify-content: flex-end; margin-top: 18px">
           <button class="btn btn-primary" :disabled="loading" @click="startFlow">
-            {{ loading ? '创建中…' : '开始转写 →' }}
+            {{ loading ? '创建中…' : audioFileId.trim() ? '创建并转写 →' : '创建会议 →' }}
           </button>
         </div>
       </div>
@@ -380,7 +424,10 @@ onMounted(() => {
           <button class="btn btn-ghost btn-sm" @click="correctSpeakers">校对发言人</button>
         </div>
         <div v-if="!transcripts.length" class="empty-hint" style="padding: 28px 0; text-align: center">
-          暂无转写内容，请先创建会议并填写录音文件 ID 发起转写，或选择已有会议刷新查看
+          暂无转写内容。当前版本暂未开放录音上传与自动转写：可只创建会议，或选择已有转写结果的会议继续操作。
+          <div style="margin-top: 8px">
+            <button type="button" class="link-inline" @click="showGuide = true">查看使用指南</button>
+          </div>
         </div>
         <div v-else class="card" style="padding: 6px 16px; max-height: 280px; overflow-y: auto">
           <div v-for="t in transcripts" :key="`${t.time}-${t.speaker}-${t.text.slice(0, 8)}`" class="seg">
@@ -399,7 +446,7 @@ onMounted(() => {
       <!-- Step 3 -->
       <div v-else-if="step === 3">
         <div v-if="!minutesLoaded" class="empty-hint" style="padding: 28px 0; text-align: center">
-          暂无会议纪要，可点击「刷新纪要」查看生成结果
+          暂无会议纪要。需先完成转写后才能生成纪要；如已有生成结果，可点击「刷新纪要」查看。
         </div>
         <template v-else>
           <div class="minutes-section">
@@ -477,5 +524,104 @@ onMounted(() => {
         </div>
       </div>
     </div>
+
+    <!-- 使用指南弹窗 -->
+    <div v-if="showGuide" class="modal-mask" @click.self="showGuide = false">
+      <div class="card guide-card">
+        <div class="guide-head">
+          <div class="guide-title">会议纪要使用指南</div>
+          <button type="button" class="guide-close" aria-label="关闭" @click="showGuide = false">✕</button>
+        </div>
+        <div class="guide-body">
+          <section class="guide-sec">
+            <h4>一、操作流程</h4>
+            <ol class="guide-steps">
+              <li><b>创建会议</b>：填写会议主题与会议时间，点击「创建会议 →」（填写录音文件 ID 时按钮为「创建并转写 →」）。</li>
+              <li><b>转写与校对</b>：进入步骤 2，点击「刷新转写」查看转写结果，可「校对发言人」；转写完成后才能生成纪要。</li>
+              <li><b>生成与编辑</b>：进入步骤 3，点击「刷新纪要」查看摘要、关键结论与待办；编辑后点击「保存纪要修改」。</li>
+              <li><b>确认分发</b>：进入步骤 4，点击「确认发送」生成分发确认单（此时尚未真正发送）。</li>
+              <li><b>待我确认</b>：到「日程管理 → 待我确认」批准该确认单后，才会真正发送飞书卡片并创建待办。</li>
+            </ol>
+          </section>
+
+          <section class="guide-sec">
+            <h4>二、示例案例</h4>
+            <div class="guide-demo">
+              <div class="demo-row"><span>会议主题</span>产品评审会</div>
+              <div class="demo-row"><span>会议时间</span>明天 14:00</div>
+              <div class="demo-row"><span>会议议程</span>评审 V1.2 需求范围与上线时间</div>
+            </div>
+            <div class="demo-expect">
+              <div><b>预期摘要</b>：本次会议评审 V1.2 需求范围与上线时间，确认本期功能边界与分阶段上线计划。</div>
+              <div><b>预期关键结论</b>：① V1.2 需求范围锁定，非本期项延后；② 上线时间按分阶段计划推进；③ 风险项明确责任人与跟进节奏。</div>
+              <div><b>预期待办</b>：产品整理需求清单、研发评估排期与风险、测试输出测试计划。</div>
+            </div>
+            <div class="demo-tip">「填入示例」只回填主题、明天 14:00 的时间与议程并回到步骤 1，不会填写录音文件 ID。</div>
+          </section>
+
+          <section class="guide-sec">
+            <h4>三、「录音文件 ID」从哪里来</h4>
+            <p>该输入框填写的是<b>平台文件编号（fileId）</b>，不是本地文件名。唯一来源是文件上传接口 <code>POST /api/files</code>，返回的 <code>data.fileId</code> 即页面要填的 ID：</p>
+            <pre class="guide-code">POST /api/files
+Authorization: Bearer &lt;登录token&gt;
+Idempotency-Key: &lt;随机UUID&gt;
+Content-Type: multipart/form-data
+
+file=@产品评审会录音.m4a
+bizType=MEETING_AUDIO</pre>
+            <p>后端校验该文件属于当前租户且满足：状态 <code>AVAILABLE</code>、<code>bizType=MEETING_AUDIO</code>、大小 ≤ 200MB、扩展名 <code>.m4a/.mp3/.wav</code>（或 MIME 为 <code>audio/*</code>）；创建会议时再以 <code>fileId</code> 调用 <code>POST /api/meetings/{meetingId}/transcriptions</code>（<code>source=UPLOAD</code>）发起转写。</p>
+            <div class="guide-warn">
+              <div class="warn-title">当前版本的现实限制（请留意）</div>
+              <ul>
+                <li>页面暂未提供会议录音上传入口：文档模块上传的是 <code>/api/documents</code> 并生成文档，拿到的不是录音 <code>fileId</code>。</li>
+                <li>录音转写（<code>source=UPLOAD</code>）依赖 ASR 服务，当前环境尚未接入，任务会直接失败（错误码 <code>C0301</code>）；当前唯一可产出转写的来源是飞书妙记（<code>source=FEISHU_MINUTES</code> + <code>minutesToken</code>），页面也暂未开放输入。</li>
+                <li><b>建议</b>：本输入框先留空，只创建会议；或选择已有转写结果/纪要的会议继续操作（例如从日程浮窗「查看会议纪要」进入）。</li>
+              </ul>
+            </div>
+          </section>
+        </div>
+        <div class="guide-actions">
+          <button type="button" class="btn btn-ghost" @click="showGuide = false">关闭</button>
+          <button type="button" class="btn btn-primary" @click="fillExample">填入示例</button>
+        </div>
+      </div>
+    </div>
   </section>
 </template>
+
+<style scoped>
+.title-actions{margin-left:auto;display:flex;align-items:center;gap:14px}
+.title-actions .more{margin-left:0}
+.guide-entry{font-size:12px;color:var(--primary);cursor:pointer;font-weight:400}
+.guide-entry:hover{text-decoration:underline}
+.label-line{display:flex;align-items:center;gap:8px;margin-bottom:6px}
+.label-line label{margin-bottom:0}
+.link-inline{border:0;background:none;padding:0;color:var(--primary);font-size:12px;cursor:pointer;font-family:inherit}
+.link-inline:hover{text-decoration:underline}
+.field-hint{font-size:11.5px;color:var(--text-3);line-height:1.5;margin-top:5px}
+.modal-mask{position:fixed;inset:0;background:rgba(15,23,42,.45);display:flex;align-items:center;justify-content:center;z-index:2000;padding:20px}
+.guide-card{width:700px;max-width:100%;max-height:86vh;display:flex;flex-direction:column;padding:0;overflow:hidden}
+.guide-head{display:flex;align-items:center;padding:16px 20px;border-bottom:1px solid var(--border);flex-shrink:0}
+.guide-title{font-size:15px;font-weight:600}
+.guide-close{margin-left:auto;border:0;background:none;font-size:15px;color:var(--text-3);cursor:pointer;line-height:1;padding:4px}
+.guide-close:hover{color:var(--text)}
+.guide-body{padding:16px 20px;overflow-y:auto;flex:1}
+.guide-sec{margin-bottom:16px}
+.guide-sec:last-child{margin-bottom:0}
+.guide-sec h4{font-size:13.5px;font-weight:600;margin:0 0 8px}
+.guide-steps{margin:0;padding-left:20px;font-size:13px;color:var(--text-2);line-height:1.85}
+.guide-steps b{color:var(--text)}
+.guide-demo{background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:10px 12px;margin-bottom:8px}
+.demo-row{font-size:12.5px;color:var(--text);line-height:1.9}
+.demo-row span{display:inline-block;width:72px;color:var(--text-3)}
+.demo-expect{font-size:12.5px;color:var(--text-2);line-height:1.8;margin-bottom:6px}
+.demo-expect b{color:var(--text)}
+.demo-tip{font-size:12px;color:var(--text-3);line-height:1.6}
+.guide-sec p{font-size:12.5px;color:var(--text-2);line-height:1.8;margin:0 0 8px}
+.guide-sec code{background:var(--bg);border:1px solid var(--border);border-radius:4px;padding:0 4px;font-size:11.5px;color:var(--text)}
+.guide-code{background:#0f172a;color:#e2e8f0;border-radius:8px;padding:10px 12px;font-size:11.5px;line-height:1.7;overflow-x:auto;margin:0 0 8px;white-space:pre-wrap;word-break:break-all}
+.guide-warn{background:var(--orange-bg);border:1px solid #fde68a;border-radius:8px;padding:10px 12px}
+.warn-title{font-size:12.5px;font-weight:600;color:var(--orange);margin-bottom:4px}
+.guide-warn ul{margin:0;padding-left:18px;font-size:12.5px;color:var(--text-2);line-height:1.8}
+.guide-actions{display:flex;justify-content:flex-end;gap:8px;padding:12px 20px;border-top:1px solid var(--border);flex-shrink:0}
+</style>
