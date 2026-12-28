@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, nextTick, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { toast } from '../composables/useToast'
 import { api } from '../api/http'
+import { streamChat } from '../api/chat'
 
 const router = useRouter()
 
@@ -20,6 +21,12 @@ const greeting = computed(() => {
 const homeInput = ref('')
 const loading = ref(false)
 const heroLine = ref('正在加载工作台数据…')
+
+const chatMessages = ref<{ role: 'user' | 'assistant'; content: string; time: string }[]>([])
+const streaming = ref(false)
+const modelLabel = ref('Qwen')
+const chatScrollEl = ref<HTMLElement | null>(null)
+const avatarChar = computed(() => (rawName.value || '我').slice(0, 1))
 
 const stats = ref([
   { ico: '📅', bg: 'var(--primary-light)', num: '0', label: '今日日程' },
@@ -112,7 +119,7 @@ async function loadOverview() {
     chips.value = quick.filter((q: any) => q.enabled !== false).map((q: any) => ({
       ico: sceneStyle[q.scene]?.ico || '✨',
       label: q.name,
-      path: sceneStyle[q.scene]?.path || '/chat',
+      path: sceneStyle[q.scene]?.path || '/',
     }))
   }
 }
@@ -122,7 +129,7 @@ async function loadScenes() {
   const d = await api.get('/dashboard/scenes')
   if (!Array.isArray(d)) return
   scenes.value = d.map((s: any) => ({
-    path: sceneStyle[s.scene]?.path || '/chat',
+    path: sceneStyle[s.scene]?.path || '/',
     ico: sceneStyle[s.scene]?.ico || '✨',
     bg: sceneStyle[s.scene]?.bg || 'var(--primary-light)',
     name: s.name,
@@ -159,10 +166,65 @@ function go(path: string) {
   router.push(path)
 }
 
-function goChat() {
+function nowTime() {
+  const d = new Date()
+  const hh = String(d.getHours()).padStart(2, '0')
+  const mm = String(d.getMinutes()).padStart(2, '0')
+  return `${hh}:${mm}`
+}
+
+async function scrollChatBottom() {
+  await nextTick()
+  if (chatScrollEl.value) chatScrollEl.value.scrollTop = chatScrollEl.value.scrollHeight
+}
+
+/** 工作台直接对话：流式输出，不再跳转独立对话页 */
+async function sendChat() {
   const text = homeInput.value.trim()
-  router.push({ path: '/chat', query: text ? { q: text } : undefined })
+  if (!text || streaming.value) return
   homeInput.value = ''
+
+  const history = chatMessages.value.slice(-20).map(m => ({
+    role: m.role,
+    content: m.content,
+  }))
+  chatMessages.value.push({ role: 'user', content: text, time: nowTime() })
+  const idx = chatMessages.value.length
+  chatMessages.value.push({ role: 'assistant', content: '', time: '' })
+  streaming.value = true
+  await scrollChatBottom()
+
+  try {
+    await streamChat(text, history, {
+      onDelta: delta => {
+        chatMessages.value[idx].content += delta
+        void scrollChatBottom()
+      },
+      onDone: meta => {
+        if (meta.model) {
+          modelLabel.value = `Qwen · ${meta.model}${meta.fallback ? '（降级）' : ''}`
+        }
+      },
+    })
+    if (!chatMessages.value[idx].content) {
+      chatMessages.value[idx].content = '（模型未返回内容，请重试）'
+    }
+  } catch (e) {
+    const message = (e as Error).message || '对话请求失败'
+    if (!chatMessages.value[idx].content) {
+      chatMessages.value[idx].content = `（${message}）`
+    }
+    toast(message)
+  } finally {
+    chatMessages.value[idx].time = `${modelLabel.value} · ${nowTime()}`
+    streaming.value = false
+    await scrollChatBottom()
+  }
+}
+
+function clearChat() {
+  if (streaming.value) return
+  chatMessages.value = []
 }
 
 onMounted(refresh)
@@ -184,11 +246,35 @@ onMounted(refresh)
       <textarea
         v-model="homeInput"
         placeholder="描述你要做的事，例如：把昨天的周会录音转成纪要并发给参会人…"
-        @keydown.enter.exact.prevent="goChat"
+        @keydown.enter.exact.prevent="sendChat"
       ></textarea>
       <div class="input-tools">
         <div style="flex: 1"></div>
-        <button class="btn btn-primary" @click="goChat">发送 →</button>
+        <button class="btn btn-primary" :disabled="streaming" @click="sendChat">
+          {{ streaming ? '回复中…' : '发送 →' }}
+        </button>
+      </div>
+    </div>
+
+    <div v-if="chatMessages.length" class="card card-pad" style="margin-top: 12px">
+      <div class="card-title">
+        对话
+        <span style="font-size: 12px; font-weight: 400; color: var(--text-3)">{{ modelLabel }}</span>
+        <span class="more" @click="clearChat">清空对话</span>
+      </div>
+      <div ref="chatScrollEl" class="chat-scroll" style="max-height: 420px; padding: 0 4px; max-width: none">
+        <div
+          v-for="(m, i) in chatMessages"
+          :key="i"
+          class="msg"
+          :class="m.role === 'user' ? 'user' : 'ai'"
+        >
+          <div class="msg-avatar">{{ m.role === 'user' ? avatarChar : '御' }}</div>
+          <div class="msg-body">
+            <div class="msg-bubble" style="white-space: pre-wrap">{{ m.content || '…' }}</div>
+            <div v-if="m.time" class="msg-meta">{{ m.time }}</div>
+          </div>
+        </div>
       </div>
     </div>
 

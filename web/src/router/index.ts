@@ -69,9 +69,8 @@ const router = createRouter({
         },
         {
           path: 'chat',
-          name: 'chat',
-          component: () => import('../views/ChatView.vue'),
-          meta: { title: '对话任务' },
+          // 对话已合并到工作台：旧链接统一重定向，避免 404
+          redirect: '/',
         },
         {
           path: 'tasks',
