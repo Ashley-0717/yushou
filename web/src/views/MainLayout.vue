@@ -1,29 +1,49 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { toast } from '../composables/useToast'
 import { useUser } from '../composables/useUser'
 import UserAvatar from '../components/UserAvatar.vue'
 import { api } from '../api/http'
+import { LOCALES, useI18n, type Locale } from '../composables/useI18n'
 
 const route = useRoute()
 const router = useRouter()
 const { user, userName, canManageUsers, loadMe } = useUser()
+const { t, locale, setLocale, syncLocaleFromServer } = useI18n()
 
-const mainMenus = [
-  { path: '/', ico: '🏠', label: '工作台' },
-  { path: '/tasks', ico: '📋', label: '任务中心' },
-]
+const mainMenus = computed(() => [
+  { path: '/', ico: '🏠', label: t('nav.home') },
+  { path: '/tasks', ico: '📋', label: t('nav.tasks') },
+])
 
-const sceneMenus = [
-  { path: '/meeting', ico: '📝', label: '会议纪要' },
-  { path: '/knowledge', ico: '📚', label: '知识库' },
-  { path: '/kb', ico: '🔍', label: '知识问答' },
-  { path: '/calendar', ico: '📅', label: '日程管理' },
-  { path: '/docs', ico: '📄', label: '文档处理' },
-]
+const sceneMenus = computed(() => [
+  { path: '/meeting', ico: '📝', label: t('nav.meeting') },
+  { path: '/knowledge', ico: '📚', label: t('nav.knowledge') },
+  { path: '/kb', ico: '🔍', label: t('nav.kb') },
+  { path: '/calendar', ico: '📅', label: t('nav.calendar') },
+  { path: '/docs', ico: '📄', label: t('nav.docs') },
+])
 
-const pageTitle = computed(() => (route.meta.title as string) || '工作台')
+const pageTitle = computed(() => {
+  const key = route.meta.titleKey as string | undefined
+  return key ? t(key) : (route.meta.title as string) || t('nav.home')
+})
+
+watch(
+  [pageTitle, locale],
+  () => {
+    document.title = `${pageTitle.value} · ${t('app.name')}`
+  },
+  { immediate: true },
+)
+
+/** 顶栏语言切换：立即生效并静默同步到 5.7 个人偏好（仅传 language） */
+async function switchLocale(next: Locale) {
+  if (next === locale.value) return
+  const synced = await setLocale(next, { syncRemote: true })
+  toast(t(synced ? 'profile.langSwitched' : 'profile.langSaveFailed'))
+}
 
 const notifOpen = ref(false)
 const notifications = ref<any[]>([])
@@ -46,6 +66,7 @@ function goProfile() {
 async function initUser() {
   try {
     await loadMe(true)
+    await syncLocaleFromServer()
   } catch {
     if (!localStorage.getItem('yushou_token')) {
       router.replace('/login')
@@ -58,10 +79,10 @@ async function loadNotifications() {
   try {
     const d = await api.get('/messages', { pageSize: 20 })
     notifications.value = (d?.list || []).map((n: any) => ({
-      tag: n.messageType || '通知',
+      tag: n.messageType || t('shell.fallbackNotif'),
       tagClass: n.readStatus === 'UNREAD' ? 'tag-orange' : 'tag-gray',
-      title: n.title || n.content || '通知',
-      meta: `${n.bizType || '系统'} · ${n.createdAt || ''}`,
+      title: n.title || n.content || t('shell.fallbackNotif'),
+      meta: `${n.bizType || t('shell.system')} · ${n.createdAt || ''}`,
     }))
   } catch {
     notifications.value = []
@@ -72,7 +93,7 @@ async function loadNotifications() {
 async function markAllRead() {
   try {
     const d = await api.put('/messages/read_flags', { readStatus: 'READ', markAll: true }, true)
-    toast(`已标记已读 ${d?.updatedCount ?? 0} 条`)
+    toast(t('shell.markedRead', { count: d?.updatedCount ?? 0 }))
     await loadNotifications()
   } catch {
     /* 拦截器已提示 */
@@ -102,8 +123,8 @@ onBeforeUnmount(() => document.removeEventListener('click', closePanels))
       <div class="logo">
         <div class="logo-icon">御</div>
         <div>
-          <div class="logo-name">御助手</div>
-          <div class="logo-sub">智能办公协同平台</div>
+          <div class="logo-name">{{ t('app.name') }}</div>
+          <div class="logo-sub">{{ t('app.subtitle') }}</div>
         </div>
       </div>
       <nav class="nav">
@@ -116,7 +137,7 @@ onBeforeUnmount(() => document.removeEventListener('click', closePanels))
         >
           <span class="ico">{{ m.ico }}</span>{{ m.label }}
         </div>
-        <div class="nav-group">办公场景</div>
+        <div class="nav-group">{{ t('nav.sceneGroup') }}</div>
         <div
           v-for="m in sceneMenus"
           :key="m.path"
@@ -127,21 +148,21 @@ onBeforeUnmount(() => document.removeEventListener('click', closePanels))
           <span class="ico">{{ m.ico }}</span>{{ m.label }}
         </div>
         <template v-if="canManageUsers">
-          <div class="nav-group">管理后台</div>
+          <div class="nav-group">{{ t('nav.adminGroup') }}</div>
           <div
             class="nav-item"
             :class="{ active: isActive('/admin/users') }"
             @click="go('/admin/users')"
           >
-            <span class="ico">👥</span>成员开通
+            <span class="ico">👥</span>{{ t('nav.adminUsers') }}
           </div>
         </template>
       </nav>
-      <div class="user-card user-card-link" :class="{ active: isActive('/profile') }" title="进入用户中心" @click="goProfile">
+      <div class="user-card user-card-link" :class="{ active: isActive('/profile') }" :title="t('nav.profile')" @click="goProfile">
         <UserAvatar :name="userName" :url="user?.avatarUrl" :size="34" />
         <div style="min-width: 0">
-          <div class="user-name">{{ userName || '未登录' }}</div>
-          <div class="user-role">用户中心 ›</div>
+          <div class="user-name">{{ userName || t('shell.notLoggedIn') }}</div>
+          <div class="user-role">{{ t('shell.userCenterLink') }}</div>
         </div>
       </div>
     </aside>
@@ -151,20 +172,34 @@ onBeforeUnmount(() => document.removeEventListener('click', closePanels))
       <header class="topbar">
         <h1>{{ pageTitle }}</h1>
         <div class="spacer"></div>
-        <button class="icon-btn" title="消息通知" @click.stop="toggleNotif">
+        <div class="lang-switch" role="group" :aria-label="t('common.switchLanguage')" :title="t('common.switchLanguage')">
+          <span class="lang-ico" aria-hidden="true">🌐</span>
+          <button
+            v-for="l in LOCALES"
+            :key="l.value"
+            type="button"
+            class="lang-opt"
+            :class="{ active: locale === l.value }"
+            :aria-pressed="locale === l.value"
+            @click.stop="switchLocale(l.value)"
+          >
+            {{ l.short }}
+          </button>
+        </div>
+        <button class="icon-btn" :title="t('shell.notifications')" @click.stop="toggleNotif">
           🔔<span class="badge-dot"></span>
         </button>
-        <button class="topbar-avatar-btn" title="用户中心" @click.stop="goProfile">
+        <button class="topbar-avatar-btn" :title="t('nav.profile')" @click.stop="goProfile">
           <UserAvatar :name="userName" :url="user?.avatarUrl" :size="32" />
         </button>
 
         <div v-if="notifOpen" class="notif-panel" @click.stop>
           <div class="notif-head">
-            消息通知
-            <span class="more" style="cursor: pointer" @click.stop="markAllRead">全部标为已读 →</span>
+            {{ t('shell.notifications') }}
+            <span class="more" style="cursor: pointer" @click.stop="markAllRead">{{ t('shell.markAllRead') }}</span>
           </div>
           <div class="notif-list">
-            <div v-if="!notifications.length" class="empty-hint" style="padding: 20px 16px">暂无消息通知</div>
+            <div v-if="!notifications.length" class="empty-hint" style="padding: 20px 16px">{{ t('shell.noNotifications') }}</div>
             <div v-for="(n, i) in notifications" :key="i" class="todo-item" style="padding: 10px 16px">
               <span class="tag" :class="n.tagClass">{{ n.tag }}</span>
               <div>

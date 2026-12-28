@@ -617,7 +617,7 @@ onMounted(() => {
     <div class="card card-pad" style="margin-bottom: 16px">
       <div class="docs-upload-row">
         <div class="upload-zone docs-upload-zone" :class="{ 'is-disabled': uploading }" @click="!uploading && fileInput?.click()">
-          <span style="font-size: 18px">📤</span> {{ uploading ? '上传中…' : '点击上传文档开始处理' }}
+          <span style="font-size:calc(18px * var(--fs, 1))">📤</span> {{ uploading ? '上传中…' : '点击上传文档开始处理' }}
         </div>
         <input ref="fileInput" type="file" style="display: none" @change="onFileChange" />
         <div class="docs-upload-options">
@@ -942,7 +942,7 @@ onMounted(() => {
   text-align: left;
 }
 .docs-opt label {
-  font-size: 11.5px;
+  font-size:calc(11.5px * var(--fs, 1));
   color: var(--text-3);
 }
 .docs-opt select,
@@ -952,7 +952,7 @@ onMounted(() => {
   border: 1px solid var(--border);
   border-radius: 8px;
   padding: 0 8px;
-  font-size: 12.5px;
+  font-size:calc(12.5px * var(--fs, 1));
   background: #fff;
   outline: none;
 }
@@ -968,7 +968,7 @@ onMounted(() => {
 }
 .docs-upload-hint {
   margin-top: 10px;
-  font-size: 11.5px;
+  font-size:calc(11.5px * var(--fs, 1));
   color: var(--text-3);
   text-align: left;
 }
@@ -990,7 +990,7 @@ onMounted(() => {
   justify-content: space-between;
   padding: 12px 14px;
   border-bottom: 1px solid var(--border);
-  font-size: 13px;
+  font-size:calc(13px * var(--fs, 1));
   font-weight: 600;
 }
 .docs-pager {
@@ -1002,11 +1002,11 @@ onMounted(() => {
   flex-wrap: wrap;
 }
 .docs-sub {
-  font-size: 11.5px;
+  font-size:calc(11.5px * var(--fs, 1));
   color: var(--text-3);
 }
 .docs-id {
-  font-size: 11px;
+  font-size:calc(11px * var(--fs, 1));
   color: var(--text-3);
   font-family: monospace;
   word-break: break-all;
@@ -1034,7 +1034,7 @@ onMounted(() => {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 10px 16px;
-  font-size: 12.5px;
+  font-size:calc(12.5px * var(--fs, 1));
   background: #fafbfc;
   border: 1px solid var(--border);
   border-radius: 8px;
@@ -1048,14 +1048,14 @@ onMounted(() => {
 }
 .docs-meta-label {
   display: block;
-  font-size: 11.5px;
+  font-size:calc(11.5px * var(--fs, 1));
   color: var(--text-3);
   margin-bottom: 3px;
 }
 .docs-warn {
-  font-size: 12.5px;
+  font-size:calc(12.5px * var(--fs, 1));
   color: var(--text-2);
-  line-height: 1.8;
+  line-height:calc(1.8 * var(--lh, 1));
   background: var(--red-bg);
   border: 1px solid #fee2e2;
   border-radius: 8px;
@@ -1073,7 +1073,7 @@ onMounted(() => {
   display: flex;
   gap: 14px;
   flex-wrap: wrap;
-  font-size: 11.5px;
+  font-size:calc(11.5px * var(--fs, 1));
   color: var(--text-2);
   background: #fafbfc;
   border: 1px solid var(--border);
@@ -1103,14 +1103,14 @@ onMounted(() => {
   margin-bottom: 4px;
 }
 .docs-block-text {
-  font-size: 13px;
-  line-height: 1.7;
+  font-size:calc(13px * var(--fs, 1));
+  line-height:calc(1.7 * var(--lh, 1));
   white-space: pre-wrap;
   word-break: break-word;
   color: var(--text);
 }
 .docs-table-block {
-  font-size: 12px;
+  font-size:calc(12px * var(--fs, 1));
 }
 .docs-table-block td {
   padding: 6px 8px;
@@ -1134,9 +1134,9 @@ onMounted(() => {
   overflow: auto;
 }
 .kb-warn {
-  font-size: 12.5px;
+  font-size:calc(12.5px * var(--fs, 1));
   color: var(--text-2);
-  line-height: 1.8;
+  line-height:calc(1.8 * var(--lh, 1));
   background: var(--orange-bg);
   border: 1px solid #fde68a;
   border-radius: 8px;

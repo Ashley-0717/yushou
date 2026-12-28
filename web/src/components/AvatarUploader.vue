@@ -1,22 +1,24 @@
 <script setup lang="ts">
 import { ref } from 'vue'
-import UserAvatar from './UserAvatar.vue'
 import { toast } from '../composables/useToast'
+import { useI18n } from '../composables/useI18n'
 
 const props = withDefaults(
   defineProps<{
-    name?: string
-    url?: string
+    /** 是否已有头像（决定按钮显示「更换头像」或「上传头像」） */
+    hasAvatar?: boolean
     uploading?: boolean
     canClear?: boolean
   }>(),
-  { name: '', url: '', uploading: false, canClear: false },
+  { hasAvatar: false, uploading: false, canClear: false },
 )
 
 const emit = defineEmits<{
   (e: 'cropped', blob: Blob, previewUrl: string): void
   (e: 'clear'): void
 }>()
+
+const { t } = useI18n()
 
 const fileInputRef = ref<HTMLInputElement | null>(null)
 const fileInputKey = ref(0)
@@ -35,11 +37,11 @@ async function onFile(ev: Event) {
   fileInputKey.value += 1
   if (!file) return
   if (!ALLOWED.includes(file.type)) {
-    toast('头像仅支持 PNG / JPG / WebP 图片')
+    toast(t('profile.avatarTypeErr'))
     return
   }
   if (file.size > MAX_BYTES) {
-    toast('头像不能超过 2MB')
+    toast(t('profile.avatarSizeErr'))
     return
   }
   try {
@@ -48,7 +50,7 @@ async function onFile(ev: Event) {
       const img = await loadImage(objUrl)
       const blob = await centerCropToSquare(img, 512)
       if (!blob) {
-        toast('图片处理失败，请更换图片重试')
+        toast(t('profile.avatarProcessErr'))
         return
       }
       const previewUrl = URL.createObjectURL(blob)
@@ -57,7 +59,7 @@ async function onFile(ev: Event) {
       URL.revokeObjectURL(objUrl)
     }
   } catch {
-    toast('图片读取失败，请更换图片重试')
+    toast(t('profile.avatarReadErr'))
   }
 }
 
@@ -95,26 +97,25 @@ function centerCropToSquare(img: HTMLImageElement, size: number): Promise<Blob |
 </script>
 
 <template>
+  <!-- 头像本身已在页面顶部展示，此处只保留操作与说明，不再重复显示头像 -->
   <div class="avatar-uploader">
-    <UserAvatar :name="name" :url="url" :size="96" />
-    <div class="au-main">
-      <div class="au-actions">
-        <button type="button" class="btn btn-ghost btn-sm" :disabled="uploading" @click="pickFile">
-          {{ uploading ? '上传中…' : url ? '更换头像' : '上传头像' }}
-        </button>
-        <button v-if="canClear" type="button" class="btn btn-ghost btn-sm" :disabled="uploading" @click="emit('clear')">
-          清除头像
-        </button>
-        <input
-          :key="fileInputKey"
-          ref="fileInputRef"
-          type="file"
-          accept="image/png,image/jpeg,image/webp"
-          style="display: none"
-          @change="onFile"
-        />
-      </div>
-      <div class="au-hint">支持 PNG / JPG / WebP，不超过 2MB；将自动裁剪为 512×512 正方形</div>
+    <div class="au-actions">
+      <button type="button" class="btn btn-primary btn-sm" :disabled="uploading" @click="pickFile">
+        <span class="au-btn-ico" aria-hidden="true">⬆</span>
+        {{ uploading ? t('profile.uploading') : hasAvatar ? t('profile.changeAvatar') : t('profile.uploadAvatar') }}
+      </button>
+      <button v-if="canClear" type="button" class="btn btn-ghost btn-sm au-clear" :disabled="uploading" @click="emit('clear')">
+        {{ t('profile.clearAvatar') }}
+      </button>
+      <input
+        :key="fileInputKey"
+        ref="fileInputRef"
+        type="file"
+        accept="image/png,image/jpeg,image/webp"
+        style="display: none"
+        @change="onFile"
+      />
     </div>
+    <div class="au-hint">{{ t('profile.avatarHint') }}</div>
   </div>
 </template>
