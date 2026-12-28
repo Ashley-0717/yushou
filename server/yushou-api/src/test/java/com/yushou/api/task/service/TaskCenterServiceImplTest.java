@@ -1512,22 +1512,21 @@ class TaskCenterServiceImplTest {
     }
 
     @Test
-    void transitionNonOwnerAdminCanOnlyCancel() {
+    void transitionNonOwnerManagerAllowedWithTaskManagePermission() {
         withUser(USER_ID, "300", "EXECUTIVE");
-        when(taskMapper.selectTaskById(TASK_ID, TENANT_ID)).thenReturn(task("RUNNING", 999L),
-                task("CANCELLED", 999L));
+        when(kbAccess.hasPermission(any(), eq("task:manage"))).thenReturn(true);
+        when(taskMapper.selectTaskById(TASK_ID, TENANT_ID)).thenReturn(task("RUNNING", 999L), task("PAUSED", 999L));
 
-        assertThat(biz(() -> service.transition("9001", new StatusTransitionRequest("PAUSED", null)), "A0302")
+        TaskTransitionResponse response = service.transition("9001", new StatusTransitionRequest("PAUSED", null));
+        assertThat(response.status()).isEqualTo("PAUSED");
+        verify(taskExecution).transitionTo(TASK_ID, TENANT_ID, "PAUSED", 30, "MAIN_STEP");
+
+        // 无 task:manage 权限的非发起人仍被拒绝（即便是管理者角色）
+        withUser(USER_ID, "300", "EXECUTIVE");
+        when(kbAccess.hasPermission(any(), eq("task:manage"))).thenReturn(false);
+        when(taskMapper.selectTaskById(TASK_ID, TENANT_ID)).thenReturn(task("RUNNING", 999L));
+        assertThat(biz(() -> service.transition("9001", new StatusTransitionRequest("CANCELLED", null)), "A0302")
                 .getMessage()).contains("not accessible");
-
-        when(taskMapper.selectTaskById(TASK_ID, TENANT_ID)).thenReturn(task("RUNNING", 999L),
-                task("CANCELLED", 999L));
-        TaskTransitionResponse response = service.transition("9001",
-                new StatusTransitionRequest("CANCELLED", "管理员取消"));
-        assertThat(response.status()).isEqualTo("CANCELLED");
-        verify(stepMapper).cancelOpenSteps(TASK_ID, TENANT_ID);
-        verify(audit).record(user, TENANT_ID, USER_ID_L, "TASK_STATUS_TRANSITION", "TASK", "9001",
-                "RUNNING->CANCELLED:管理员取消", TASK_ID);
     }
 
     @Test
@@ -1701,11 +1700,29 @@ class TaskCenterServiceImplTest {
         assertThat(biz(() -> service.takeover("9001", new TaskTakeoverRequest("x")), "A0302").getMessage())
                 .contains("not accessible");
         verify(audit).recordOutcome(user, TENANT_ID, USER_ID_L, "TASK_TAKEOVER", "TASK", "9001", "9001",
-                false, "A0302", "only task initiator can take over", TASK_ID, null, null);
+                false, "A0302", "no permission to take over task", TASK_ID, null, null);
 
         when(taskMapper.selectTaskById(TASK_ID, TENANT_ID)).thenReturn(task("RUNNING", null));
         assertThat(biz(() -> service.takeover("9001", new TaskTakeoverRequest("x")), "A0302").getMessage())
                 .contains("not accessible");
+    }
+
+    @Test
+    void takeoverAllowedForNonOwnerWithTaskManagePermission() {
+        withUser(USER_ID, "300", "EXECUTIVE");
+        when(kbAccess.hasPermission(any(), eq("task:manage"))).thenReturn(true);
+        Task saved = task("PAUSED", 999L);
+        saved.setTakenOverFlag(true);
+        saved.setTakenOverByName("林晓彤");
+        saved.setTakenOverAt(T0);
+        when(taskMapper.selectTaskById(TASK_ID, TENANT_ID)).thenReturn(task("RUNNING", 999L), saved);
+        when(kbAccess.resolveUserName(TENANT_ID, USER_ID_L)).thenReturn("林晓彤");
+
+        TaskTakeoverResponse response = service.takeover("9001", new TaskTakeoverRequest("管理员接管"));
+
+        assertThat(response.status()).isEqualTo("PAUSED");
+        verify(taskMapper).updateTakeover(TASK_ID, TENANT_ID, USER_ID_L, "林晓彤");
+        verify(audit).record(user, TENANT_ID, USER_ID_L, "TASK_TAKEOVER", "TASK", "9001", "管理员接管", TASK_ID);
     }
 
     @Test

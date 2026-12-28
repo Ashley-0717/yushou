@@ -84,9 +84,10 @@ public class TaskCenterServiceImpl implements TaskCenterService {
             "CREATED", "PLANNING", "RUNNING", "WAITING_CONFIRM", "PAUSED", "SUCCEEDED", "FAILED", "CANCELLED");
     private static final Set<String> TARGET_STATUSES = Set.of("PAUSED", "RUNNING", "CANCELLED", "PLANNING");
     private static final Set<String> TERMINAL_STATUSES = Set.of("SUCCEEDED", "FAILED", "CANCELLED");
-    private static final Set<String> ADMIN_ROLES = Set.of("PLATFORM_ADMIN", "EXECUTIVE");
     private static final Set<String> DEPT_VIEW_ROLES = Set.of("DEPT_MANAGER", "PLATFORM_ADMIN", "EXECUTIVE");
     private static final Set<String> ALL_VIEW_ROLES = Set.of("PLATFORM_ADMIN", "EXECUTIVE");
+    /** 管理任务权限码：取消、重试、接管任务（管理者/平台管理员可操作租户内全部任务，部门主管限本部门） */
+    private static final String PERM_TASK_MANAGE = "task:manage";
     private static final Set<String> ALLOWED_ATTACHMENT_EXT = Set.of(
             "doc", "docx", "pdf", "ppt", "pptx", "xls", "xlsx", "txt", "md",
             "png", "jpg", "jpeg", "webp", "m4a", "mp3", "wav");
@@ -455,14 +456,10 @@ public class TaskCenterServiceImpl implements TaskCenterService {
             throw new BizException(ErrorCode.PARAM_OUT_OF_RANGE, "reason must be at most 200 characters");
         }
 
-        boolean owner = task.getUserId() != null && task.getUserId() == userId;
-        boolean admin = hasAnyRole(user, ADMIN_ROLES);
-        if (!owner) {
-            if (!(admin && "CANCELLED".equals(target))) {
-                recordDenied(user, tenantId, userId, "TASK_STATUS_TRANSITION", String.valueOf(taskId),
-                        taskId, "no permission to change task status");
-                throw new BizException(ErrorCode.DATA_FORBIDDEN, "task is not accessible to current user: " + taskId);
-            }
+        if (!canManageTask(user, tenantId, userId, task)) {
+            recordDenied(user, tenantId, userId, "TASK_STATUS_TRANSITION", String.valueOf(taskId),
+                    taskId, "no permission to change task status");
+            throw new BizException(ErrorCode.DATA_FORBIDDEN, "task is not accessible to current user: " + taskId);
         }
 
         String current = task.getStatus();
@@ -525,9 +522,9 @@ public class TaskCenterServiceImpl implements TaskCenterService {
         if (task == null) {
             throw new BizException(ErrorCode.NOT_FOUND, "task not found: " + taskId);
         }
-        if (task.getUserId() == null || task.getUserId() != userId) {
+        if (!canManageTask(user, tenantId, userId, task)) {
             recordDenied(user, tenantId, userId, "TASK_TAKEOVER", String.valueOf(taskId),
-                    taskId, "only task initiator can take over");
+                    taskId, "no permission to take over task");
             throw new BizException(ErrorCode.DATA_FORBIDDEN, "task is not accessible to current user: " + taskId);
         }
         String reason = request == null ? "" : trimToEmpty(request.reason());
@@ -578,6 +575,17 @@ public class TaskCenterServiceImpl implements TaskCenterService {
             throw new BizException(ErrorCode.DATA_FORBIDDEN, "task is not accessible to current user: " + taskId);
         }
         return task;
+    }
+
+    /**
+     * 任务管理权限（取消/重试/接管/状态流转）：任务发起人本人，或持有 task:manage 且数据范围可达该任务
+     * （管理者/平台管理员覆盖租户内全部任务，部门主管限本部门，普通员工仅本人）。
+     */
+    private boolean canManageTask(UserPrincipal user, long tenantId, long userId, Task task) {
+        if (task.getUserId() != null && task.getUserId() == userId) {
+            return true;
+        }
+        return kbAccess.hasPermission(user, PERM_TASK_MANAGE) && canAccessTask(user, tenantId, userId, task);
     }
 
     private boolean canAccessTask(UserPrincipal user, long tenantId, long userId, Task task) {
