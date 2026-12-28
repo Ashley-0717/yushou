@@ -3,6 +3,7 @@ import { onMounted, ref } from 'vue'
 import { api } from '../api/http'
 import { toast } from '../composables/useToast'
 import { useReauth } from '../composables/useReauth'
+import { t } from '../i18n'
 
 interface Dept { deptId: string; name: string }
 interface Role { roleId?: string; code: string; name: string }
@@ -113,7 +114,7 @@ async function ensureToken(): Promise<string | null> {
   try {
     return await verify()
   } catch (e: any) {
-    toast(e?.message || '二次验证未完成')
+    toast(e?.message || t('reauth.incomplete'))
     return null
   }
 }
@@ -121,9 +122,9 @@ async function ensureToken(): Promise<string | null> {
 async function onVerify() {
   try {
     await verify()
-    toast('二次验证成功，令牌一次性使用（5 分钟内有效）')
+    toast(t('admin.verifySuccess'))
   } catch (e: any) {
-    toast(e?.message || '二次验证未完成')
+    toast(e?.message || t('reauth.incomplete'))
   }
 }
 
@@ -138,7 +139,7 @@ async function approve(req: ProvisionRequest) {
       true,
       { 'X-Reauth-Token': reauthToken },
     )
-    toast(`已批准开通：${created?.name || req.name}`)
+    toast(t('admin.approved', { name: created?.name || req.name }))
     await Promise.all([loadRequests(), loadUsers()])
   } catch {
     /* 拦截器已提示 */
@@ -151,11 +152,11 @@ async function approve(req: ProvisionRequest) {
 
 async function submit() {
   if (!form.value.name.trim() || !form.value.openId.trim()) {
-    toast('请填写姓名与真实飞书 openId')
+    toast(t('admin.nameOpenIdRequired'))
     return
   }
   if (!form.value.roleIds.length) {
-    toast('请至少选择一个角色（缺省为 EMPLOYEE）')
+    toast(t('admin.roleRequired'))
     return
   }
   const reauthToken = await ensureToken()
@@ -175,7 +176,7 @@ async function submit() {
       'X-Reauth-Token': reauthToken,
     })
     lastResult.value = created
-    toast(`成员已开通：${created?.name || form.value.name}`)
+    toast(t('admin.provisioned', { name: created?.name || form.value.name }))
     form.value.name = ''
     form.value.openId = ''
     form.value.unionId = ''
@@ -208,11 +209,11 @@ async function submitRoles() {
   const dlg = roleDialog.value
   if (!dlg) return
   if (!dlg.roleIds.length) {
-    toast('至少保留一个角色')
+    toast(t('admin.keepOneRole'))
     return
   }
   if (dlg.user.sessionVersion === undefined) {
-    toast('成员数据缺少会话版本，请刷新列表后重试')
+    toast(t('admin.missingSessionVersion'))
     return
   }
   const reauthToken = await ensureToken()
@@ -233,7 +234,7 @@ async function submitRoles() {
       target.roleCodes = codes
       if (res?.sessionVersion !== undefined) target.sessionVersion = res.sessionVersion
     }
-    toast(`已更新 ${dlg.user.name} 的角色；该成员旧登录会话已失效，需重新登录`)
+    toast(t('admin.rolesUpdated', { name: dlg.user.name }))
     roleDialog.value = null
   } catch {
     /* 拦截器已提示 */
@@ -253,17 +254,13 @@ onMounted(() => {
 <template>
   <div class="grid" style="gap: 18px">
     <div class="card card-pad">
-      <div class="card-title">成员开通与身份绑定</div>
-      <div class="empty-hint" style="margin-bottom: 14px; line-height: 1.7">
-        生产不开自动建档。<strong>首选「待开通申请」</strong>：让员工在登录页点击「飞书账号登录」授权一次，
-        平台自动暂存真实 <code>openId</code>，管理员核对后一键批准即可，<strong>无需翻日志抄 <code>openId</code></strong>。
-        手工开通仅用于员工无法完成扫码授权的兜底场景。缺省仅赋 <code>EMPLOYEE</code>（仅本人数据）。
-      </div>
+      <div class="card-title">{{ t('admin.title') }}</div>
+      <div class="empty-hint" style="margin-bottom: 14px; line-height: 1.7" v-html="t('admin.introHtml')"></div>
 
       <!-- 二次验证：弹窗飞书授权一次性换取，高危操作自动携带 X-Reauth-Token -->
       <div class="reauth-bar">
-        <span v-if="verified" class="tag tag-green">二次验证有效 · 剩余 {{ remainingText }}</span>
-        <span v-else class="tag tag-gray">未完成二次验证</span>
+        <span v-if="verified" class="tag tag-green">{{ t('admin.reauthValid', { time: remainingText }) }}</span>
+        <span v-else class="tag tag-gray">{{ t('admin.reauthNotDone') }}</span>
         <button
           type="button"
           class="btn btn-sm"
@@ -271,10 +268,10 @@ onMounted(() => {
           :disabled="verifying"
           @click="onVerify"
         >
-          {{ verifying ? '等待飞书授权…' : verified ? '重新验证' : '二次验证（飞书授权）' }}
+          {{ verifying ? t('reauth.waitingAuth') : verified ? t('admin.reverify') : t('admin.verifyBtn') }}
         </button>
         <span class="empty-hint" style="flex: 1; min-width: 220px; line-height: 1.6">
-          高危操作（批准开通 / 手工开通 / 调整角色）需先完成一次飞书授权；令牌一次性使用、5 分钟内有效，每次操作后自动失效。
+          {{ t('admin.reauthHint') }}
         </span>
       </div>
 
@@ -285,7 +282,7 @@ onMounted(() => {
           :class="activeTab === 'requests' ? 'btn-primary' : 'btn-ghost'"
           @click="activeTab = 'requests'; loadRequests()"
         >
-          待开通申请（{{ requests.length }}）
+          {{ t('admin.tabRequests', { count: requests.length }) }}
         </button>
         <button
           type="button"
@@ -293,7 +290,7 @@ onMounted(() => {
           :class="activeTab === 'manual' ? 'btn-primary' : 'btn-ghost'"
           @click="activeTab = 'manual'"
         >
-          手工开通
+          {{ t('admin.tabManual') }}
         </button>
         <button
           type="button"
@@ -301,43 +298,43 @@ onMounted(() => {
           :class="activeTab === 'directory' ? 'btn-primary' : 'btn-ghost'"
           @click="activeTab = 'directory'; loadUsers()"
         >
-          本租户成员目录
+          {{ t('admin.tabDirectory') }}
         </button>
       </div>
 
       <!-- 待开通申请：扫码认领 + 一键批准 -->
       <div v-if="activeTab === 'requests'">
         <div class="flex-row" style="justify-content: flex-end; margin-bottom: 12px">
-          <button class="btn btn-ghost btn-sm" @click="loadRequests">刷新申请</button>
+          <button class="btn btn-ghost btn-sm" @click="loadRequests">{{ t('admin.refreshRequests') }}</button>
         </div>
         <table v-if="requests.length" style="width: 100%; border-collapse: collapse; font-size:calc(13px * var(--fs, 1))">
           <thead>
             <tr style="text-align: left; color: var(--text-3); border-bottom: 1px solid var(--border)">
-              <th style="padding: 8px 6px">姓名</th>
-              <th style="padding: 8px 6px">飞书 openId（摘要）</th>
-              <th style="padding: 8px 6px">邮箱</th>
-              <th style="padding: 8px 6px">扫码次数</th>
-              <th style="padding: 8px 6px">最近申请</th>
-              <th style="padding: 8px 6px">操作</th>
+              <th style="padding: 8px 6px">{{ t('admin.thName') }}</th>
+              <th style="padding: 8px 6px">{{ t('admin.thOpenId') }}</th>
+              <th style="padding: 8px 6px">{{ t('admin.thEmail') }}</th>
+              <th style="padding: 8px 6px">{{ t('admin.thScanCount') }}</th>
+              <th style="padding: 8px 6px">{{ t('admin.thLastRequest') }}</th>
+              <th style="padding: 8px 6px">{{ t('admin.thActions') }}</th>
             </tr>
           </thead>
           <tbody>
             <tr v-for="r in requests" :key="r.requestId" style="border-bottom: 1px solid #f3f4f6">
-              <td style="padding: 9px 6px">{{ r.name || '（飞书未返回姓名）' }}</td>
+              <td style="padding: 9px 6px">{{ r.name || t('admin.nameMissing') }}</td>
               <td style="padding: 9px 6px; font-family: monospace">{{ r.openIdMasked }}</td>
               <td style="padding: 9px 6px">{{ r.emailMasked || '—' }}</td>
               <td style="padding: 9px 6px">{{ r.requestCount }}</td>
               <td style="padding: 9px 6px">{{ r.requestedAt }}</td>
               <td style="padding: 9px 6px">
                 <button class="btn btn-primary btn-sm" :disabled="!!approving || verifying" @click="approve(r)">
-                  {{ approving === r.requestId ? '批准中…' : '批准开通' }}
+                  {{ approving === r.requestId ? t('admin.approving') : t('admin.approveBtn') }}
                 </button>
               </td>
             </tr>
           </tbody>
         </table>
         <div v-else class="empty-hint" style="line-height: 1.7">
-          暂无待开通申请。请让员工先在登录页点击「飞书账号登录」完成一次授权，申请会在 24 小时内自动出现在这里。
+          {{ t('admin.emptyRequests') }}
         </div>
       </div>
 
@@ -345,34 +342,34 @@ onMounted(() => {
       <div v-else-if="activeTab === 'manual'">
         <div class="form-row">
           <div class="form-item">
-            <label>姓名 *</label>
-            <input v-model="form.name" placeholder="与飞书显示名一致，如：李艳雪" />
+            <label>{{ t('admin.thName') }} *</label>
+            <input v-model="form.name" :placeholder="t('admin.namePh')" />
           </div>
           <div class="form-item">
-            <label>飞书 openId *</label>
-            <input v-model="form.openId" placeholder="ou_ 开头的真实 open_id" />
+            <label>{{ t('admin.openIdLabel') }} *</label>
+            <input v-model="form.openId" :placeholder="t('admin.openIdPh')" />
           </div>
         </div>
         <div class="form-row">
           <div class="form-item">
-            <label>unionId（选填）</label>
-            <input v-model="form.unionId" placeholder="留空则不参与唯一约束" />
+            <label>{{ t('admin.unionIdLabel') }}</label>
+            <input v-model="form.unionId" :placeholder="t('admin.unionIdPh')" />
           </div>
           <div class="form-item">
-            <label>邮箱（选填）</label>
-            <input v-model="form.email" placeholder="用于后续邮箱回绑" />
+            <label>{{ t('admin.emailLabel') }}</label>
+            <input v-model="form.email" :placeholder="t('admin.emailPh')" />
           </div>
           <div class="form-item">
-            <label>部门（选填）</label>
+            <label>{{ t('admin.deptLabel') }}</label>
             <select v-model="form.deptId">
-              <option value="">不指定部门</option>
+              <option value="">{{ t('admin.noDept') }}</option>
               <option v-for="d in departments" :key="d.deptId" :value="d.deptId">{{ d.name }}</option>
             </select>
           </div>
         </div>
         <div class="form-row">
           <div class="form-item">
-            <label>角色（缺省仅 EMPLOYEE）</label>
+            <label>{{ t('admin.roleLabel') }}</label>
             <div class="role-grid">
               <label v-for="r in roles" :key="r.code" class="role-option">
                 <input
@@ -384,16 +381,16 @@ onMounted(() => {
                 />
                 {{ r.name || r.code }}
               </label>
-              <span v-if="!roles.length" class="empty-hint">未加载到角色目录，请刷新后重试</span>
+              <span v-if="!roles.length" class="empty-hint">{{ t('admin.rolesNotLoaded') }}</span>
             </div>
           </div>
         </div>
         <div style="display: flex; align-items: center; gap: 12px">
           <button class="btn btn-primary" :disabled="submitting || verifying" @click="submit">
-            {{ submitting ? '开通中…' : '开通并绑定飞书身份' }}
+            {{ submitting ? t('admin.submitting') : t('admin.submitBtn') }}
           </button>
           <span v-if="lastResult" class="tag tag-green">
-            已开通：{{ lastResult.userId }} · {{ (lastResult.roleCodes || []).join(', ') }}
+            {{ t('admin.provisionedTag', { userId: lastResult.userId, roles: (lastResult.roleCodes || []).join(', ') }) }}
           </span>
         </div>
       </div>
@@ -401,18 +398,18 @@ onMounted(() => {
       <!-- 本租户成员目录 -->
       <div v-else>
         <div class="flex-row" style="justify-content: space-between; align-items: center; margin-bottom: 12px">
-          <div class="card-title" style="margin: 0">本租户成员目录</div>
-          <button class="btn btn-ghost btn-sm" @click="loadUsers">刷新</button>
+          <div class="card-title" style="margin: 0">{{ t('admin.tabDirectory') }}</div>
+          <button class="btn btn-ghost btn-sm" @click="loadUsers">{{ t('admin.refresh') }}</button>
         </div>
         <table v-if="users.length" style="width: 100%; border-collapse: collapse; font-size:calc(13px * var(--fs, 1))">
           <thead>
             <tr style="text-align: left; color: var(--text-3); border-bottom: 1px solid var(--border)">
-              <th style="padding: 8px 6px">姓名</th>
+              <th style="padding: 8px 6px">{{ t('admin.thName') }}</th>
               <th style="padding: 8px 6px">userId</th>
-              <th style="padding: 8px 6px">部门</th>
-              <th style="padding: 8px 6px">角色</th>
-              <th style="padding: 8px 6px">状态</th>
-              <th style="padding: 8px 6px">操作</th>
+              <th style="padding: 8px 6px">{{ t('admin.thDept') }}</th>
+              <th style="padding: 8px 6px">{{ t('admin.thRoles') }}</th>
+              <th style="padding: 8px 6px">{{ t('admin.thStatus') }}</th>
+              <th style="padding: 8px 6px">{{ t('admin.thActions') }}</th>
             </tr>
           </thead>
           <tbody>
@@ -427,23 +424,20 @@ onMounted(() => {
                 <span class="tag" :class="u.status === 'ACTIVE' ? 'tag-green' : 'tag-gray'">{{ u.status }}</span>
               </td>
               <td style="padding: 9px 6px">
-                <button class="btn btn-ghost btn-sm" :disabled="verifying" @click="openRoleDialog(u)">调整角色</button>
+                <button class="btn btn-ghost btn-sm" :disabled="verifying" @click="openRoleDialog(u)">{{ t('admin.adjustRole') }}</button>
               </td>
             </tr>
           </tbody>
         </table>
-        <div v-else class="empty-hint">暂无成员数据或无读取权限</div>
+        <div v-else class="empty-hint">{{ t('admin.emptyUsers') }}</div>
       </div>
     </div>
 
     <!-- 调整角色弹窗：PUT /api/admin/users/{userId}/roles（⚠二次验证 + 幂等 + sessionVersion 乐观锁） -->
     <div v-if="roleDialog" class="modal-mask" @click.self="roleDialog = null">
       <div class="card card-pad modal-card">
-        <div class="card-title" style="margin-bottom: 6px">调整角色 · {{ roleDialog.user.name }}</div>
-        <div class="empty-hint" style="margin-bottom: 14px; line-height: 1.7">
-          userId：<code>{{ roleDialog.user.userId }}</code>　当前会话版本：<code>{{ roleDialog.user.sessionVersion ?? '—' }}</code><br />
-          保存后将<strong>全量覆盖</strong>该成员角色并递增会话版本，<strong>其现有登录会话立即失效，需要重新登录</strong>。
-        </div>
+        <div class="card-title" style="margin-bottom: 6px">{{ t('admin.adjustRole') }} · {{ roleDialog.user.name }}</div>
+        <div class="empty-hint" style="margin-bottom: 14px; line-height: 1.7" v-html="t('admin.roleDialogHintHtml', { userId: roleDialog.user.userId, version: roleDialog.user.sessionVersion ?? '—' })"></div>
         <div class="role-grid" style="margin-bottom: 18px">
           <label v-for="r in roles" :key="r.code" class="role-option">
             <input
@@ -453,14 +447,14 @@ onMounted(() => {
               style="width: auto; height: auto"
               @change="toggleDialogRole(roleIdOf(r))"
             />
-            {{ r.name || r.code }} <span class="empty-hint">（{{ r.code }}）</span>
+            {{ r.name || r.code }} <span class="empty-hint">{{ t('admin.roleCodeWrap', { code: r.code }) }}</span>
           </label>
-          <span v-if="!roles.length" class="empty-hint">未加载到角色目录，请刷新后重试</span>
+          <span v-if="!roles.length" class="empty-hint">{{ t('admin.rolesNotLoaded') }}</span>
         </div>
         <div style="display: flex; gap: 10px; justify-content: flex-end">
-          <button class="btn btn-ghost" :disabled="roleDialog.saving" @click="roleDialog = null">取消</button>
+          <button class="btn btn-ghost" :disabled="roleDialog.saving" @click="roleDialog = null">{{ t('common.cancel') }}</button>
           <button class="btn btn-primary" :disabled="roleDialog.saving || verifying" @click="submitRoles">
-            {{ roleDialog.saving ? '保存中…' : '保存并生效' }}
+            {{ roleDialog.saving ? t('common.saving') : t('admin.saveRoles') }}
           </button>
         </div>
       </div>

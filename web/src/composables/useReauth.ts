@@ -1,6 +1,7 @@
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { api } from '../api/http'
 import { clearReauth, currentReauthToken, reauthState, setReauthToken } from '../api/reauth'
+import { t } from '../i18n'
 
 interface AuthorizeResponse {
   authorizeUrl?: string | null
@@ -59,7 +60,7 @@ export function useReauth() {
         return reauthState.token
       }
       if (!res?.authorizeUrl) {
-        throw new Error('服务端未返回二次验证授权地址')
+        throw new Error(t('reauth.authorizeUrlMissing'))
       }
       return await openReauthPopup(res.authorizeUrl, res.expiresIn || 300)
     } finally {
@@ -71,7 +72,7 @@ export function useReauth() {
     return new Promise<string>((resolve, reject) => {
       const popup = window.open(url, 'yushou_reauth', 'width=560,height=680')
       if (!popup) {
-        reject(new Error('浏览器拦截了验证弹窗，请允许本站弹窗后再试'))
+        reject(new Error(t('reauth.popupBlocked')))
         return
       }
       let settled = false
@@ -95,12 +96,12 @@ export function useReauth() {
           }
           finish(() => resolve(reauthState.token))
         } else {
-          finish(() => reject(new Error(`二次验证失败：${data.error || '二次验证未通过'}`)))
+          finish(() => reject(new Error(t('reauth.failedWith', { reason: data.error || t('reauth.notPassed') }))))
         }
       }
       const closedTicker = window.setInterval(() => {
         if (popup.closed) {
-          finish(() => reject(new Error('已取消二次验证')))
+          finish(() => reject(new Error(t('reauth.cancelled'))))
         }
       }, 600)
       window.addEventListener('message', onMessage)

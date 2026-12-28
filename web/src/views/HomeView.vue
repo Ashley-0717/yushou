@@ -34,7 +34,7 @@ const chatMessages = ref<{ role: 'user' | 'assistant'; content: string; time: st
 const streaming = ref(false)
 const modelLabel = ref('Qwen')
 const chatScrollEl = ref<HTMLElement | null>(null)
-const avatarChar = computed(() => (rawName.value || '我').slice(0, 1))
+const avatarChar = computed(() => (rawName.value || t('home.me')).slice(0, 1))
 
 const stats = ref([
   { ico: '📅', bg: 'var(--primary-light)', num: '0', labelKey: 'home.statSchedules' },
@@ -224,7 +224,7 @@ async function sendChat() {
       },
       onDone: meta => {
         if (meta.model) {
-          modelLabel.value = `Qwen · ${meta.model}${meta.fallback ? '（降级）' : ''}`
+          modelLabel.value = `Qwen · ${meta.model}${meta.fallback ? t('home.modelFallback') : ''}`
         }
       },
     })

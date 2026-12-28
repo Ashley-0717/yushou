@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { pad2 } from '../../utils/date'
+import { t } from '../../i18n'
 
 const props = defineProps<{
   year: number
@@ -13,7 +14,7 @@ const emit = defineEmits<{
   (e: 'select-date', date: string): void
 }>()
 
-const weekNames = ['一', '二', '三', '四', '五', '六', '日']
+const weekNames = ['year.w1', 'year.w2', 'year.w3', 'year.w4', 'year.w5', 'year.w6', 'year.w7']
 
 interface YearCell {
   iso: string
@@ -49,7 +50,7 @@ function countOf(iso: string): number {
 }
 
 function titleOf(iso: string, count: number): string {
-  return count ? `${iso}：${count} 项日程` : iso
+  return count ? t('year.titleOf', { iso, count }) : iso
 }
 </script>
 
@@ -58,14 +59,14 @@ function titleOf(iso: string, count: number): string {
     <div class="year-grid">
       <div v-for="m in months" :key="m.key" class="ym-card">
         <div class="ym-head">
-          <button type="button" class="ym-title" :title="`查看 ${year} 年 ${m.month} 月`" @click="emit('select-date', `${year}-${m.key}-01`)">
-            {{ m.month }} 月
+          <button type="button" class="ym-title" :title="t('year.viewMonthTitle', { year, month: m.month })" @click="emit('select-date', `${year}-${m.key}-01`)">
+            {{ t(`year.m${m.month}`) }}
           </button>
-          <span v-if="m.count" class="ym-count">{{ m.count }} 项</span>
+          <span v-if="m.count" class="ym-count">{{ t('year.itemsCount', { count: m.count }) }}</span>
           <span v-else class="ym-count ym-count-zero">—</span>
         </div>
         <div class="ym-weeks">
-          <span v-for="w in weekNames" :key="w">{{ w }}</span>
+          <span v-for="w in weekNames" :key="w">{{ t(w) }}</span>
         </div>
         <div class="ym-days">
           <template v-for="(c, i) in m.cells" :key="i">
