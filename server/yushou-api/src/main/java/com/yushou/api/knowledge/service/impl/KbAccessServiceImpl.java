@@ -25,13 +25,14 @@ import java.util.Set;
  * 第七章知识库权限判定：
  *  - 功能权限（RBAC 权限码 kb:read / kb:manage）来自 role.permission_codes；
  *  - 数据权限（ACL）来自 knowledge_base_acl：ALL / DEPT / ROLE / USER，知识库 owner 始终可见可管理；
- *  - 管理操作（7.2/7.4/7.7/7.8/7.9）需 kb:manage 或 owner；删除（7.5）需 kb:manage 且为 owner/admin。
+ *  - 管理操作（7.2/7.4/7.7/7.8/7.9）需 kb:manage 或 owner；
+ *  - 删除（7.5）允许创建人本人、知识库管理员（KB_ADMIN / kb:manage）、管理者（EXECUTIVE）与平台管理员（PLATFORM_ADMIN）。
  */
 @Service
 public class KbAccessServiceImpl implements KbAccessService {
 
-    /** 7.5 中的 admin：租户管理者（EXECUTIVE）与平台管理员 */
-    private static final Set<String> TENANT_ADMIN_ROLES = Set.of("EXECUTIVE", "PLATFORM_ADMIN");
+    /** 7.5 可直接删除知识库的管理角色：知识库管理员、管理者、平台管理员 */
+    private static final Set<String> KB_DELETE_ROLES = Set.of("KB_ADMIN", "EXECUTIVE", "PLATFORM_ADMIN");
 
     private final RoleMapper roleMapper;
     private final KnowledgeBaseMapper kbMapper;
@@ -148,16 +149,22 @@ public class KbAccessServiceImpl implements KbAccessService {
         throw new BizException(ErrorCode.FORBIDDEN, "missing permission: " + PERM_MANAGE);
     }
 
-    /** 删除权限校验：kb:manage + owner/admin */
+    /** 删除权限校验：创建人本人、知识库管理员（KB_ADMIN / kb:manage）、管理者（EXECUTIVE）、平台管理员（PLATFORM_ADMIN） */
     @Override
     public void requireDelete(KnowledgeBase kb, UserPrincipal user) {
-        requirePermission(user, PERM_MANAGE);
         long userId = KbIds.parseId(user.userId(), "userId");
         boolean owner = kb.getOwnerId() != null && kb.getOwnerId() == userId;
-        boolean admin = user.roles().stream().anyMatch(TENANT_ADMIN_ROLES::contains);
-        if (!owner && !admin) {
-            throw new BizException(ErrorCode.DATA_FORBIDDEN, "only owner or admin can delete knowledge base");
+        if (owner) {
+            return;
         }
+        if (hasPermission(user, PERM_MANAGE)) {
+            return;
+        }
+        if (user.roles().stream().anyMatch(KB_DELETE_ROLES::contains)) {
+            return;
+        }
+        throw new BizException(ErrorCode.DATA_FORBIDDEN,
+                "only owner, knowledge base admin, executive or platform admin can delete knowledge base");
     }
 
     @Override
