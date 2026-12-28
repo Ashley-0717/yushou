@@ -21,6 +21,8 @@ import com.yushou.mapper.AppUserMapper;
 import com.yushou.mapper.ConfirmationCommandMapper;
 import com.yushou.mapper.FileObjectMapper;
 import com.yushou.mapper.UserIdentityMapper;
+import com.yushou.mapper.condition.AttendeeLookupCondition;
+import com.yushou.mapper.condition.DirectorySearchCondition;
 import com.yushou.model.entity.AppUser;
 import com.yushou.model.entity.Confirmation;
 import com.yushou.model.entity.FileObject;
@@ -41,6 +43,7 @@ import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -57,6 +60,11 @@ import java.util.Set;
 public class B3PortAdapters {
 
     private static final Logger log = LoggerFactory.getLogger(B3PortAdapters.class);
+
+    /** 11.1 参与人 token 解析单次上限（与 MAX_DRAFT_ATTENDEES 一致） */
+    private static final int MAX_RESOLVE_TOKENS = 50;
+    /** 参与人选择器单次返回上限 */
+    private static final int MAX_DIRECTORY_SEARCH_LIMIT = 50;
 
     // ===================== B1 用户目录 =====================
 
@@ -96,6 +104,144 @@ public class B3PortAdapters {
                     }
                 }
                 return result;
+            }
+
+            @Override
+            public List<UserMatch> resolveByTokens(String tenantId, Collection<String> tokens) {
+                if (tokens == null || tokens.isEmpty()) {
+                    return List.of();
+                }
+                Long tenant = parseLongOrNull(tenantId);
+                if (tenant == null) {
+                    return List.of();
+                }
+                LinkedHashSet<String> ordered = new LinkedHashSet<>();
+                for (String raw : tokens) {
+                    if (raw == null) {
+                        continue;
+                    }
+                    String token = raw.trim();
+                    if (token.isEmpty() || token.length() > 64) {
+                        continue;
+                    }
+                    ordered.add(token);
+                    if (ordered.size() >= MAX_RESOLVE_TOKENS) {
+                        break;
+                    }
+                }
+                if (ordered.isEmpty()) {
+                    return List.of();
+                }
+                Set<Long> userIds = new LinkedHashSet<>();
+                List<String> emailsLower = new ArrayList<>();
+                List<String> namesLower = new ArrayList<>();
+                for (String token : ordered) {
+                    if (isDigits(token)) {
+                        Long id = parseLongOrNull(token);
+                        if (id != null) {
+                            userIds.add(id);
+                        }
+                    } else if (token.indexOf('@') >= 0) {
+                        emailsLower.add(token.toLowerCase(Locale.ROOT));
+                    } else {
+                        namesLower.add(token.toLowerCase(Locale.ROOT));
+                    }
+                }
+                Map<Long, UserInfo> byId = new LinkedHashMap<>();
+                if (!userIds.isEmpty()) {
+                    List<AppUser> idUsers = appUserMapper.selectBatchIds(userIds);
+                    if (idUsers != null) {
+                        for (AppUser user : idUsers) {
+                            if (isActiveInTenant(user, tenant)) {
+                                byId.put(user.getId(), toUserInfo(user));
+                            }
+                        }
+                    }
+                }
+                List<UserInfo> byText = new ArrayList<>();
+                if (!emailsLower.isEmpty() || !namesLower.isEmpty()) {
+                    List<AppUser> textUsers = appUserMapper.selectActiveByEmailOrName(
+                            new AttendeeLookupCondition(tenant, emailsLower, namesLower));
+                    if (textUsers != null) {
+                        for (AppUser user : textUsers) {
+                            if (isActiveInTenant(user, tenant)) {
+                                byText.add(toUserInfo(user));
+                            }
+                        }
+                    }
+                }
+                List<UserMatch> result = new ArrayList<>();
+                for (String token : ordered) {
+                    if (isDigits(token)) {
+                        Long id = parseLongOrNull(token);
+                        UserInfo matched = id == null ? null : byId.get(id);
+                        result.add(matched == null ? UserMatch.notFound(token) : UserMatch.matched(token, matched));
+                        continue;
+                    }
+                    boolean emailToken = token.indexOf('@') >= 0;
+                    String lower = token.toLowerCase(Locale.ROOT);
+                    List<UserInfo> hits = new ArrayList<>();
+                    for (UserInfo user : byText) {
+                        String candidate = emailToken ? user.email() : user.name();
+                        if (candidate != null && !candidate.isBlank()
+                                && candidate.trim().toLowerCase(Locale.ROOT).equals(lower)) {
+                            hits.add(user);
+                        }
+                    }
+                    if (hits.isEmpty()) {
+                        result.add(UserMatch.notFound(token));
+                    } else if (hits.size() == 1) {
+                        result.add(UserMatch.matched(token, hits.get(0)));
+                    } else {
+                        result.add(UserMatch.ambiguous(token, hits));
+                    }
+                }
+                return result;
+            }
+
+            @Override
+            public List<UserInfo> search(String tenantId, String keyword, int limit) {
+                Long tenant = parseLongOrNull(tenantId);
+                if (tenant == null || keyword == null) {
+                    return List.of();
+                }
+                String kw = keyword.trim().toLowerCase(Locale.ROOT);
+                if (kw.isEmpty()) {
+                    return List.of();
+                }
+                if (kw.length() > 100) {
+                    kw = kw.substring(0, 100);
+                }
+                String escaped = kw.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
+                int max = limit <= 0 ? 10 : Math.min(limit, MAX_DIRECTORY_SEARCH_LIMIT);
+                List<AppUser> users = appUserMapper.searchActiveUsers(
+                        new DirectorySearchCondition(tenant, escaped, max));
+                List<UserInfo> result = new ArrayList<>();
+                if (users != null) {
+                    for (AppUser user : users) {
+                        if (isActiveInTenant(user, tenant)) {
+                            result.add(toUserInfo(user));
+                        }
+                    }
+                }
+                return result;
+            }
+
+            private boolean isActiveInTenant(AppUser user, Long tenant) {
+                return user != null && tenant.equals(user.getTenantId())
+                        && "ACTIVE".equals(user.getStatus()) && user.getDeletedAt() == null;
+            }
+
+            private boolean isDigits(String value) {
+                if (value == null || value.isEmpty()) {
+                    return false;
+                }
+                for (int i = 0; i < value.length(); i++) {
+                    if (!Character.isDigit(value.charAt(i))) {
+                        return false;
+                    }
+                }
+                return true;
             }
 
             @Override
