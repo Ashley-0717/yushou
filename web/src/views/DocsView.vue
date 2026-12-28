@@ -230,10 +230,15 @@ function fmtSize(bytes: number): string {
 }
 
 const parseErrorText = computed(() => {
-  const pe = activeDetail.value?.parseError
-  if (!pe) return ''
-  if (typeof pe === 'string') return pe
-  return String(pe.message || pe.errorMessage || pe.detail || JSON.stringify(pe))
+  const detail = activeDetail.value
+  const pe = detail?.parseError
+  // 只有解析失败才展示原因；解析成功时后端 parse_error 为空对象 {}，不能当作错误文案
+  if (!pe || detail?.parseStatus !== 'FAILED') return ''
+  if (typeof pe === 'string') return pe === '{}' ? '' : pe
+  const text = pe.message || pe.errorMessage || pe.userTip || pe.detail || ''
+  if (text) return String(text)
+  const rest = Object.values(pe).filter((v) => v !== '' && v !== null && v !== undefined)
+  return rest.length ? JSON.stringify(rest.length === 1 ? rest[0] : pe) : ''
 })
 
 const activeKbNames = computed(() => {
