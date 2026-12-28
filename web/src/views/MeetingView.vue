@@ -51,6 +51,9 @@ const recipientNames = computed(() => {
   return currentUserName.value ? [currentUserName.value] : []
 })
 
+/** 转写完成才可生成纪要（BUG-R17-001：无转写时禁用按钮，避免无效 409） */
+const canGenerateMinutes = computed(() => transcript.value?.status === 'COMPLETED')
+
 /** datetime-local（2026-12-23T14:00）→ 后端契约 LocalDateTime 字符串（2026-12-23 14:00:00，空格分隔） */
 function toLdt(v: string) {
   if (!v) return ''
@@ -93,6 +96,7 @@ async function loadDetail(id?: string) {
     form.value.time = d.startTime ? String(d.startTime).replace(' ', 'T').slice(0, 16) : ''
     form.value.remark = d.agenda || ''
     participants.value = Array.isArray(d.participants) ? d.participants : []
+    transcript.value = null
     transcripts.value = []
     minutes.value = null
     minutesLoaded.value = false
@@ -100,6 +104,7 @@ async function loadDetail(id?: string) {
     keyPoints.value = []
     todos.value = []
     toast(`已加载会议详情：${d.title || target}`)
+    await loadTranscript()
   } catch {
     /* 错误提示由请求拦截器统一给出 */
   }
@@ -162,6 +167,7 @@ async function loadTranscript() {
       transcripts.value = []
     }
   } catch {
+    transcript.value = null
     transcripts.value = []
   }
 }
@@ -188,11 +194,13 @@ async function correctSpeakers() {
 /** 生成纪要 */
 async function generateMinutes() {
   if (!meetingId.value) return toast('请先创建或选择会议')
+  if (!canGenerateMinutes.value) return toast('会议转写尚未完成，请先完成转写再生成纪要')
   try {
     const t = await api.post(`/meetings/${meetingId.value}/minutes`, { instruction: '生成结构化纪要' }, true)
     toast(`纪要生成任务已受理${t?.taskId ? `：${t.taskId}` : ''}`)
   } catch {
-    /* 未完成转写时后端会返回状态冲突，拦截器已提示 */
+    /* 未完成转写时后端返回 409/A0430（带明确 userTip），拦截器已提示；失败不跳步（BUG-R17-001） */
+    return
   }
   await loadMinutes()
   go(3)
@@ -247,6 +255,9 @@ async function saveMinutes() {
 /** 查询纪要版本记录并进入分发步骤 */
 async function loadVersions() {
   if (!meetingId.value) return toast('请先创建或选择会议')
+  await loadMinutes()
+  // BUG-R12-001：无纪要版本时不得进入分发步骤
+  if (!minutes.value?.version) return toast('当前纪要尚未生成，暂不能分发')
   try {
     const d = await api.get(`/meetings/${meetingId.value}/minutes/versions`, { pageSize: 20 })
     versions.value = d?.list || []
@@ -380,7 +391,8 @@ onMounted(() => {
         </div>
         <div style="display: flex; justify-content: flex-end; margin-top: 16px; gap: 8px">
           <button class="btn btn-ghost" @click="go(1)">上一步</button>
-          <button class="btn btn-primary" @click="generateMinutes">生成纪要 →</button>
+          <span v-if="!canGenerateMinutes" style="font-size: 12px; color: var(--text-3); align-self: center">转写尚未完成，完成后方可生成纪要</span>
+          <button class="btn btn-primary" :disabled="!canGenerateMinutes" @click="generateMinutes">生成纪要 →</button>
         </div>
       </div>
 
@@ -426,17 +438,21 @@ onMounted(() => {
           <button class="btn btn-ghost btn-sm" @click="loadMinutes">↻ 刷新纪要</button>
           <button class="btn btn-ghost btn-sm" @click="saveMinutes">保存纪要修改</button>
           <button class="btn btn-ghost" @click="go(2)">上一步</button>
-          <button class="btn btn-primary" @click="loadVersions">确认并分发 →</button>
+          <button class="btn btn-primary" :disabled="!minutes?.version" @click="loadVersions">确认并分发 →</button>
         </div>
       </div>
 
       <!-- Step 4 -->
       <div v-else>
-        <div class="result-banner">
+        <div v-if="minutes?.version" class="result-banner">
           <div class="rb-title">✅ 纪要已生成，待你确认分发</div>
           <div class="rb-desc">
             将以飞书 IM 卡片发送纪要，并同步 {{ todos.length }} 项待办至任务中心<template v-if="versions.length">（历史版本 {{ versions.length }} 条）</template>。
           </div>
+        </div>
+        <div v-else class="result-banner">
+          <div class="rb-title">⚠️ 当前尚未生成纪要，暂不能分发</div>
+          <div class="rb-desc">请返回上一步生成纪要，生成完成后再确认分发。</div>
         </div>
         <div style="margin: 16px 0">
           <label style="font-size: 12.5px; color: var(--text-2)">发送对象</label>
@@ -457,7 +473,7 @@ onMounted(() => {
         </div>
         <div style="display: flex; justify-content: flex-end; margin-top: 8px; gap: 8px">
           <button class="btn btn-ghost" @click="go(3)">上一步</button>
-          <button class="btn btn-primary" @click="confirmSend">确认发送</button>
+          <button class="btn btn-primary" :disabled="!minutes?.version" @click="confirmSend">确认发送</button>
         </div>
       </div>
     </div>

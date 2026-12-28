@@ -227,8 +227,13 @@ async function addComment() {
     await api.post(`/work_items/${d.workItemId}/comments`, { content: commentText.value.trim() }, true)
     toast('评论已添加')
     commentText.value = ''
-    const c = await api.get(`/work_items/${d.workItemId}/comments`, { pageSize: 20 })
+    // BUG-R14-001：同步刷新详情，页头评论数（detail.commentCount）随之更新
+    const [c, r] = await Promise.all([
+      api.get(`/work_items/${d.workItemId}/comments`, { pageSize: 20 }),
+      api.get(`/work_items/${d.workItemId}`),
+    ])
     comments.value = c?.list || []
+    detail.value = r
   } catch {
     /* 错误提示由请求拦截器统一给出 */
   }
