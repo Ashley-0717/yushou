@@ -34,6 +34,15 @@ interface AuditLog {
   errorMessage?: string
 }
 
+interface ExportTaskResp {
+  exportId: string
+  status: string
+  downloadUrl?: string
+  error?: Record<string, string>
+}
+
+class ExportError extends Error {}
+
 function toLocalInput(d: Date): string {
   const p = (n: number) => String(n).padStart(2, '0')
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`
@@ -68,21 +77,28 @@ const page = reactive({ pageNum: 1, pageSize: 20, total: 0, pages: 0 })
 
 const detail = ref<AuditLog | null>(null)
 const detailLoading = ref(false)
+const exporting = ref(false)
 
-/** 仅点「查询」发请求：每次查询本身会被服务端记入审计，不自动轮询 */
-async function query(resetPage = true) {
-  if (loading.value) return
-  if (resetPage) page.pageNum = 1
+function rangeParams(): { startTime: string; endTime: string } | null {
   const startMs = new Date(filters.start).getTime()
   const endMs = new Date(filters.end).getTime()
   if (Number.isNaN(startMs) || Number.isNaN(endMs) || endMs < startMs) {
     toast(t('audit.rangeInvalid'))
-    return
+    return null
   }
   if (endMs - startMs > 90 * 86400000) {
     toast(t('audit.rangeTooLong'))
-    return
+    return null
   }
+  return { startTime: localInputToGmt(filters.start), endTime: localInputToGmt(filters.end) }
+}
+
+/** 仅点「查询」发请求：每次查询本身会被服务端记入审计，不自动轮询 */
+async function query(resetPage = true) {
+  if (loading.value) return
+  const range = rangeParams()
+  if (!range) return
+  if (resetPage) page.pageNum = 1
   const params: Record<string, any> = {
     pageNum: page.pageNum,
     pageSize: page.pageSize,
@@ -101,8 +117,8 @@ async function query(resetPage = true) {
     const s = v.trim()
     if (s) params[k] = s
   })
-  params.startTime = localInputToGmt(filters.start)
-  params.endTime = localInputToGmt(filters.end)
+  params.startTime = range.startTime
+  params.endTime = range.endTime
 
   loading.value = true
   try {
@@ -116,6 +132,77 @@ async function query(resetPage = true) {
     /* 拦截器已提示 */
   } finally {
     loading.value = false
+  }
+}
+
+function activeFilterOptions(): Record<string, string> {
+  const options: Record<string, string> = {}
+  const text: Array<[string, string]> = [
+    ['traceId', filters.traceId],
+    ['taskId', filters.taskId],
+    ['userId', filters.userId],
+    ['action', filters.action],
+    ['resourceType', filters.resourceType],
+    ['result', filters.result],
+  ]
+  text.forEach(([k, v]) => {
+    const s = v.trim()
+    if (s) options[k] = s
+  })
+  return options
+}
+
+function triggerDownload(url: string) {
+  const a = document.createElement('a')
+  a.href = url
+  a.target = '_blank'
+  a.rel = 'noopener'
+  document.body.appendChild(a)
+  a.click()
+  a.remove()
+}
+
+async function waitExportDone(exportId: string): Promise<ExportTaskResp> {
+  for (let i = 0; i < 40; i++) {
+    const task = await api.get<ExportTaskResp>(`/exports/${encodeURIComponent(exportId)}`)
+    const status = String(task?.status || '').toUpperCase()
+    if (status === 'SUCCEEDED') return task
+    if (status === 'FAILED') {
+      throw new ExportError(task?.error?.errorMessage || t('audit.exportFailed'))
+    }
+    await new Promise((resolve) => setTimeout(resolve, 800))
+  }
+  throw new ExportError(t('audit.exportTimeout'))
+}
+
+/** 按当前筛选条件创建审计 CSV 导出任务，轮询完成后触发下载；不修改审计数据 */
+async function exportAuditCsv() {
+  if (exporting.value || loading.value) return
+  const range = rangeParams()
+  if (!range) return
+  exporting.value = true
+  try {
+    const options = {
+      ...activeFilterOptions(),
+      startTime: range.startTime,
+      endTime: range.endTime,
+      sortBy: 'occurredAt',
+      sortOrder: 'DESC',
+    }
+    const created = await api.post<{ exportId: string; status: string }>(
+      '/exports',
+      { sourceType: 'AUDIT_LOG', format: 'CSV', options },
+      true,
+    )
+    if (!created?.exportId) throw new ExportError(t('audit.exportFailed'))
+    const done = await waitExportDone(created.exportId)
+    if (!done.downloadUrl) throw new ExportError(t('audit.exportFailed'))
+    triggerDownload(done.downloadUrl)
+    toast(t('audit.exportSuccess'))
+  } catch (e) {
+    if (e instanceof ExportError) toast(e.message)
+  } finally {
+    exporting.value = false
   }
 }
 
@@ -256,10 +343,10 @@ onMounted(() => {
             v-if="canExport"
             type="button"
             class="btn btn-ghost btn-sm"
-            disabled
-            :title="t('audit.exportPending')"
+            :disabled="exporting || loading"
+            @click="exportAuditCsv"
           >
-            {{ t('audit.exportCsv') }}
+            {{ exporting ? t('audit.exporting') : t('audit.exportCsv') }}
           </button>
         </div>
       </div>
