@@ -158,6 +158,13 @@ yushou:
     max-tokens: ${QWEN_MAX_TOKENS:}
     circuit-breaker-failure-threshold: ${QWEN_CIRCUIT_BREAKER_FAILURE_THRESHOLD:5}
     circuit-breaker-open-seconds: ${QWEN_CIRCUIT_BREAKER_OPEN_SECONDS:30}
+    # 语音识别（非实时文件转写）复用同一 DashScope API Key
+    asr:
+      base-url: ${QWEN_ASR_BASE_URL:https://dashscope.aliyuncs.com/api/v1}
+      model: ${QWEN_ASR_MODEL:qwen-audio-3.1-asr-flash-filetrans}
+      poll-interval-millis: ${QWEN_ASR_POLL_INTERVAL_MILLIS:3000}
+      timeout-seconds: ${QWEN_ASR_TIMEOUT_SECONDS:1800}
+      diarization-enabled: ${QWEN_ASR_DIARIZATION_ENABLED:true}
 
 jwt:
   secret: ${JWT_SECRET:dev-only-secret-change-me-0123456789abcdef}

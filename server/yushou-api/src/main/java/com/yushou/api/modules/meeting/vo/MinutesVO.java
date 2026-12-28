@@ -17,6 +17,8 @@ public class MinutesVO {
     /** NONE（未生成）/ GENERATING / DRAFT / CONFIRMED */
     private String status = "";
     private Integer version = 0;
+    /** 生成进度 0~100（仅 GENERATING 状态有意义） */
+    private Integer progress = 0;
     private String templateId = "";
     private String summary = "";
     private List<String> keyPoints = new ArrayList<>();
