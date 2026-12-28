@@ -358,8 +358,31 @@ class AdminUserProvisionTest {
     }
 
     @Test
-    void executiveWithUserWriteCanAssignOrdinaryRoles() {
+    void executiveWithUserWriteCanAssignGrantableRoles() {
         long userId = 2136433688833871875L;
+        long auditorRoleId = 1938471029384762006L;
+        loginAsExecutive();
+        AppUser user = new AppUser();
+        user.setId(userId);
+        user.setTenantId(TENANT_ID);
+        user.setSessionVersion(0);
+        when(appUserMapper.selectById(userId)).thenReturn(user);
+        when(roleMapper.selectList(any())).thenReturn(List.of(employeeRole(), role(auditorRoleId, "SECURITY_AUDITOR")));
+        when(userRoleMapper.selectList(any())).thenReturn(List.of());
+
+        AdminRequests.UserRolesRequest request = new AdminRequests.UserRolesRequest();
+        request.setRoleIds(List.of(String.valueOf(EMPLOYEE_ROLE_ID), String.valueOf(auditorRoleId)));
+        request.setVersion(0);
+
+        AdminDtos.UserRoleResult result = service.updateRoles(String.valueOf(userId), request);
+
+        assertThat(result.getRoleCodes()).containsExactly("EMPLOYEE", "SECURITY_AUDITOR");
+        verify(userRoleMapper, org.mockito.Mockito.times(2)).insert(any(UserRole.class));
+    }
+
+    @Test
+    void executiveWithUserWriteCannotGrantKbAdminRole() {
+        long userId = 2136433688833871878L;
         long kbAdminRoleId = 1938471029384762005L;
         loginAsExecutive();
         AppUser user = new AppUser();
@@ -374,10 +397,92 @@ class AdminUserProvisionTest {
         request.setRoleIds(List.of(String.valueOf(EMPLOYEE_ROLE_ID), String.valueOf(kbAdminRoleId)));
         request.setVersion(0);
 
+        assertThatThrownBy(() -> service.updateRoles(String.valueOf(userId), request))
+                .isInstanceOf(BizException.class)
+                .extracting("errorCode").isEqualTo("A0302");
+        verify(userRoleMapper, never()).delete(any());
+    }
+
+    @Test
+    void deptManagerCanOnlyAssignEmployeeRoleInOwnDepartment() {
+        long deptId = 100L;
+        long userId = 2136433688833871879L;
+        long deptManagerRoleId = 1938471029384762002L;
+        AuthContext.set(new UserPrincipal(USER, TENANT, String.valueOf(deptId), "部门主管", "dm@example.com",
+                Set.of("DEPT_MANAGER"), Set.of("admin:user:read", "admin:user:write"), 0));
+        AppUser user = new AppUser();
+        user.setId(userId);
+        user.setTenantId(TENANT_ID);
+        user.setDeptId(deptId);
+        user.setSessionVersion(0);
+        when(appUserMapper.selectById(userId)).thenReturn(user);
+        when(roleMapper.selectList(any()))
+                .thenReturn(List.of(employeeRole(), role(deptManagerRoleId, "DEPT_MANAGER")));
+        when(userRoleMapper.selectList(any())).thenReturn(List.of());
+
+        AdminRequests.UserRolesRequest assignEmployee = new AdminRequests.UserRolesRequest();
+        assignEmployee.setRoleIds(List.of(String.valueOf(EMPLOYEE_ROLE_ID)));
+        assignEmployee.setVersion(0);
+        AdminDtos.UserRoleResult result = service.updateRoles(String.valueOf(userId), assignEmployee);
+        assertThat(result.getRoleCodes()).containsExactly("EMPLOYEE");
+
+        user.setSessionVersion(0);
+        AdminRequests.UserRolesRequest assignManager = new AdminRequests.UserRolesRequest();
+        assignManager.setRoleIds(List.of(String.valueOf(deptManagerRoleId)));
+        assignManager.setVersion(0);
+        assertThatThrownBy(() -> service.updateRoles(String.valueOf(userId), assignManager))
+                .isInstanceOf(BizException.class)
+                .extracting("errorCode").isEqualTo("A0302");
+    }
+
+    @Test
+    void deptManagerCannotManageOtherDepartmentUser() {
+        long ownDeptId = 100L;
+        long otherDeptId = 200L;
+        long userId = 2136433688833871880L;
+        AuthContext.set(new UserPrincipal(USER, TENANT, String.valueOf(ownDeptId), "部门主管", "dm@example.com",
+                Set.of("DEPT_MANAGER"), Set.of("admin:user:read", "admin:user:write"), 0));
+        AppUser user = new AppUser();
+        user.setId(userId);
+        user.setTenantId(TENANT_ID);
+        user.setDeptId(otherDeptId);
+        user.setSessionVersion(0);
+        when(appUserMapper.selectById(userId)).thenReturn(user);
+        when(roleMapper.selectList(any())).thenReturn(List.of(employeeRole()));
+
+        AdminRequests.UserRolesRequest request = new AdminRequests.UserRolesRequest();
+        request.setRoleIds(List.of(String.valueOf(EMPLOYEE_ROLE_ID)));
+        request.setVersion(0);
+
+        assertThatThrownBy(() -> service.updateRoles(String.valueOf(userId), request))
+                .isInstanceOf(BizException.class)
+                .extracting("errorCode").isEqualTo("A0302");
+        verify(userRoleMapper, never()).delete(any());
+    }
+
+    @Test
+    void platformAdminCanAssignAllBuiltinRoles() {
+        long userId = 2136433688833871881L;
+        AppUser user = new AppUser();
+        user.setId(userId);
+        user.setTenantId(TENANT_ID);
+        user.setSessionVersion(0);
+        when(appUserMapper.selectById(userId)).thenReturn(user);
+        long[] ids = {2001L, 2002L, 2003L, 2004L, 2005L, 2006L};
+        String[] codes = {"EMPLOYEE", "DEPT_MANAGER", "EXECUTIVE", "PLATFORM_ADMIN", "KB_ADMIN", "SECURITY_AUDITOR"};
+        List<Role> allRoles = new java.util.ArrayList<>();
+        for (int i = 0; i < codes.length; i++) {
+            allRoles.add(role(1938471029384760000L + ids[i], codes[i]));
+        }
+        when(roleMapper.selectList(any())).thenReturn(allRoles);
+        AdminRequests.UserRolesRequest request = new AdminRequests.UserRolesRequest();
+        request.setRoleIds(allRoles.stream().map(r -> String.valueOf(r.getId())).toList());
+        request.setVersion(0);
+
         AdminDtos.UserRoleResult result = service.updateRoles(String.valueOf(userId), request);
 
-        assertThat(result.getRoleCodes()).containsExactly("EMPLOYEE", "KB_ADMIN");
-        verify(userRoleMapper, org.mockito.Mockito.times(2)).insert(any(UserRole.class));
+        assertThat(result.getRoleCodes()).containsExactlyInAnyOrder(codes);
+        verify(userRoleMapper, org.mockito.Mockito.times(6)).insert(any(UserRole.class));
     }
 
     @Test

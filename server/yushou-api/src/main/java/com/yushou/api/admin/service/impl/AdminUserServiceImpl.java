@@ -52,6 +52,7 @@ import java.util.HexFormat;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -63,6 +64,11 @@ import java.util.stream.Collectors;
 @Service
 @RequiredArgsConstructor
 public class AdminUserServiceImpl implements AdminUserService {
+
+    /** 角色授予矩阵：平台管理员可授予全部角色；管理者可授予员工/部门主管/管理者/安全审计员；部门主管仅可授予员工。 */
+    private static final Set<String> EXECUTIVE_GRANTABLE_ROLES = Set.of(
+            "EMPLOYEE", "DEPT_MANAGER", "EXECUTIVE", "SECURITY_AUDITOR");
+    private static final Set<String> DEPT_MANAGER_GRANTABLE_ROLES = Set.of("EMPLOYEE");
 
     private final DepartmentMapper departmentMapper;
     private final AppUserMapper appUserMapper;
@@ -118,6 +124,15 @@ public class AdminUserServiceImpl implements AdminUserService {
             }
             deptId = parsedDeptId;
         }
+        if (isDeptManagerActor()) {
+            Long ownDeptId = currentActorDeptId();
+            if (deptId == null) {
+                deptId = ownDeptId;
+            } else if (!Objects.equals(deptId, ownDeptId)) {
+                throw BizException.of(ErrorCode.DATA_FORBIDDEN,
+                        "dept manager can only manage users in own department");
+            }
+        }
         Map<Long, Role> roles = roleMap(tenantId);
         List<Long> roleIds = new ArrayList<>();
         if (request.getRoleIds() == null || request.getRoleIds().isEmpty()) {
@@ -136,8 +151,8 @@ public class AdminUserServiceImpl implements AdminUserService {
                 }
             }
         }
-        // 平台管理员为跨租户最高权限角色，仅平台管理员本人可授予
-        requireCanGrantPlatformAdmin(roles, roleIds);
+        // 按角色授予矩阵校验：平台管理员可授全部，管理者限 4 个业务角色，部门主管仅可授员工
+        requireCanGrantRoles(roles, roleIds);
         OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
         AppUser user = new AppUser();
         user.setId(IdWorker.getId());
@@ -178,6 +193,9 @@ public class AdminUserServiceImpl implements AdminUserService {
     @Override
     public List<AdminDtos.ProvisionRequestVO> provisionRequests() {
         requireActiveTenant();
+        if (isDeptManagerActor()) {
+            return List.of();
+        }
         return provisionRequestStore.list(AdminAuthSupport.tenantId()).stream()
                 .map(AdminUserServiceImpl::toProvisionRequestVO).toList();
     }
@@ -242,6 +260,10 @@ public class AdminUserServiceImpl implements AdminUserService {
     /** 15.2 组织同步：登记异步任务，实际飞书通讯录拉取由 B3 集成层消费。 */
     @Override
     public AdminDtos.SyncJobVO syncOrganization(AdminRequests.OrganizationSyncRequest request) {
+        if (isDeptManagerActor()) {
+            throw BizException.of(ErrorCode.DATA_FORBIDDEN,
+                    "dept manager cannot trigger organization sync");
+        }
         String mode = request == null ? null : request.getMode();
         if (mode == null || mode.isBlank()) {
             mode = "INCREMENTAL";
@@ -303,6 +325,13 @@ public class AdminUserServiceImpl implements AdminUserService {
             throw BizException.paramInvalid("invalid user status: " + status);
         }
         Long dept = deptId == null || deptId.isBlank() ? null : AdminIds.require(deptId, "deptId");
+        if (isDeptManagerActor()) {
+            Long ownDept = currentActorDeptId();
+            if (ownDept == null) {
+                return AdminPage.of(List.of(), query);
+            }
+            dept = ownDept;
+        }
         List<AppUser> rows = appUserMapper.selectList(new LambdaQueryWrapper<AppUser>()
                 .eq(AppUser::getTenantId, tenantId)
                 .eq(dept != null, AppUser::getDeptId, dept)
@@ -329,7 +358,7 @@ public class AdminUserServiceImpl implements AdminUserService {
         long tenantId = AdminAuthSupport.tenantId();
         long id = AdminIds.require(userId, "userId");
         AppUser user = requireUser(id, tenantId);
-        requireCanManageTarget(tenantId, id, roleMap(tenantId));
+        requireCanManageTarget(user, roleMap(tenantId));
         user.setStatus(status);
         user.setSessionVersion((user.getSessionVersion() == null ? 0 : user.getSessionVersion()) + 1);
         user.setUpdatedAt(OffsetDateTime.now(ZoneOffset.UTC));
@@ -367,8 +396,8 @@ public class AdminUserServiceImpl implements AdminUserService {
                 roleIds.add(parsed);
             }
         }
-        requireCanManageTarget(tenantId, id, roles);
-        requireCanGrantPlatformAdmin(roles, roleIds);
+        requireCanManageTarget(user, roles);
+        requireCanGrantRoles(roles, roleIds);
         userRoleMapper.delete(new LambdaQueryWrapper<UserRole>()
                 .eq(UserRole::getTenantId, tenantId).eq(UserRole::getUserId, id));
         OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
@@ -415,42 +444,93 @@ public class AdminUserServiceImpl implements AdminUserService {
         return new ArrayList<>(grouped.values());
     }
 
-    /** 非平台管理员（如具备 admin:user:write 的管理者）不得管理平台管理员账号。 */
-    private void requireCanManageTarget(long tenantId, long targetUserId, Map<Long, Role> roles) {
+    /**
+     * 非平台管理员不得管理超出自身可授予范围的角色账号（如管理者不得管理平台管理员/知识库管理员账号），
+     * 部门主管仅可管理本部门的员工账号。
+     */
+    private void requireCanManageTarget(AppUser target, Map<Long, Role> roles) {
         if (isPlatformAdminActor()) {
             return;
         }
+        long tenantId = target.getTenantId() == null ? AdminAuthSupport.tenantId() : target.getTenantId();
+        if (isDeptManagerActor()) {
+            Long ownDept = currentActorDeptId();
+            if (ownDept == null || !Objects.equals(ownDept, target.getDeptId())) {
+                throw BizException.of(ErrorCode.DATA_FORBIDDEN,
+                        "dept manager can only manage users in own department");
+            }
+        }
+        Set<String> grantable = grantableRoleCodes();
         List<UserRole> bindings = userRoleMapper.selectList(new LambdaQueryWrapper<UserRole>()
-                .eq(UserRole::getTenantId, tenantId).eq(UserRole::getUserId, targetUserId));
-        boolean targetIsPlatformAdmin = bindings != null && bindings.stream()
+                .eq(UserRole::getTenantId, tenantId).eq(UserRole::getUserId, target.getId()));
+        boolean targetHasNonGrantableRole = bindings != null && bindings.stream()
                 .map(UserRole::getRoleId)
                 .map(roles::get)
                 .filter(Objects::nonNull)
-                .anyMatch(r -> "PLATFORM_ADMIN".equals(r.getCode()));
-        if (targetIsPlatformAdmin) {
+                .map(Role::getCode)
+                .anyMatch(code -> grantable == null || code == null || !grantable.contains(code));
+        if (targetHasNonGrantableRole) {
             throw BizException.of(ErrorCode.DATA_FORBIDDEN,
-                    "only platform admin can manage platform admin users");
+                    "cannot manage user with roles outside grantable scope");
         }
     }
 
-    /** 平台管理员为跨租户最高权限角色，仅平台管理员本人可授予。 */
-    private void requireCanGrantPlatformAdmin(Map<Long, Role> roles, List<Long> roleIds) {
-        if (isPlatformAdminActor()) {
+    /** 当前操作者可授予的角色编码集合；返回 null 表示平台管理员（可授予全部角色）。 */
+    private Set<String> grantableRoleCodes() {
+        UserPrincipal principal = AuthContext.require();
+        Set<String> actorRoles = principal.roles() == null ? Set.of() : principal.roles();
+        if (actorRoles.contains("PLATFORM_ADMIN")) {
+            return null;
+        }
+        Set<String> grantable = new HashSet<>();
+        if (actorRoles.contains("EXECUTIVE")) {
+            grantable.addAll(EXECUTIVE_GRANTABLE_ROLES);
+        }
+        if (actorRoles.contains("DEPT_MANAGER")) {
+            grantable.addAll(DEPT_MANAGER_GRANTABLE_ROLES);
+        }
+        return grantable;
+    }
+
+    /** 按角色授予矩阵校验本次请求中的角色是否可被当前操作者授予。 */
+    private void requireCanGrantRoles(Map<Long, Role> roles, List<Long> roleIds) {
+        Set<String> grantable = grantableRoleCodes();
+        if (grantable == null) {
             return;
         }
-        boolean grantsPlatformAdmin = roleIds.stream()
-                .map(roles::get)
-                .filter(Objects::nonNull)
-                .anyMatch(r -> "PLATFORM_ADMIN".equals(r.getCode()));
-        if (grantsPlatformAdmin) {
-            throw BizException.of(ErrorCode.DATA_FORBIDDEN,
-                    "only platform admin can grant PLATFORM_ADMIN role");
+        for (Long roleId : roleIds) {
+            Role role = roles.get(roleId);
+            if (role != null && (role.getCode() == null || !grantable.contains(role.getCode()))) {
+                throw BizException.of(ErrorCode.DATA_FORBIDDEN,
+                        "role cannot be granted: " + role.getCode());
+            }
         }
     }
 
     private boolean isPlatformAdminActor() {
         UserPrincipal principal = AuthContext.require();
         return principal.roles() != null && principal.roles().contains("PLATFORM_ADMIN");
+    }
+
+    /** 部门主管且不具备管理者/平台管理员更高角色时，仅能管理本部门员工账号。 */
+    private boolean isDeptManagerActor() {
+        UserPrincipal principal = AuthContext.require();
+        Set<String> roles = principal.roles();
+        return roles != null && roles.contains("DEPT_MANAGER")
+                && !roles.contains("EXECUTIVE")
+                && !roles.contains("PLATFORM_ADMIN");
+    }
+
+    private Long currentActorDeptId() {
+        String deptId = AuthContext.require().deptId();
+        if (!StringUtils.hasText(deptId)) {
+            return null;
+        }
+        try {
+            return Long.parseLong(deptId.trim());
+        } catch (NumberFormatException e) {
+            return null;
+        }
     }
 
     private AppUser requireUser(long id, long tenantId) {

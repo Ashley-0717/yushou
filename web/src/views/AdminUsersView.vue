@@ -58,16 +58,41 @@ const isTenantScope = computed(() => props.scope === 'tenant')
 const canRead = computed(() => hasPermission(PERM.userRead))
 const canWrite = computed(() => hasPermission(PERM.userWrite))
 const canRoleManage = computed(() => !isTenantScope.value && hasPermission(PERM.roleManage))
-/** 与后端守卫一致：仅平台管理员本人可调整平台管理员账号 / 授予 PLATFORM_ADMIN */
-const viewerIsPlatformAdmin = computed(() => (viewer.value?.roles || []).includes('PLATFORM_ADMIN'))
+/** 与后端 AdminUserServiceImpl 角色授予矩阵保持一致：
+ *  平台管理员可授予全部角色；管理者可授予 员工/部门主管/管理者/安全审计员；部门主管仅可授予员工。 */
+const EXECUTIVE_GRANTABLE_ROLES = ['EMPLOYEE', 'DEPT_MANAGER', 'EXECUTIVE', 'SECURITY_AUDITOR']
+const DEPT_MANAGER_GRANTABLE_ROLES = ['EMPLOYEE']
+const viewerRoles = computed<string[]>(() => viewer.value?.roles || [])
+const viewerIsPlatformAdmin = computed(() => viewerRoles.value.includes('PLATFORM_ADMIN'))
+/** 部门主管且不具备管理者/平台管理员更高角色：仅可查看/调整本部门员工成员，不展示待开通申请与手工开通 */
+const viewerIsDeptManagerOnly = computed(
+  () =>
+    viewerRoles.value.includes('DEPT_MANAGER') &&
+    !viewerRoles.value.includes('EXECUTIVE') &&
+    !viewerRoles.value.includes('PLATFORM_ADMIN'),
+)
+/** 当前登录人可授予的角色编码集合；null 表示平台管理员（可授予全部角色） */
+const grantableRoleCodes = computed<Set<string> | null>(() => {
+  if (viewerIsPlatformAdmin.value) return null
+  const codes = new Set<string>()
+  if (viewerRoles.value.includes('EXECUTIVE')) EXECUTIVE_GRANTABLE_ROLES.forEach((c) => codes.add(c))
+  if (viewerRoles.value.includes('DEPT_MANAGER')) DEPT_MANAGER_GRANTABLE_ROLES.forEach((c) => codes.add(c))
+  return codes
+})
+function canGrantRole(code: string): boolean {
+  const grantable = grantableRoleCodes.value
+  return grantable === null || grantable.has(String(code || '').toUpperCase())
+}
+/** 页面上只展示当前登录人可授予的角色选项 */
+const assignableRoles = computed(() => roles.value.filter((r) => canGrantRole(r.code)))
 const showReauth = computed(() => canWrite.value || canRoleManage.value)
 
 const tabs = computed<Array<{ key: Tab; label: string }>>(() => {
   const list: Array<{ key: Tab; label: string }> = []
-  if (canRead.value || canWrite.value) {
+  if ((canRead.value || canWrite.value) && !viewerIsDeptManagerOnly.value) {
     list.push({ key: 'requests', label: t('admin.tabRequests', { count: requests.value.length }) })
   }
-  if (canWrite.value) list.push({ key: 'manual', label: t('admin.tabManual') })
+  if (canWrite.value && !viewerIsDeptManagerOnly.value) list.push({ key: 'manual', label: t('admin.tabManual') })
   if (canRead.value || canWrite.value) list.push({ key: 'directory', label: t('admin.tabDirectory') })
   if (canRoleManage.value) list.push({ key: 'roles', label: t('admin.tabRoles') })
   return list
@@ -108,23 +133,25 @@ function roleIdOf(role: Role): string {
   return role.roleId || ''
 }
 
-function isPlatformRole(role: Role): boolean {
-  return String(role.code || '').toUpperCase() === 'PLATFORM_ADMIN'
-}
-
 function roleOptionLocked(role: Role): boolean {
-  return !roleIdOf(role) || (isPlatformRole(role) && !viewerIsPlatformAdmin.value)
+  return !roleIdOf(role) || !canGrantRole(role.code)
 }
 
 function canAdjustUser(u: AdminUser): boolean {
   if (!canWrite.value) return false
-  const isPlatformAccount = (u.roleCodes || []).includes('PLATFORM_ADMIN')
-  return !isPlatformAccount || viewerIsPlatformAdmin.value
+  const grantable = grantableRoleCodes.value
+  if (grantable === null) return true
+  // 与后端 requireCanManageTarget 一致：目标已有角色须全部在当前登录人可授予范围内
+  return (u.roleCodes || []).every((c) => grantable.has(String(c || '').toUpperCase()))
 }
 
 function adjustLockedReason(u: AdminUser): string {
   if (!canWrite.value) return t('admin.noWritePermission')
-  if (!canAdjustUser(u)) return t('admin.platformAccountLocked')
+  const codes = u.roleCodes || []
+  if (!viewerIsPlatformAdmin.value && codes.includes('PLATFORM_ADMIN')) {
+    return t('admin.platformAccountLocked')
+  }
+  if (!canAdjustUser(u)) return t('admin.roleOutOfScopeLocked')
   return ''
 }
 
@@ -309,7 +336,7 @@ onMounted(() => {
   // 支持 ?tab=requests|manual|directory|roles 直达页签（无权限的页签会被忽略）
   const wanted = String(route.query.tab || '') as Tab
   if (wanted && tabs.value.some((x) => x.key === wanted)) activeTab.value = wanted
-  else activeTab.value = canWrite.value ? 'requests' : 'directory'
+  else activeTab.value = canWrite.value && !viewerIsDeptManagerOnly.value ? 'requests' : 'directory'
   void loadMeta()
   if (canRead.value || canWrite.value) {
     void loadUsers()
@@ -427,7 +454,7 @@ onMounted(() => {
             <label>{{ t('admin.roleLabel') }}</label>
             <div class="adm-check-grid">
               <label
-                v-for="r in roles"
+                v-for="r in assignableRoles"
                 :key="r.code"
                 class="adm-check"
                 :title="roleOptionLocked(r) && r.code === 'PLATFORM_ADMIN' ? t('admin.rolePlatformLocked') : ''"
@@ -518,7 +545,7 @@ onMounted(() => {
           <div class="adm-hint" style="line-height: 1.7" v-html="t('admin.roleDialogHintHtml', { userId: roleDialog.user.userId, version: roleDialog.user.sessionVersion ?? '—' })"></div>
           <div class="adm-check-grid">
             <label
-              v-for="r in roles"
+              v-for="r in assignableRoles"
               :key="r.code"
               class="adm-check"
               :title="roleOptionLocked(r) && r.code === 'PLATFORM_ADMIN' ? t('admin.rolePlatformLocked') : ''"
