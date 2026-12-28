@@ -1,5 +1,6 @@
 package com.yushou.api.framework.mapper;
 
+import com.yushou.mapper.ConfirmationMapper;
 import com.yushou.mapper.MeetingMapper;
 import com.yushou.mapper.ScheduleMapper;
 import com.yushou.mapper.WorkItemMapper;
@@ -154,6 +155,45 @@ class MapperConditionSqlTest {
                 .contains("ORDER BY s.start_time ASC, s.id ASC")
                 .contains("LIMIT ?");
         assertAllConditionParametersResolve(configuration, itemsSql, calendar);
+    }
+
+    @Test
+    void calendarInviteAndAttendeeRsvpSqlRender() {
+        Configuration configuration = new Configuration();
+        configuration.addMapper(ConfirmationMapper.class);
+        configuration.addMapper(ScheduleMapper.class);
+
+        BoundSql insertInvite = configuration.getMappedStatement(
+                        ConfirmationMapper.class.getName() + ".insertCalendarInvite")
+                .getBoundSql(Map.of("id", 1L, "tenantId", 2L, "requestedBy", 3L, "title", "日程邀请：周会",
+                        "summary", "发起人：张三", "payload", "{}", "expiresAt", START));
+        assertThat(insertInvite.getSql())
+                .contains("INSERT INTO confirmation")
+                .contains("'CALENDAR_INVITE'")
+                .contains("'PENDING'");
+
+        BoundSql cancelExcept = configuration.getMappedStatement(
+                        ConfirmationMapper.class.getName() + ".cancelPendingCalendarInvitesExcept")
+                .getBoundSql(Map.of("tenantId", 2L, "scheduleId", "7001", "keepUserIds", List.of(200L, 3001L)));
+        assertThat(cancelExcept.getSql())
+                .contains("confirmation_type = 'CALENDAR_INVITE'")
+                .contains("payload->>'scheduleId' = ?")
+                .contains("requested_by NOT IN")
+                .containsPattern("\\(\\s*\\?\\s*,\\s*\\?\\s*\\)");
+
+        BoundSql cancelAll = configuration.getMappedStatement(
+                        ConfirmationMapper.class.getName() + ".cancelPendingCalendarInvites")
+                .getBoundSql(Map.of("tenantId", 2L, "scheduleId", "7001"));
+        assertThat(cancelAll.getSql())
+                .contains("SET status = 'CANCELLED'")
+                .doesNotContain("requested_by");
+
+        BoundSql updateAttendees = configuration.getMappedStatement(
+                        ScheduleMapper.class.getName() + ".updateAttendees")
+                .getBoundSql(Map.of("id", 1L, "tenantId", 2L, "attendees", "[]", "now", START));
+        assertThat(updateAttendees.getSql())
+                .contains("attendees = CAST(? AS jsonb)")
+                .contains("WHERE id = ? AND tenant_id = ?");
     }
 
     private static BoundSql boundSql(Configuration configuration, Class<?> mapper, String method,

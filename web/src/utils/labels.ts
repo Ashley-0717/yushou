@@ -67,6 +67,7 @@ export function confirmationTypeLabel(t?: string | null): string {
     MESSAGE_SEND: '发送消息',
     DOCUMENT_DELETE: '删除文档',
     APPROVAL_SUBMIT: '提交审批',
+    CALENDAR_INVITE: '日程邀请',
   }
   return map[String(t || '').toUpperCase()] || String(t || '待确认事项')
 }
