@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { toast } from '../composables/useToast'
+import MultiSelectDropdown from '../components/MultiSelectDropdown.vue'
 import { api } from '../api/http'
 import { useReauth } from '../composables/useReauth'
 import { t } from '../i18n'
@@ -75,6 +76,11 @@ interface MyDocRow {
   sensitivityLevel: string
   sizeBytes: number
 }
+interface AclOptions {
+  departments: { deptId: string; name: string }[]
+  roles: { code: string; name: string }[]
+  members: { userId: string; name: string }[]
+}
 
 const PAGE_SIZES = [10, 20, 50]
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
@@ -95,6 +101,45 @@ const pages = ref(0)
 const me = ref<{ userId: string; roles: string[]; permissions: string[] }>({ userId: '', roles: [], permissions: [] })
 const canManage = computed(() => me.value.permissions.includes('kb:manage'))
 
+// 可见范围（ACL）下拉选项：部门 / 角色 / 在职成员，来自 GET /api/knowledge_bases/acl_options
+const aclOptions = ref<AclOptions>({ departments: [], roles: [], members: [] })
+const aclOptionsLoading = ref(false)
+const aclOptionsLoaded = ref(false)
+const deptOptions = computed(() => aclOptions.value.departments.map((d) => ({ value: d.deptId, label: d.name || d.deptId })))
+const roleOptions = computed(() => aclOptions.value.roles.map((r) => ({ value: r.code, label: r.name || r.code })))
+const memberOptions = computed(() => aclOptions.value.members.map((m) => ({ value: m.userId, label: m.name || m.userId })))
+const deptNameById = computed(() => new Map(aclOptions.value.departments.map((d) => [d.deptId, d.name])))
+const roleNameByCode = computed(() => new Map(aclOptions.value.roles.map((r) => [r.code, r.name])))
+const memberNameById = computed(() => new Map(aclOptions.value.members.map((m) => [m.userId, m.name])))
+
+async function loadAclOptions() {
+  if (aclOptionsLoading.value) return
+  aclOptionsLoading.value = true
+  try {
+    const d = await api.get('/knowledge_bases/acl_options')
+    aclOptions.value = {
+      departments: (Array.isArray(d?.departments) ? d.departments : [])
+        .map((x: any) => ({ deptId: String(x?.deptId || ''), name: String(x?.name || '') }))
+        .filter((x: { deptId: string }) => x.deptId),
+      roles: (Array.isArray(d?.roles) ? d.roles : [])
+        .map((x: any) => ({ code: String(x?.code || ''), name: String(x?.name || '') }))
+        .filter((x: { code: string }) => x.code),
+      members: (Array.isArray(d?.members) ? d.members : [])
+        .map((x: any) => ({ userId: String(x?.userId || ''), name: String(x?.name || '') }))
+        .filter((x: { userId: string }) => x.userId),
+    }
+    aclOptionsLoaded.value = true
+  } catch {
+    /* 选项加载失败时保留旧数据，页面下拉显示为空并提示 */
+  } finally {
+    aclOptionsLoading.value = false
+  }
+}
+
+function ensureAclOptions() {
+  if (!aclOptionsLoaded.value) void loadAclOptions()
+}
+
 /**
  * 管理/删除限定在可见范围内（本人 / ACL / 公开）：列表只返回当前用户可见的知识库，
  * 因此非 owner 的 kb:manage 持有者可管理列表中可见的知识库；最终由服务端二次校验。
@@ -111,9 +156,9 @@ const form = ref({
   description: '',
   sensitivityLevel: 'L2',
   scope: 'ALL',
-  deptIds: '',
-  roleCodes: '',
-  userIds: '',
+  deptIds: [] as string[],
+  roleCodes: [] as string[],
+  userIds: [] as string[],
   enabled: true,
 })
 
@@ -139,9 +184,18 @@ const detailAclText = computed(() => {
   const d = detail.value
   if (!d) return '—'
   const a = d.acl
-  if (a.scope === 'DEPT') return t('kbmanage.aclDept', { ids: a.deptIds.join(', ') || '—' })
-  if (a.scope === 'ROLE') return t('kbmanage.aclRole', { ids: a.roleCodes.join(', ') || '—' })
-  if (a.scope === 'USER') return t('kbmanage.aclUser', { ids: a.userIds.join(', ') || '—' })
+  if (a.scope === 'DEPT') {
+    const names = a.deptIds.map((id) => deptNameById.value.get(id) || id)
+    return t('kbmanage.aclDept', { names: names.join('、') || '—' })
+  }
+  if (a.scope === 'ROLE') {
+    const names = a.roleCodes.map((code) => roleNameByCode.value.get(code) || code)
+    return t('kbmanage.aclRole', { names: names.join('、') || '—' })
+  }
+  if (a.scope === 'USER') {
+    const names = a.userIds.map((id) => memberNameById.value.get(id) || id)
+    return t('kbmanage.aclUser', { names: names.join('、') || '—' })
+  }
   return aclLabel(a.scope)
 })
 
@@ -165,9 +219,9 @@ const editForm = ref({
   description: '',
   sensitivityLevel: 'L2',
   scope: 'ALL',
-  deptIds: '',
-  roleCodes: '',
-  userIds: '',
+  deptIds: [] as string[],
+  roleCodes: [] as string[],
+  userIds: [] as string[],
   enabled: true,
 })
 
@@ -457,46 +511,27 @@ function changePageSize() {
   void load()
 }
 
-function splitIds(raw: string): string[] {
-  return raw
-    .split(/[,，\s]+/)
-    .map((v) => v.trim())
-    .filter(Boolean)
-}
-
 /** 构造并校验 ACL 请求体：范围非法或缺明细时 toast 提示并返回 null */
-function buildAcl(scope: string, deptIdsRaw: string, roleCodesRaw: string, userIdsRaw: string): KbAcl | null {
+function buildAcl(scope: string, deptIds: string[], roleCodes: string[], userIds: string[]): KbAcl | null {
   const acl: KbAcl = { scope }
   if (scope === 'DEPT') {
-    const ids = splitIds(deptIdsRaw)
+    const ids = deptIds.map((v) => v.trim()).filter(Boolean)
     if (!ids.length) {
       toast(t('kbmanage.deptRequired'))
       return null
     }
-    if (ids.some((v) => !/^\d+$/.test(v))) {
-      toast(t('kbmanage.deptNumeric'))
-      return null
-    }
     acl.deptIds = ids
   } else if (scope === 'ROLE') {
-    const codes = splitIds(roleCodesRaw)
+    const codes = roleCodes.map((v) => v.trim()).filter(Boolean)
     if (!codes.length) {
       toast(t('kbmanage.roleRequired'))
       return null
     }
-    if (codes.some((v) => v.length > 64)) {
-      toast(t('kbmanage.roleTooLong'))
-      return null
-    }
     acl.roleCodes = codes
   } else if (scope === 'USER') {
-    const ids = splitIds(userIdsRaw)
+    const ids = userIds.map((v) => v.trim()).filter(Boolean)
     if (!ids.length) {
       toast(t('kbmanage.userRequired'))
-      return null
-    }
-    if (ids.some((v) => !/^\d+$/.test(v))) {
-      toast(t('kbmanage.userNumeric'))
       return null
     }
     acl.userIds = ids
@@ -505,14 +540,15 @@ function buildAcl(scope: string, deptIdsRaw: string, roleCodesRaw: string, userI
 }
 
 function openCreate() {
+  ensureAclOptions()
   form.value = {
     name: '',
     description: '',
     sensitivityLevel: 'L2',
     scope: 'ALL',
-    deptIds: '',
-    roleCodes: '',
-    userIds: '',
+    deptIds: [],
+    roleCodes: [],
+    userIds: [],
     enabled: true,
   }
   showCreate.value = true
@@ -676,14 +712,15 @@ async function downloadDoc(fileId: string) {
 function openEdit() {
   const d = detail.value
   if (!d) return
+  ensureAclOptions()
   editForm.value = {
     name: d.name,
     description: d.description,
     sensitivityLevel: d.sensitivityLevel,
     scope: d.acl.scope,
-    deptIds: d.acl.deptIds.join(','),
-    roleCodes: d.acl.roleCodes.join(','),
-    userIds: d.acl.userIds.join(','),
+    deptIds: [...d.acl.deptIds],
+    roleCodes: [...d.acl.roleCodes],
+    userIds: [...d.acl.userIds],
     enabled: d.enabled,
   }
   showEdit.value = true
@@ -932,6 +969,7 @@ async function confirmDelete() {
 onMounted(() => {
   void loadMe()
   void load()
+  void loadAclOptions()
 })
 </script>
 
@@ -1088,23 +1126,44 @@ onMounted(() => {
           </div>
           <div v-if="form.scope === 'DEPT'" class="form-item kb-field">
             <div class="kb-field-head">
-              <label for="kb-dept">{{ t('kbmanage.deptIdLabel') }} <span class="kb-required">*</span></label>
+              <label>{{ t('kbmanage.deptSelectLabel') }} <span class="kb-required">*</span></label>
+              <span v-if="form.deptIds.length" class="kb-counter">{{ t('kbmanage.selectedN', { n: form.deptIds.length }) }}</span>
             </div>
-            <input id="kb-dept" v-model="form.deptIds" :placeholder="t('kbmanage.deptIdsPh')" />
+            <MultiSelectDropdown
+              v-model="form.deptIds"
+              :options="deptOptions"
+              :placeholder="t('kbmanage.deptSelectPh')"
+              :search-placeholder="t('kbmanage.deptSearchPh')"
+              :empty-text="t('kbmanage.aclOptionsEmpty')"
+            />
             <div class="kb-field-hint">{{ t('kbmanage.deptIdsHint') }}</div>
           </div>
           <div v-if="form.scope === 'ROLE'" class="form-item kb-field">
             <div class="kb-field-head">
-              <label for="kb-role">{{ t('kbmanage.roleCodesLabel') }} <span class="kb-required">*</span></label>
+              <label>{{ t('kbmanage.roleSelectLabel') }} <span class="kb-required">*</span></label>
+              <span v-if="form.roleCodes.length" class="kb-counter">{{ t('kbmanage.selectedN', { n: form.roleCodes.length }) }}</span>
             </div>
-            <input id="kb-role" v-model="form.roleCodes" :placeholder="t('kbmanage.roleCodesPh')" />
+            <MultiSelectDropdown
+              v-model="form.roleCodes"
+              :options="roleOptions"
+              :placeholder="t('kbmanage.roleSelectPh')"
+              :search-placeholder="t('kbmanage.roleSearchPh')"
+              :empty-text="t('kbmanage.aclOptionsEmpty')"
+            />
             <div class="kb-field-hint">{{ t('kbmanage.roleCodesHint') }}</div>
           </div>
           <div v-if="form.scope === 'USER'" class="form-item kb-field">
             <div class="kb-field-head">
-              <label for="kb-user">{{ t('kbmanage.userIdsLabel') }} <span class="kb-required">*</span></label>
+              <label>{{ t('kbmanage.userSelectLabel') }} <span class="kb-required">*</span></label>
+              <span v-if="form.userIds.length" class="kb-counter">{{ t('kbmanage.selectedN', { n: form.userIds.length }) }}</span>
             </div>
-            <input id="kb-user" v-model="form.userIds" :placeholder="t('kbmanage.userIdsPh')" />
+            <MultiSelectDropdown
+              v-model="form.userIds"
+              :options="memberOptions"
+              :placeholder="t('kbmanage.userSelectPh')"
+              :search-placeholder="t('kbmanage.userSearchPh')"
+              :empty-text="t('kbmanage.aclOptionsEmpty')"
+            />
             <div class="kb-field-hint">{{ t('kbmanage.userIdsHint') }}</div>
           </div>
           <label class="kb-check-card">
@@ -1164,7 +1223,6 @@ onMounted(() => {
             </div>
             <div><span class="kb-detail-label">{{ t('doc.owner') }}</span>{{ detail.ownerName || '—' }}</div>
             <div><span class="kb-detail-label">{{ t('kbmanage.aclLabel') }}</span>{{ detailAclText }}</div>
-            <div><span class="kb-detail-label">{{ t('kbmanage.embeddingModel') }}</span>{{ detail.embeddingModel || '—' }}</div>
             <div><span class="kb-detail-label">{{ t('kbmanage.docsChunksLabel') }}</span>{{ t('kbmanage.docsChunks', { docs: detail.documentCount, chunks: detail.chunkCount }) }}</div>
             <div>
               <span class="kb-detail-label">{{ t('kbmanage.indexVersion') }}</span>
@@ -1316,23 +1374,44 @@ onMounted(() => {
           </div>
           <div v-if="editForm.scope === 'DEPT'" class="form-item kb-field">
             <div class="kb-field-head">
-              <label for="kb-edit-dept">{{ t('kbmanage.deptIdLabel') }} <span class="kb-required">*</span></label>
+              <label>{{ t('kbmanage.deptSelectLabel') }} <span class="kb-required">*</span></label>
+              <span v-if="editForm.deptIds.length" class="kb-counter">{{ t('kbmanage.selectedN', { n: editForm.deptIds.length }) }}</span>
             </div>
-            <input id="kb-edit-dept" v-model="editForm.deptIds" :placeholder="t('kbmanage.deptIdsPh')" />
+            <MultiSelectDropdown
+              v-model="editForm.deptIds"
+              :options="deptOptions"
+              :placeholder="t('kbmanage.deptSelectPh')"
+              :search-placeholder="t('kbmanage.deptSearchPh')"
+              :empty-text="t('kbmanage.aclOptionsEmpty')"
+            />
             <div class="kb-field-hint">{{ t('kbmanage.deptIdsHint') }}</div>
           </div>
           <div v-if="editForm.scope === 'ROLE'" class="form-item kb-field">
             <div class="kb-field-head">
-              <label for="kb-edit-role">{{ t('kbmanage.roleCodesLabel') }} <span class="kb-required">*</span></label>
+              <label>{{ t('kbmanage.roleSelectLabel') }} <span class="kb-required">*</span></label>
+              <span v-if="editForm.roleCodes.length" class="kb-counter">{{ t('kbmanage.selectedN', { n: editForm.roleCodes.length }) }}</span>
             </div>
-            <input id="kb-edit-role" v-model="editForm.roleCodes" :placeholder="t('kbmanage.roleCodesPh')" />
+            <MultiSelectDropdown
+              v-model="editForm.roleCodes"
+              :options="roleOptions"
+              :placeholder="t('kbmanage.roleSelectPh')"
+              :search-placeholder="t('kbmanage.roleSearchPh')"
+              :empty-text="t('kbmanage.aclOptionsEmpty')"
+            />
             <div class="kb-field-hint">{{ t('kbmanage.roleCodesHint') }}</div>
           </div>
           <div v-if="editForm.scope === 'USER'" class="form-item kb-field">
             <div class="kb-field-head">
-              <label for="kb-edit-user">{{ t('kbmanage.userIdsLabel') }} <span class="kb-required">*</span></label>
+              <label>{{ t('kbmanage.userSelectLabel') }} <span class="kb-required">*</span></label>
+              <span v-if="editForm.userIds.length" class="kb-counter">{{ t('kbmanage.selectedN', { n: editForm.userIds.length }) }}</span>
             </div>
-            <input id="kb-edit-user" v-model="editForm.userIds" :placeholder="t('kbmanage.userIdsPh')" />
+            <MultiSelectDropdown
+              v-model="editForm.userIds"
+              :options="memberOptions"
+              :placeholder="t('kbmanage.userSelectPh')"
+              :search-placeholder="t('kbmanage.userSearchPh')"
+              :empty-text="t('kbmanage.aclOptionsEmpty')"
+            />
             <div class="kb-field-hint">{{ t('kbmanage.userIdsHint') }}</div>
           </div>
           <label class="kb-check-card">

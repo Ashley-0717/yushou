@@ -2,6 +2,7 @@ package com.yushou.api.knowledge.controller;
 
 import com.yushou.common.api.PageResult;
 import com.yushou.common.api.ApiResponse;
+import com.yushou.api.knowledge.dto.AclOptionsResponse;
 import com.yushou.api.knowledge.dto.AddDocumentsRequest;
 import com.yushou.api.knowledge.dto.AddDocumentsResponse;
 import com.yushou.api.knowledge.dto.CreateKnowledgeBaseRequest;
@@ -16,6 +17,7 @@ import com.yushou.api.knowledge.dto.SearchRequest;
 import com.yushou.api.knowledge.dto.SearchResponse;
 import com.yushou.api.knowledge.dto.UpdateKnowledgeBaseRequest;
 import com.yushou.api.knowledge.service.KbSearchService;
+import com.yushou.api.knowledge.service.KnowledgeBaseAclOptionService;
 import com.yushou.api.knowledge.service.KnowledgeBaseService;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -40,10 +42,14 @@ public class KnowledgeBaseController {
 
     private final KnowledgeBaseService kbService;
     private final KbSearchService searchService;
+    private final KnowledgeBaseAclOptionService aclOptionService;
 
-    public KnowledgeBaseController(KnowledgeBaseService kbService, KbSearchService searchService) {
+    public KnowledgeBaseController(KnowledgeBaseService kbService,
+                                   KbSearchService searchService,
+                                   KnowledgeBaseAclOptionService aclOptionService) {
         this.kbService = kbService;
         this.searchService = searchService;
+        this.aclOptionService = aclOptionService;
     }
 
     /** 7.1 查询知识库列表 GET /api/knowledge_bases */
@@ -64,6 +70,12 @@ public class KnowledgeBaseController {
     @PostMapping
     public ApiResponse<KnowledgeBaseView> create(@RequestBody(required = false) CreateKnowledgeBaseRequest request) {
         return ApiResponse.ok(kbService.create(request));
+    }
+
+    /** 7.11 可见范围选择器选项 GET /api/knowledge_bases/acl_options（需 kb:read） */
+    @GetMapping("/acl_options")
+    public ApiResponse<AclOptionsResponse> aclOptions() {
+        return ApiResponse.ok(aclOptionService.aclOptions());
     }
 
     /** 7.3 查询知识库详情 GET /api/knowledge_bases/{kbId} */

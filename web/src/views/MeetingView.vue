@@ -30,6 +30,7 @@ const meetingId = ref('')
 const meetingList = ref<any[]>([])
 const selectedMeetingId = ref('')
 const audioFileId = ref('')
+const audioInput = ref<HTMLInputElement | null>(null)
 const audioFileName = ref('')
 const uploadingAudio = ref(false)
 const uploadPercent = ref(0)
@@ -107,6 +108,7 @@ function addTodo() {
 
 function removeTodo(index: number) {
   todos.value.splice(index, 1)
+  if (ownerSearchIndex.value >= 0) closeOwnerSearch()
 }
 
 /** 组装提交给后端的待办事项（忽略标题为空的行） */
@@ -144,7 +146,11 @@ const keyPoints = computed(() =>
 const minutesLoaded = ref(false)
 const savingMinutes = ref(false)
 
-const recipientIds = computed(() => selectedRecipients.value.map((r) => r.userId))
+const autoRecipientIds = computed(() => {
+  const ids = participants.value.filter((p: any) => p && p.userId).map((p: any) => String(p.userId))
+  if (ids.length) return ids
+  return currentUserId.value ? [currentUserId.value] : []
+})
 
 interface Recipient {
   userId: string
@@ -156,11 +162,16 @@ const detailLoading = ref(false)
 const detailMeeting = ref<any>(null)
 const detailMinutes = ref<any>(null)
 const deletingId = ref('')
-const selectedRecipients = ref<Recipient[]>([])
-const peopleKeyword = ref('')
-const peopleCandidates = ref<Recipient[]>([])
-const searchingPeople = ref(false)
-let peopleTimer: ReturnType<typeof setTimeout> | null = null
+const refreshingMeetings = ref(false)
+const meetingSearchInput = ref('')
+const meetingSearchKeywords = ref<string[]>([])
+
+/* 待办责任人搜索选择（复用 /directory/users） */
+const ownerSearchIndex = ref(-1)
+const ownerKeyword = ref('')
+const ownerCandidates = ref<Recipient[]>([])
+const ownerSearching = ref(false)
+let ownerTimer: ReturnType<typeof setTimeout> | null = null
 
 /** 已生成纪要列表（来自会议列表中的 minutes 摘要） */
 const generatedList = computed(() =>
@@ -230,65 +241,141 @@ async function deleteMinutesOf(m: any) {
   }
 }
 
-/** 默认接收人：会议参与人；没有参与人时默认当前登录用户（可继续搜索添加/删除） */
-function setDefaultRecipients() {
-  const fromParticipants: Recipient[] = participants.value
-    .filter((p: any) => p && p.userId)
-    .map((p: any) => ({
-      userId: String(p.userId),
-      name: String(p.name || p.userName || p.email || p.userId),
-      email: String(p.email || ''),
-    }))
-  if (fromParticipants.length) {
-    selectedRecipients.value = fromParticipants
-    return
-  }
-  selectedRecipients.value = currentUserId.value
-    ? [{ userId: currentUserId.value, name: currentUserName.value || currentUserId.value, email: '' }]
-    : []
+/** 所有会议检索关键词（已提交关键词 + 正在输入内容） */
+const activeMeetingFilters = computed(() => {
+  const live = meetingSearchInput.value.trim()
+  return live ? [...meetingSearchKeywords.value, live] : meetingSearchKeywords.value
+})
+
+/** 按关键词过滤已有会议下拉选项（匹配标题/状态/编号，忽略大小写） */
+const filteredMeetingList = computed(() => {
+  const kws = activeMeetingFilters.value.filter(Boolean)
+  if (!kws.length) return meetingList.value
+  return meetingList.value.filter((m: any) => {
+    const hay = `${m.title || ''} ${m.status || ''} ${m.meetingId || ''}`.toLowerCase()
+    return kws.every((k) => hay.includes(String(k).toLowerCase()))
+  })
+})
+
+/** 添加会议搜索关键词（回车/点击搜索） */
+function addMeetingKeyword() {
+  const kw = meetingSearchInput.value.trim()
+  if (!kw) return
+  if (!meetingSearchKeywords.value.includes(kw)) meetingSearchKeywords.value.push(kw)
+  meetingSearchInput.value = ''
 }
 
-function onPeopleInput() {
-  if (peopleTimer) clearTimeout(peopleTimer)
-  peopleTimer = setTimeout(() => {
-    void searchPeople()
+/** 逐条删除会议搜索关键词 */
+function removeMeetingKeyword(index: number) {
+  meetingSearchKeywords.value.splice(index, 1)
+}
+
+/** 清除全部会议搜索内容 */
+function clearMeetingSearch() {
+  meetingSearchKeywords.value = []
+  meetingSearchInput.value = ''
+}
+
+/** 刷新会议列表：重新拉取列表、保留当前选中项（如已不存在则清空选中）并提示结果 */
+async function refreshMeetings() {
+  if (refreshingMeetings.value) return
+  refreshingMeetings.value = true
+  try {
+    const d = await api.get('/meetings', { pageSize: 100 })
+    meetingList.value = d?.list || []
+    if (selectedMeetingId.value && !meetingList.value.some((m: any) => String(m.meetingId) === String(selectedMeetingId.value))) {
+      selectedMeetingId.value = ''
+      resetForNewMeeting()
+    }
+    toast(t('mt.meetingsRefreshed', { count: meetingList.value.length }))
+  } catch {
+    /* 错误提示由请求拦截器统一给出 */
+  } finally {
+    refreshingMeetings.value = false
+  }
+}
+
+/** 开始搜索某行待办的责任人 */
+function openOwnerSearch(index: number) {
+  if (ownerTimer) clearTimeout(ownerTimer)
+  ownerSearchIndex.value = index
+  ownerKeyword.value = ''
+  ownerCandidates.value = []
+}
+
+function closeOwnerSearch() {
+  if (ownerTimer) clearTimeout(ownerTimer)
+  ownerSearchIndex.value = -1
+  ownerKeyword.value = ''
+  ownerCandidates.value = []
+}
+
+function onOwnerInputEvent(index: number, e: Event) {
+  const target = e.target as HTMLInputElement
+  onOwnerInput(index, target.value)
+}
+
+function onOwnerInput(index: number, value: string) {
+  if (ownerTimer) clearTimeout(ownerTimer)
+  ownerSearchIndex.value = index
+  ownerKeyword.value = value
+  if (!value.trim()) {
+    ownerCandidates.value = []
+    return
+  }
+  ownerTimer = setTimeout(() => {
+    void searchOwnerCandidates()
   }, 300)
 }
 
-async function searchPeople() {
-  const kw = peopleKeyword.value.trim()
+async function searchOwnerCandidates() {
+  const kw = ownerKeyword.value.trim()
   if (!kw) {
-    peopleCandidates.value = []
+    ownerCandidates.value = []
     return
   }
-  searchingPeople.value = true
+  ownerSearching.value = true
   try {
     const list = await api.get('/directory/users', { keyword: kw, size: 10 })
-    peopleCandidates.value = (Array.isArray(list) ? list : []).map((u: any) => ({
-      userId: String(u?.userId || ''),
-      name: String(u?.name || u?.email || ''),
-      email: String(u?.email || ''),
-    })).filter((u: Recipient) => u.userId)
+    ownerCandidates.value = (Array.isArray(list) ? list : [])
+      .map((u: any) => ({
+        userId: String(u?.userId || ''),
+        name: String(u?.name || u?.email || ''),
+        email: String(u?.email || ''),
+      }))
+      .filter((u: Recipient) => u.userId)
   } catch {
-    peopleCandidates.value = []
+    ownerCandidates.value = []
   } finally {
-    searchingPeople.value = false
+    ownerSearching.value = false
   }
 }
 
-function addRecipient(u: Recipient) {
-  if (!u.userId) return
-  if (selectedRecipients.value.some((r) => r.userId === u.userId)) {
-    return toast(t('mt.recipientExists'))
-  }
-  if (selectedRecipients.value.length >= 50) return toast(t('cal.maxAttendees'))
-  selectedRecipients.value.push({ userId: u.userId, name: u.name || u.email || u.userId, email: u.email || '' })
-  peopleKeyword.value = ''
-  peopleCandidates.value = []
+/** 清除全部责任人搜索内容 */
+function clearOwnerSearchContent() {
+  if (ownerTimer) clearTimeout(ownerTimer)
+  ownerKeyword.value = ''
+  ownerCandidates.value = []
 }
 
-function removeRecipient(index: number) {
-  selectedRecipients.value.splice(index, 1)
+/** 选中候选人作为待办责任人 */
+function pickTodoOwner(index: number, u: Recipient) {
+  const row = todos.value[index]
+  if (!row) return
+  row.ownerId = u.userId
+  row.ownerName = u.name || u.email || u.userId
+  row.resolvedOwnerName = row.ownerName
+  closeOwnerSearch()
+}
+
+/** 移除待办责任人（逐条删除） */
+function clearTodoOwner(index: number) {
+  const row = todos.value[index]
+  if (!row) return
+  row.ownerId = ''
+  row.ownerName = ''
+  row.resolvedOwnerName = ''
+  openOwnerSearch(index)
 }
 
 /** 转写完成才可生成纪要（BUG-R17-001：无转写时禁用按钮，避免无效 409） */
@@ -363,6 +450,12 @@ function startMinutesPolling() {
   }, 2000)
 }
 
+/** 触发隐藏的文件选择框（避免原生文件框显示「未选择文件」） */
+function chooseAudio() {
+  if (uploadingAudio.value) return
+  audioInput.value?.click()
+}
+
 /** 选择录音文件后立即上传（POST /api/files, bizType=MEETING_AUDIO），拿到 fileId */
 async function onAudioChange(e: Event) {
   const input = e.target as HTMLInputElement
@@ -419,6 +512,58 @@ function clearAudio() {
   uploadPercent.value = 0
 }
 
+/** 选中已有会议后若用户手动修改会议信息，视为新建会议：解除已有会议关联但保留当前输入内容 */
+function detachExistingIfEdited() {
+  if (!selectedMeetingId.value) return
+  selectedMeetingId.value = ''
+  meetingId.value = ''
+  participants.value = []
+  transcript.value = null
+  transcriptProgress.value = 0
+  transcripts.value = []
+  minutes.value = null
+  minutesGenerating.value = false
+  minutesProgress.value = 0
+  minutesLoaded.value = false
+  summaryText.value = ''
+  keyPointsText.value = ''
+  todos.value = []
+  closeOwnerSearch()
+  stopTranscriptPolling()
+  stopMinutesPolling()
+  step.value = 1
+}
+
+/** 切回新建会议：清空已有会议带来的主题/时间/议程及转写纪要状态 */
+function resetForNewMeeting() {
+  meetingId.value = ''
+  form.value = { title: '', time: '', remark: '' }
+  participants.value = []
+  transcript.value = null
+  transcriptProgress.value = 0
+  transcripts.value = []
+  minutes.value = null
+  minutesGenerating.value = false
+  minutesProgress.value = 0
+  minutesLoaded.value = false
+  summaryText.value = ''
+  keyPointsText.value = ''
+  todos.value = []
+  closeOwnerSearch()
+  stopTranscriptPolling()
+  stopMinutesPolling()
+  step.value = 1
+}
+
+/** 已有会议下拉切换：仅选择已有会议时才加载并覆盖下方会议主题；切回新建则清空表单 */
+async function onExistingMeetingChange() {
+  if (!selectedMeetingId.value) {
+    resetForNewMeeting()
+    return
+  }
+  await loadDetail(selectedMeetingId.value)
+}
+
 /** 会议详情 */
 async function loadDetail(id?: string) {
   const target = id || selectedMeetingId.value || meetingId.value
@@ -442,7 +587,6 @@ async function loadDetail(id?: string) {
     summaryText.value = ''
     keyPointsText.value = ''
     todos.value = []
-    setDefaultRecipients()
     toast(t('mt.detailLoaded', { title: d.title || target }))
     await loadTranscript()
   } catch {
@@ -488,7 +632,6 @@ async function startFlow() {
       true,
     )
     meetingId.value = String(d?.meetingId || '')
-    selectedMeetingId.value = meetingId.value
     toast(t('mt.created', { suffix: meetingId.value ? t('common.withId', { id: meetingId.value }) : '' }))
     await loadMeetings()
   } catch {
@@ -536,13 +679,20 @@ async function loadTranscript(silent = false) {
     transcriptProgress.value = Number(d?.progress || 0)
     const segs = d?.segments || []
     if (segs.length) {
-      const palette = ['#2563eb', '#16a34a', '#d97706', '#7c3aed']
-      transcripts.value = segs.map((s: any, i: number) => ({
-        time: fmtMs(s.startMs),
-        speaker: s.speakerName || t('mt.speakerN', { n: i + 1 }),
-        color: palette[i % palette.length],
-        text: s.text || '',
-      }))
+      const palette = ['#2563eb', '#16a34a', '#d97706', '#7c3aed', '#db2777', '#0891b2', '#65a30d', '#9333ea']
+      const speakerColors = new Map<string, string>()
+      transcripts.value = segs.map((s: any, i: number) => {
+        const speaker = s.speakerName || t('mt.speakerN', { n: i + 1 })
+        if (!speakerColors.has(speaker)) {
+          speakerColors.set(speaker, palette[speakerColors.size % palette.length])
+        }
+        return {
+          time: fmtMs(s.startMs),
+          speaker,
+          color: speakerColors.get(speaker) as string,
+          text: s.text || '',
+        }
+      })
     } else {
       transcripts.value = []
     }
@@ -734,8 +884,8 @@ async function loadVersions() {
 /** 分发纪要（生成确认单，到日程管理「待我确认」确认） */
 async function confirmSend() {
   if (!meetingId.value) return toast(t('mt.createOrSelect'))
-  if (!selectedRecipients.value.length) return toast(t('mt.chooseRecipient'))
   if (!currentUserId.value) await loadCurrentUser()
+  if (!autoRecipientIds.value.length) return toast(t('mt.chooseRecipient'))
   await loadMinutes()
   if (!minutes.value?.version) return toast(t('mt.noMinutesToSend'))
   try {
@@ -744,7 +894,7 @@ async function confirmSend() {
       {
         minutesVersion: minutes.value.version,
         channels: ['FEISHU_IM'],
-        recipientUserIds: recipientIds.value,
+        recipientUserIds: autoRecipientIds.value,
         message: form.value.remark || '',
         createWorkItems: true,
         syncFeishuTasks: false,
@@ -763,7 +913,6 @@ async function loadCurrentUser() {
     const d = await api.get('/auth/me')
     currentUserId.value = String(d?.user?.userId || '')
     currentUserName.value = String(d?.user?.name || '')
-    if (!selectedRecipients.value.length) setDefaultRecipients()
   } catch {
     /* 错误提示由请求拦截器统一给出 */
   }
@@ -808,7 +957,7 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onGuideKey)
-  if (peopleTimer) clearTimeout(peopleTimer)
+  if (ownerTimer) clearTimeout(ownerTimer)
   stopTranscriptPolling()
   stopMinutesPolling()
 })
@@ -821,16 +970,35 @@ onBeforeUnmount(() => {
         {{ t('mt.title') }}
         <span class="title-actions">
           <span class="guide-entry" @click="showGuide = true">{{ t('mt.guideEntry') }}</span>
-          <span class="more" @click="loadMeetings">{{ t('mt.refreshList') }}</span>
+          <span class="more" :class="{ refreshing: refreshingMeetings }" @click="refreshMeetings">
+            {{ refreshingMeetings ? t('common.loading') : t('mt.refreshList') }}
+          </span>
         </span>
       </div>
 
-      <div class="form-row" style="margin-bottom: 12px">
+      <div v-if="step === 1" class="form-row" style="margin-bottom: 12px">
         <div class="form-item">
           <label>{{ t('mt.existingMeetings') }}</label>
-          <select v-model="selectedMeetingId" @change="loadDetail(selectedMeetingId)">
+          <div class="meeting-search-bar">
+            <div v-if="meetingSearchKeywords.length || meetingSearchInput" class="search-chips">
+              <span v-for="(kw, ki) in meetingSearchKeywords" :key="kw" class="tag tag-blue">
+                {{ kw }}<span class="chip-x" @click="removeMeetingKeyword(ki)">✕</span>
+              </span>
+              <button type="button" class="link-inline" @click="clearMeetingSearch">{{ t('mt.clearAllSearch') }}</button>
+            </div>
+            <div style="display: flex; gap: 6px">
+              <input
+                v-model="meetingSearchInput"
+                :placeholder="t('mt.meetingSearchPh')"
+                style="flex: 1"
+                @keyup.enter="addMeetingKeyword"
+              />
+              <button type="button" class="btn btn-ghost btn-sm" @click="addMeetingKeyword">{{ t('common.search') }}</button>
+            </div>
+          </div>
+          <select v-model="selectedMeetingId" @change="onExistingMeetingChange">
             <option value="">{{ t('mt.selectExisting') }}</option>
-            <option v-for="m in meetingList" :key="m.meetingId" :value="m.meetingId">
+            <option v-for="m in filteredMeetingList" :key="m.meetingId" :value="m.meetingId">
               {{ m.title || m.meetingId }}{{ t('mt.statusWrap', { status: m.status || '—' }) }}
             </option>
           </select>
@@ -841,7 +1009,23 @@ onBeforeUnmount(() => {
             <label>{{ t('mt.audioFile') }}</label>
             <button type="button" class="link-inline" @click="showGuide = true">{{ t('mt.howToGet') }}</button>
           </div>
-          <input type="file" accept=".m4a,.mp3,.wav,audio/*" :disabled="uploadingAudio" @change="onAudioChange" />
+          <input
+            ref="audioInput"
+            type="file"
+            class="audio-file-hidden"
+            accept=".m4a,.mp3,.wav,audio/*"
+            :disabled="uploadingAudio"
+            @change="onAudioChange"
+          />
+          <div class="audio-pick-row">
+            <button
+              type="button"
+              class="btn btn-ghost btn-sm"
+              :disabled="uploadingAudio"
+              @click="chooseAudio"
+            >{{ audioFileName ? t('mt.reselectAudio') : t('mt.chooseAudio') }}</button>
+            <span v-if="!audioFileName && !uploadingAudio" class="audio-none">{{ t('mt.noAudioChosen') }}</span>
+          </div>
           <div v-if="uploadingAudio" class="prog-box" style="margin-top: 8px">
             <div class="progress">
               <div class="progress-fill" :style="{ width: uploadPercent + '%' }"></div>
@@ -873,16 +1057,16 @@ onBeforeUnmount(() => {
         <div class="form-row">
           <div class="form-item">
             <label>{{ t('mt.meetingTitle') }}</label>
-            <input v-model="form.title" :placeholder="t('mt.titlePh')" />
+            <input v-model="form.title" :placeholder="t('mt.titlePh')" @input="detachExistingIfEdited" />
           </div>
           <div class="form-item">
             <label>{{ t('mt.meetingTime') }}</label>
-            <input v-model="form.time" type="datetime-local" />
+            <input v-model="form.time" type="datetime-local" @input="detachExistingIfEdited" />
           </div>
         </div>
         <div class="form-item" style="margin-bottom: 16px">
           <label>{{ t('mt.agendaOptional') }}</label>
-          <input v-model="form.remark" :placeholder="t('mt.agendaPh')" />
+          <input v-model="form.remark" :placeholder="t('mt.agendaPh')" @input="detachExistingIfEdited" />
         </div>
         <div style="display: flex; justify-content: flex-end; margin-top: 18px">
           <button
@@ -991,8 +1175,33 @@ onBeforeUnmount(() => {
                   <td>
                     <input v-model="todo.title" class="todo-input" :placeholder="t('mt.todoItemPh')" />
                   </td>
-                  <td>
-                    <input v-model="todo.ownerName" class="todo-input" :placeholder="t('mt.todoOwnerPh')" />
+                  <td class="owner-cell">
+                    <template v-if="todo.ownerName && ownerSearchIndex !== idx">
+                      <span class="tag tag-blue owner-chip">
+                        {{ todo.ownerName }}<span class="chip-x" @click="clearTodoOwner(idx)">✕</span>
+                      </span>
+                      <button type="button" class="link-inline owner-change" @click="openOwnerSearch(idx)">{{ t('mt.changeOwner') }}</button>
+                    </template>
+                    <template v-else>
+                      <input
+                        class="todo-input"
+                        :value="ownerSearchIndex === idx ? ownerKeyword : ''"
+                        :placeholder="t('mt.todoOwnerSearchPh')"
+                        @focus="openOwnerSearch(idx)"
+                        @input="onOwnerInputEvent(idx, $event)"
+                        @keyup.enter="searchOwnerCandidates"
+                      />
+                      <div v-if="ownerSearchIndex === idx" class="people-candidates card owner-candidates">
+                        <div class="owner-search-head">
+                          <span>{{ ownerSearching ? t('common.searching') : t('mt.todoOwnerSearchHint') }}</span>
+                          <button type="button" class="link-inline" @click="clearOwnerSearchContent">{{ t('mt.clearAllSearch') }}</button>
+                        </div>
+                        <div v-for="u in ownerCandidates" :key="u.userId" class="people-candidate" @click="pickTodoOwner(idx, u)">
+                          <span>{{ u.name || u.email }} <span style="color: var(--text-3)">{{ u.email }}</span></span>
+                          <span style="color: var(--primary)">＋</span>
+                        </div>
+                      </div>
+                    </template>
                   </td>
                   <td>
                     <input v-model="todo.dueDate" class="todo-input" type="date" />
@@ -1037,42 +1246,6 @@ onBeforeUnmount(() => {
         <div v-else class="result-banner">
           <div class="rb-title">{{ t('mt.notReadyTitle') }}</div>
           <div class="rb-desc">{{ t('mt.notReadyDesc') }}</div>
-        </div>
-        <div style="margin: 16px 0">
-          <label style="font-size:calc(12.5px * var(--fs, 1)); color: var(--text-2)">{{ t('mt.recipients') }}</label>
-          <div v-if="selectedRecipients.length" class="attendee-list" style="margin-top: 8px">
-            <span
-              v-for="(r, i) in selectedRecipients"
-              :key="r.userId"
-              class="tag tag-blue"
-              :title="r.email || r.name"
-            >
-              {{ r.name || r.userId }}
-              <span v-if="canManage" class="chip-x" @click="removeRecipient(i)">✕</span>
-            </span>
-          </div>
-          <div v-else style="font-size:calc(12.5px * var(--fs, 1)); color: var(--text-3); margin-top: 8px">{{ t('mt.noRecipients') }}</div>
-          <template v-if="canManage">
-            <div style="display: flex; gap: 6px; margin-top: 8px">
-              <input
-                v-model="peopleKeyword"
-                :placeholder="t('mt.recipientSearchPh')"
-                style="flex: 1"
-                @input="onPeopleInput"
-                @keyup.enter="searchPeople"
-              />
-              <button type="button" class="btn btn-ghost btn-sm" :disabled="searchingPeople" @click="searchPeople">
-                {{ searchingPeople ? t('common.searching') : t('common.search') }}
-              </button>
-            </div>
-            <div v-if="peopleCandidates.length" class="people-candidates card">
-              <div v-for="u in peopleCandidates" :key="u.userId" class="people-candidate" @click="addRecipient(u)">
-                <span>{{ u.name || u.email }} <span style="color: var(--text-3)">{{ u.email }}</span></span>
-                <span style="color: var(--primary)">＋</span>
-              </div>
-            </div>
-            <div class="field-hint">{{ t('mt.recipientsHint') }}</div>
-          </template>
         </div>
         <div class="form-row">
           <div class="form-item">
@@ -1254,6 +1427,14 @@ onBeforeUnmount(() => {
 .link-inline{border:0;background:none;padding:0;color:var(--primary);font-size:calc(12px * var(--fs, 1));cursor:pointer;font-family:inherit}
 .link-inline:hover{text-decoration:underline}
 .field-hint{font-size:calc(11.5px * var(--fs, 1));color:var(--text-3);line-height:calc(1.5 * var(--lh, 1));margin-top:5px}
+.meeting-search-bar{margin-bottom:8px}
+.search-chips{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:6px}
+.owner-cell{position:relative}
+.owner-chip{display:inline-flex;align-items:center;max-width:100%}
+.owner-change{margin-left:4px}
+.owner-candidates{position:absolute;z-index:30;left:0;right:0;min-width:220px;background:var(--card);box-shadow:0 6px 18px rgba(15,23,42,.12)}
+.owner-search-head{display:flex;justify-content:space-between;gap:8px;padding:4px 6px;font-size:calc(11.5px * var(--fs, 1));color:var(--text-3);border-bottom:1px solid var(--border);margin-bottom:4px}
+.more.refreshing{opacity:.6;pointer-events:none}
 .minutes-list{display:flex;flex-direction:column}
 .minutes-row{display:flex;align-items:center;gap:12px;padding:12px 4px;border-bottom:1px solid var(--border);cursor:pointer}
 .minutes-row:last-child{border-bottom:0}
@@ -1273,6 +1454,9 @@ onBeforeUnmount(() => {
 .prog-head{display:flex;justify-content:space-between;align-items:center;gap:12px;font-size:calc(13px * var(--fs, 1));color:var(--text);margin-bottom:10px}
 .prog-hint{font-size:calc(12px * var(--fs, 1));color:var(--text-3);margin-top:8px;line-height:calc(1.6 * var(--lh, 1))}
 .gen-error{background:var(--orange-bg);border:1px solid #fde68a;color:var(--text-2);border-radius:8px;padding:10px 12px;font-size:calc(12.5px * var(--fs, 1));margin-bottom:12px}
+.audio-file-hidden{display:none}
+.audio-pick-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:2px}
+.audio-none{font-size:calc(12px * var(--fs, 1));color:var(--text-3)}
 .audio-picked{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:6px;font-size:calc(12.5px * var(--fs, 1));color:var(--text-2)}
 .audio-ready{color:var(--primary);font-size:calc(12px * var(--fs, 1))}
 .guide-bullets{margin:0;padding-left:18px;font-size:calc(12.5px * var(--fs, 1));color:var(--text-2);line-height:calc(1.8 * var(--lh, 1))}
