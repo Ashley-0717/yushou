@@ -372,7 +372,8 @@ public class MeetingServiceImpl implements MeetingService {
 
         MeetingTranscription transcription = transcriptionMapper.selectLatest(tenantId, meeting.getId());
         if (transcription == null || !"COMPLETED".equals(transcription.getStatus())) {
-            throw BizException.of(ErrorCode.STATE_CONFLICT, "transcription is not completed yet");
+            throw BizException.of(ErrorCode.STATE_CONFLICT, "transcription is not completed yet",
+                    "会议转写尚未完成，请等待转写完成后再校对发言人");
         }
         List<TranscriptSpeakerVO> speakers = parseSpeakers(transcription.getSpeakers());
         Map<String, TranscriptSpeakerVO> speakerById = new LinkedHashMap<>();
@@ -434,7 +435,8 @@ public class MeetingServiceImpl implements MeetingService {
         Meeting meeting = requireVisibleMeeting(tenantId, userId, principal.userId(), meetingId);
         MeetingTranscription transcription = transcriptionMapper.selectLatest(tenantId, meeting.getId());
         if (transcription == null || !"COMPLETED".equals(transcription.getStatus())) {
-            throw BizException.of(ErrorCode.STATE_CONFLICT, "transcription is not completed yet");
+            throw BizException.of(ErrorCode.STATE_CONFLICT, "transcription is not completed yet",
+                    "会议转写尚未完成，请先完成转写再生成纪要");
         }
         MeetingMinute minute = minuteMapper.selectByMeeting(tenantId, meeting.getId());
         if (minute != null && "GENERATING".equals(minute.getStatus())) {

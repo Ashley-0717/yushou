@@ -145,6 +145,14 @@ class MeetingServiceImplTest {
                         e -> assertThat(e.getErrorCode()).isEqualTo(errorCode));
     }
 
+    private static void assertBiz(ThrowableAssert.ThrowingCallable call, String errorCode, String userTip) {
+        assertThatThrownBy(call)
+                .isInstanceOfSatisfying(BizException.class, e -> {
+                    assertThat(e.getErrorCode()).isEqualTo(errorCode);
+                    assertThat(e.getUserTip()).isEqualTo(userTip);
+                });
+    }
+
     private Meeting visibleMeeting() {
         Meeting meeting = new Meeting();
         meeting.setId(MEETING_ID);
@@ -812,7 +820,8 @@ class MeetingServiceImplTest {
         rename.setSpeakerId("spk_1");
         rename.setSpeakerName("张三");
         request.setSpeakers(List.of(rename));
-        assertBiz(() -> service.updateSpeakers("1001", request), "A0430");
+        assertBiz(() -> service.updateSpeakers("1001", request), "A0430",
+                "会议转写尚未完成，请等待转写完成后再校对发言人");
     }
 
     @Test
@@ -921,7 +930,8 @@ class MeetingServiceImplTest {
         stubMeeting(visibleMeeting());
         when(transcriptionMapper.selectLatest(TENANT_ID, MEETING_ID))
                 .thenReturn(transcription(2001L, "PROCESSING", 60));
-        assertBiz(() -> service.generateMinutes("1001", new GenerateMinutesRequest()), "A0430");
+        assertBiz(() -> service.generateMinutes("1001", new GenerateMinutesRequest()), "A0430",
+                "会议转写尚未完成，请先完成转写再生成纪要");
         verify(taskPort, never()).createTask(any());
         verify(minuteMapper, never()).insertMinute(any());
     }
@@ -930,7 +940,8 @@ class MeetingServiceImplTest {
     void generateMinutes_missingTranscriptionReturnsA0430() {
         stubMeeting(visibleMeeting());
         when(transcriptionMapper.selectLatest(TENANT_ID, MEETING_ID)).thenReturn(null);
-        assertBiz(() -> service.generateMinutes("1001", new GenerateMinutesRequest()), "A0430");
+        assertBiz(() -> service.generateMinutes("1001", new GenerateMinutesRequest()), "A0430",
+                "会议转写尚未完成，请先完成转写再生成纪要");
         verify(taskPort, never()).createTask(any());
     }
 
