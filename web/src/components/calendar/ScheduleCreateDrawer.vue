@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, reactive, ref } from 'vue'
 import { toast } from '../../composables/useToast'
 import { api } from '../../api/http'
-import { formatGmtLocal, gmtToLocalInfo, localToGmt } from '../../utils/date'
+import { formatGmtLocal, gmtToLocalInfo, localDateStr, localToGmt } from '../../utils/date'
 import { normalizePriority } from '../../utils/labels'
 
 const emit = defineEmits<{
@@ -24,6 +24,10 @@ interface DirectoryUser {
   email: string
 }
 
+type CreateMode = 'smart' | 'manual'
+
+/** 创建方式：smart=自然语言智能解析，manual=直接填写表单 */
+const mode = ref<CreateMode>('smart')
 const draftText = ref('')
 const draft = reactive({
   title: '',
@@ -32,6 +36,7 @@ const draft = reactive({
   end: '',
   priority: 'MEDIUM',
   description: '',
+  location: '',
 })
 /** 结构化参与人：已匹配（matchedFlag=true）提交 attendeeUserIds；未匹配/歧义仅展示与提示 */
 const draftAttendees = ref<DraftAttendee[]>([])
@@ -50,12 +55,24 @@ const draftStatus = ref('')
 const conflicts = ref<any[]>([])
 const alternatives = ref<any[]>([])
 const missingFields = ref<string[]>([])
+/** 手动模式未生成草稿时也展示填写表单；智能模式解析出草稿后才展示 */
+const showForm = computed(() => mode.value === 'manual' || Boolean(draftId.value))
 
 function browserTimeZone(): string {
   try {
     return Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Shanghai'
   } catch {
     return 'Asia/Shanghai'
+  }
+}
+
+function switchMode(next: CreateMode) {
+  if (loading.value || mode.value === next) return
+  mode.value = next
+  if (next === 'manual' && !draftId.value) {
+    if (!draft.date) draft.date = localDateStr()
+    if (!draft.start) draft.start = '09:00'
+    if (!draft.end) draft.end = '10:00'
   }
 }
 
@@ -72,6 +89,7 @@ function applyDraft(d: any) {
   draft.date = s?.date || ''
   draft.start = s?.time || ''
   draft.end = e?.time || ''
+  draft.location = d?.location || ''
   // 后端尚未支持 priority/description 时保留当前表单值（字段上线后自动回显服务端值）
   if (d && Object.prototype.hasOwnProperty.call(d, 'priority')) draft.priority = normalizePriority(d.priority)
   if (d && Object.prototype.hasOwnProperty.call(d, 'description')) draft.description = d.description || ''
@@ -85,6 +103,12 @@ function applyDraft(d: any) {
   }))
   peopleKeyword.value = ''
   peopleCandidates.value = []
+}
+
+function matchedAttendeeIds(): string[] {
+  return Array.from(
+    new Set(draftAttendees.value.filter((a) => a.matchedFlag && a.userId).map((a) => a.userId)),
+  ).slice(0, 50)
 }
 
 /** 创建日程草稿（自然语言解析 + 冲突检测） */
@@ -110,30 +134,64 @@ async function parseDraft() {
   }
 }
 
-/** 由草稿编辑表单构造 PUT 请求体：标题 / 时间（GMT）/ 已匹配参与人 / 优先级 / 描述 */
+/** 直接填写模式：用结构化字段创建草稿（不传 text，后端 source=STRUCTURED）并检测冲突 */
+async function createManualDraft() {
+  if (loading.value) return
+  if (!draft.title.trim()) return toast('请输入日程标题')
+  if (!draft.date || !draft.start || !draft.end) return toast('请填写完整的日期与起止时间')
+  const startTime = localToGmt(draft.date, draft.start)
+  const endTime = localToGmt(draft.date, draft.end)
+  if (!startTime || !endTime || endTime <= startTime) {
+    return toast('结束时间需晚于开始时间')
+  }
+  loading.value = true
+  try {
+    const d = await api.post(
+      '/schedule_drafts',
+      {
+        title: draft.title.trim(),
+        startTime,
+        endTime,
+        priority: draft.priority,
+        description: draft.description,
+        location: draft.location.trim(),
+        attendeeUserIds: matchedAttendeeIds(),
+        timeZone: browserTimeZone(),
+      },
+      true,
+    )
+    applyDraft(d)
+    const conflictTip = conflicts.value.length ? `，冲突 ${conflicts.value.length} 项` : ''
+    toast(`草稿已生成并检测${conflictTip}`)
+  } catch {
+    /* 错误提示由请求拦截器统一给出 */
+  } finally {
+    loading.value = false
+  }
+}
+
+/** 由草稿编辑表单构造 PUT 请求体：标题 / 时间（GMT）/ 已匹配参与人 / 优先级 / 描述 / 地点 */
 function buildDraftPayload(): Record<string, any> | null {
   if (!draft.date || !draft.start || !draft.end) return null
   const startTime = localToGmt(draft.date, draft.start)
   const endTime = localToGmt(draft.date, draft.end)
   if (!startTime || !endTime || endTime <= startTime) return null
-  const ids = Array.from(
-    new Set(draftAttendees.value.filter((a) => a.matchedFlag && a.userId).map((a) => a.userId)),
-  ).slice(0, 50)
   return {
     version: draftVersion.value,
     title: draft.title,
     startTime,
     endTime,
-    attendeeUserIds: ids,
+    attendeeUserIds: matchedAttendeeIds(),
     priority: draft.priority,
     description: draft.description,
+    location: draft.location,
   }
 }
 
-/** 保存草稿编辑（标题/起止时间/参与人/优先级/描述）并重新检测；409/A0430 由拦截器提示 */
+/** 保存草稿编辑（标题/起止时间/参与人/优先级/描述/地点）并重新检测；409/A0430 由拦截器提示 */
 async function saveDraft(silent = false): Promise<boolean> {
   if (!draftId.value) {
-    toast('请先点击「解析并生成草稿」')
+    toast('请先生成日程草稿')
     return false
   }
   const payload = buildDraftPayload()
@@ -147,16 +205,16 @@ async function saveDraft(silent = false): Promise<boolean> {
     if (!silent) toast(`草稿已保存并重新检测：${draftStatus.value}`)
     return true
   } catch {
-    /* 错误提示由请求拦截器统一给出（版本冲突 A0430 时请重新解析草稿） */
+    /* 错误提示由请求拦截器统一给出（版本冲突 A0430 时请重新生成草稿） */
     return false
   }
 }
 
 /** 按建议时间修改草稿并重新检测（连同当前表单编辑与参与人一起提交） */
 async function adoptSuggested() {
-  if (!draftId.value) return toast('请先点击「解析并生成草稿」')
+  if (!draftId.value) return toast('请先生成日程草稿')
   const alt = alternatives.value[0]
-  if (!alt) return toast('当前没有可用的建议时间，可直接编辑表单后重新解析')
+  if (!alt) return toast('当前没有可用的建议时间，可直接编辑表单后重新检测')
   const s = gmtToLocalInfo(alt.startTime || '')
   const e = gmtToLocalInfo(alt.endTime || '')
   if (!s || !e) return toast('建议时间格式异常')
@@ -169,7 +227,7 @@ async function adoptSuggested() {
 
 /** 提交创建日程（返回确认单，到日程管理「待我确认」确认）：先保存当前编辑，再对未匹配参与人确认后提交 */
 async function forceCreate() {
-  if (!draftId.value) return toast('请先点击「解析并生成草稿」')
+  if (!draftId.value) return toast('请先生成日程草稿')
   const saved = await saveDraft(true)
   if (!saved) return
   const unmatched = draftAttendees.value.filter((a) => !a.matchedFlag).map((a) => a.name || a.userId)
@@ -246,27 +304,49 @@ onBeforeUnmount(() => {
   <div class="drawer-mask" @click.self="emit('close')">
     <aside class="drawer-panel drawer-panel-create">
       <div class="drawer-head">
-        <div class="drawer-title">智能创建日程</div>
+        <div class="drawer-title">创建日程</div>
         <button type="button" class="pop-close" aria-label="关闭" @click="emit('close')">✕</button>
       </div>
 
       <div class="drawer-body">
-        <div class="form-item" style="margin-bottom: 8px">
-          <label>用自然语言描述日程</label>
-          <textarea
-            v-model="draftText"
-            class="chat-input"
-            style="width: 100%; min-height: 64px"
-            maxlength="500"
-            placeholder="例如：下周三下午两点和产品部评审 Q4 方案，地点 会议室A，提前 15 分钟提醒，参与人 Linda"
-          ></textarea>
+        <div class="mode-tabs">
+          <button
+            type="button"
+            class="mode-tab"
+            :class="{ active: mode === 'smart' }"
+            @click="switchMode('smart')"
+          >
+            智能解析
+          </button>
+          <button
+            type="button"
+            class="mode-tab"
+            :class="{ active: mode === 'manual' }"
+            @click="switchMode('manual')"
+          >
+            直接填写
+          </button>
         </div>
-        <button class="btn btn-primary" style="width: 100%" :disabled="loading" @click="parseDraft">
-          {{ loading ? '解析中…' : '解析并生成草稿' }}
-        </button>
 
-        <template v-if="draftId">
-          <div class="drawer-section-title">
+        <template v-if="mode === 'smart'">
+          <div class="form-item" style="margin-bottom: 8px">
+            <label>用自然语言描述日程</label>
+            <textarea
+              v-model="draftText"
+              class="chat-input"
+              style="width: 100%; min-height: 64px"
+              maxlength="500"
+              placeholder="例如：下周三下午两点和产品部评审 Q4 方案，地点 会议室A，提前 15 分钟提醒，参与人 Linda"
+            ></textarea>
+          </div>
+          <button class="btn btn-primary" style="width: 100%" :disabled="loading" @click="parseDraft">
+            {{ loading ? '解析中…' : '解析并生成草稿' }}
+          </button>
+        </template>
+        <div v-else-if="!draftId" class="drawer-section-title" style="margin-top: 4px">填写日程信息</div>
+
+        <template v-if="showForm">
+          <div v-if="draftId" class="drawer-section-title">
             日程草稿 · 待确认
             <span class="draft-ver">{{ draftStatus }} · v{{ draftVersion }}</span>
           </div>
@@ -274,11 +354,15 @@ onBeforeUnmount(() => {
           <div class="form-row" style="margin-bottom: 10px">
             <div class="form-item">
               <label>标题</label>
-              <input v-model="draft.title" maxlength="100" placeholder="解析后自动填入" />
+              <input
+                v-model="draft.title"
+                maxlength="100"
+                :placeholder="draftId ? '解析后自动填入' : '请输入日程标题'"
+              />
             </div>
             <div class="form-item">
               <label>日期</label>
-              <input v-model="draft.date" placeholder="YYYY-MM-DD" />
+              <input v-model="draft.date" type="date" />
             </div>
           </div>
           <div class="form-row" style="margin-bottom: 10px">
@@ -299,6 +383,10 @@ onBeforeUnmount(() => {
                 <option value="URGENT">紧急</option>
               </select>
             </div>
+          </div>
+          <div class="form-item" style="margin-bottom: 10px">
+            <label>地点（可选）</label>
+            <input v-model="draft.location" maxlength="200" placeholder="如：会议室 A / 线上会议" />
           </div>
           <div class="form-item" style="margin-bottom: 10px">
             <label>描述 / 备注（可选）</label>
@@ -351,32 +439,72 @@ onBeforeUnmount(() => {
             </div>
           </div>
 
-          <div class="conflict-box">
-            <template v-if="conflicts.length">
-              <div>
-                <div v-for="(c, i) in conflicts" :key="i">
-                  ⚠️ {{ c.description || '检测到冲突' }}<template v-if="c.attendeeName">（{{ c.attendeeName }}）</template>
+          <template v-if="draftId">
+            <div class="conflict-box">
+              <template v-if="conflicts.length">
+                <div>
+                  <div v-for="(c, i) in conflicts" :key="i">
+                    ⚠️ {{ c.description || '检测到冲突' }}<template v-if="c.attendeeName">（{{ c.attendeeName }}）</template>
+                  </div>
+                  <div v-if="alternatives.length" style="margin-top: 6px">
+                    建议改至 <b>{{ formatGmtLocal(alternatives[0].startTime) }} – {{ formatGmtLocal(alternatives[0].endTime) }}</b>（本地时间）
+                  </div>
                 </div>
-                <div v-if="alternatives.length" style="margin-top: 6px">
-                  建议改至 <b>{{ formatGmtLocal(alternatives[0].startTime) }} – {{ formatGmtLocal(alternatives[0].endTime) }}</b>（本地时间）
-                </div>
-              </div>
-            </template>
-            <template v-else-if="missingFields.length">⚠️ 缺失必填字段：{{ missingFields.join('、') }}</template>
-            <template v-else>未检测到时间冲突</template>
-          </div>
+              </template>
+              <template v-else-if="missingFields.length">⚠️ 缺失必填字段：{{ missingFields.join('、') }}</template>
+              <template v-else>未检测到时间冲突</template>
+            </div>
 
-          <div class="drawer-actions" style="margin-top: 12px">
-            <button class="btn btn-ghost btn-sm" @click="saveDraft()">保存并重新检测</button>
-            <button class="btn btn-primary btn-sm" @click="adoptSuggested">采用建议时间</button>
-            <button class="btn btn-ghost btn-sm" @click="forceCreate">仍按原时间创建</button>
-          </div>
+            <div class="drawer-actions" style="margin-top: 12px">
+              <button class="btn btn-ghost btn-sm" @click="saveDraft()">保存并重新检测</button>
+              <button class="btn btn-primary btn-sm" @click="adoptSuggested">采用建议时间</button>
+              <button class="btn btn-ghost btn-sm" @click="forceCreate">仍按原时间创建</button>
+            </div>
+          </template>
+          <template v-else>
+            <button
+              class="btn btn-primary"
+              style="width: 100%; margin-top: 12px"
+              :disabled="loading"
+              @click="createManualDraft"
+            >
+              {{ loading ? '检测中…' : '生成草稿并检测冲突' }}
+            </button>
+          </template>
         </template>
 
         <div v-else class="empty-hint" style="padding: 22px 0 8px">
-          输入日程描述并点击「解析并生成草稿」后，将在此编辑标题、时间、参与人与优先级，并显示冲突提示
+          输入日程描述并点击「解析并生成草稿」，或切换到「直接填写」手动录入标题与时间，随后可在此编辑并查看冲突提示
         </div>
       </div>
     </aside>
   </div>
 </template>
+
+<style scoped>
+.mode-tabs {
+  display: flex;
+  gap: 4px;
+  padding: 4px;
+  margin-bottom: 14px;
+  background: var(--bg);
+  border-radius: 10px;
+}
+.mode-tab {
+  flex: 1;
+  height: 32px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-2);
+  font-size: 13px;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s;
+}
+.mode-tab.active {
+  background: var(--card);
+  color: var(--primary);
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(16, 24, 40, 0.08);
+}
+</style>
