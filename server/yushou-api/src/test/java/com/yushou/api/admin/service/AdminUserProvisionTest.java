@@ -321,4 +321,90 @@ class AdminUserProvisionTest {
         assertThat(result.getRoleCodes()).containsExactly("EMPLOYEE", "KB_ADMIN");
         verify(audit).record("USER_ROLE_UPDATE", "app_user", String.valueOf(userId));
     }
+
+    private static Role role(long id, String code) {
+        Role role = new Role();
+        role.setId(id);
+        role.setTenantId(TENANT_ID);
+        role.setCode(code);
+        return role;
+    }
+
+    private void loginAsExecutive() {
+        AuthContext.set(new UserPrincipal(USER, TENANT, "d-1", "管理者", "boss@example.com",
+                Set.of("EXECUTIVE"), Set.of("admin:user:read", "admin:user:write"), 0));
+    }
+
+    @Test
+    void executiveWithUserWriteCannotGrantPlatformAdminRole() {
+        long userId = 2136433688833871874L;
+        long platformAdminRoleId = 1938471029384762004L;
+        loginAsExecutive();
+        AppUser user = new AppUser();
+        user.setId(userId);
+        user.setTenantId(TENANT_ID);
+        user.setSessionVersion(0);
+        when(appUserMapper.selectById(userId)).thenReturn(user);
+        when(roleMapper.selectList(any())).thenReturn(List.of(employeeRole(), role(platformAdminRoleId, "PLATFORM_ADMIN")));
+
+        AdminRequests.UserRolesRequest request = new AdminRequests.UserRolesRequest();
+        request.setRoleIds(List.of(String.valueOf(platformAdminRoleId)));
+        request.setVersion(0);
+
+        assertThatThrownBy(() -> service.updateRoles(String.valueOf(userId), request))
+                .isInstanceOf(BizException.class)
+                .extracting("errorCode").isEqualTo("A0302");
+        verify(userRoleMapper, never()).delete(any());
+    }
+
+    @Test
+    void executiveWithUserWriteCanAssignOrdinaryRoles() {
+        long userId = 2136433688833871875L;
+        long kbAdminRoleId = 1938471029384762005L;
+        loginAsExecutive();
+        AppUser user = new AppUser();
+        user.setId(userId);
+        user.setTenantId(TENANT_ID);
+        user.setSessionVersion(0);
+        when(appUserMapper.selectById(userId)).thenReturn(user);
+        when(roleMapper.selectList(any())).thenReturn(List.of(employeeRole(), role(kbAdminRoleId, "KB_ADMIN")));
+        when(userRoleMapper.selectList(any())).thenReturn(List.of());
+
+        AdminRequests.UserRolesRequest request = new AdminRequests.UserRolesRequest();
+        request.setRoleIds(List.of(String.valueOf(EMPLOYEE_ROLE_ID), String.valueOf(kbAdminRoleId)));
+        request.setVersion(0);
+
+        AdminDtos.UserRoleResult result = service.updateRoles(String.valueOf(userId), request);
+
+        assertThat(result.getRoleCodes()).containsExactly("EMPLOYEE", "KB_ADMIN");
+        verify(userRoleMapper, org.mockito.Mockito.times(2)).insert(any(UserRole.class));
+    }
+
+    @Test
+    void executiveCannotManagePlatformAdminAccount() {
+        long userId = 2136433688833871876L;
+        long platformAdminRoleId = 1938471029384762004L;
+        loginAsExecutive();
+        AppUser user = new AppUser();
+        user.setId(userId);
+        user.setTenantId(TENANT_ID);
+        user.setSessionVersion(0);
+        when(appUserMapper.selectById(userId)).thenReturn(user);
+        when(roleMapper.selectList(any()))
+                .thenReturn(List.of(employeeRole(), role(platformAdminRoleId, "PLATFORM_ADMIN")));
+        UserRole binding = new UserRole();
+        binding.setTenantId(TENANT_ID);
+        binding.setUserId(userId);
+        binding.setRoleId(platformAdminRoleId);
+        when(userRoleMapper.selectList(any())).thenReturn(List.of(binding));
+
+        AdminRequests.UserRolesRequest request = new AdminRequests.UserRolesRequest();
+        request.setRoleIds(List.of(String.valueOf(EMPLOYEE_ROLE_ID)));
+        request.setVersion(0);
+
+        assertThatThrownBy(() -> service.updateRoles(String.valueOf(userId), request))
+                .isInstanceOf(BizException.class)
+                .extracting("errorCode").isEqualTo("A0302");
+        verify(userRoleMapper, never()).delete(any());
+    }
 }

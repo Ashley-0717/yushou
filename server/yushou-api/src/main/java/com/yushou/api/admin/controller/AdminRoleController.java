@@ -32,8 +32,8 @@ public class AdminRoleController {
     private final AdminRoleService service;
     private final ReauthGuard reauthGuard;
 
+    /** 权限在 Service 内校验：admin:role:manage / admin:user:read / admin:user:write 任一即可（用户管理页需要角色目录）。 */
     @GetMapping
-    @RequirePermissions(AdminCodes.ROLE_MANAGE)
     public ApiResponse<List<AdminDtos.RoleVO>> list(
             @RequestParam(value = "keyword", required = false) String keyword) {
         return ApiResponse.ok(service.list(keyword));

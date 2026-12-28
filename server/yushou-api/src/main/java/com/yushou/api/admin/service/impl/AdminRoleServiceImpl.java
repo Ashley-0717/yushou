@@ -14,11 +14,15 @@ import com.yushou.api.admin.support.AdminCodes;
 import com.yushou.api.admin.support.AdminIds;
 import com.yushou.api.admin.support.AdminJson;
 import com.yushou.api.admin.support.AdminTime;
+import com.yushou.api.framework.auth.AuthContext;
+import com.yushou.api.framework.auth.PermissionProvider;
+import com.yushou.api.framework.auth.UserPrincipal;
 import com.yushou.common.api.ErrorCode;
 import com.yushou.common.exception.BizException;
 import com.yushou.model.entity.Role;
 import com.yushou.model.entity.UserRole;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
 
 import java.time.OffsetDateTime;
@@ -27,6 +31,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 
 /** 15.3 角色管理（4 端点）。 */
 @Service
@@ -36,9 +41,21 @@ public class AdminRoleServiceImpl implements AdminRoleService {
     private final RoleMapper roleMapper;
     private final UserRoleMapper userRoleMapper;
     private final AdminAuditRecorder audit;
+    private final ObjectProvider<PermissionProvider> permissionProvider;
 
+    /**
+     * 角色目录查询：角色权限管理（admin:role:manage）或用户管理（admin:user:read / admin:user:write）均可访问。
+     * 用户管理页分配角色时需要拉取角色目录，但用户管理员不应因此获得角色配置/变更权限。
+     */
     @Override
     public List<AdminDtos.RoleVO> list(String keyword) {
+        UserPrincipal principal = AuthContext.require();
+        Set<String> perms = permissionsOf(principal);
+        if (!perms.contains(AdminCodes.ROLE_MANAGE)
+                && !perms.contains(AdminCodes.USER_READ)
+                && !perms.contains(AdminCodes.USER_WRITE)) {
+            throw BizException.of(ErrorCode.FORBIDDEN, "missing permission: " + AdminCodes.ROLE_MANAGE);
+        }
         long tenantId = AdminAuthSupport.tenantId();
         List<Role> rows = roleMapper.selectList(new LambdaQueryWrapper<Role>()
                 .eq(Role::getTenantId, tenantId)
@@ -148,6 +165,17 @@ public class AdminRoleServiceImpl implements AdminRoleService {
             throw BizException.paramInvalid("invalid dataScope: " + value);
         }
         return value;
+    }
+
+    private Set<String> permissionsOf(UserPrincipal principal) {
+        PermissionProvider provider = permissionProvider.getIfAvailable();
+        if (provider != null) {
+            Set<String> resolved = provider.permissionsOf(principal);
+            if (resolved != null) {
+                return resolved;
+            }
+        }
+        return principal.permissions() == null ? Set.of() : principal.permissions();
     }
 
     private Role requireRole(long id, long tenantId) {
