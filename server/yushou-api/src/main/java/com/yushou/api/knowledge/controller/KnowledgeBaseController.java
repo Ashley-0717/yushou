@@ -80,7 +80,7 @@ public class KnowledgeBaseController {
         return ApiResponse.ok(kbService.update(kbId, request));
     }
 
-    /** 7.5 删除知识库 DELETE /api/knowledge_bases/{kbId}（需 kb:manage + owner/admin + X-Reauth-Token） */
+    /** 7.5 删除知识库 DELETE /api/knowledge_bases/{kbId}（需创建人本人/知识库管理员/管理者/平台管理员 + X-Reauth-Token） */
     @Idempotent
     @DeleteMapping("/{kbId}")
     public ApiResponse<DeleteKnowledgeBaseResponse> delete(
