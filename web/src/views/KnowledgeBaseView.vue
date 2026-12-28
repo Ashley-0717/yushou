@@ -1181,66 +1181,97 @@ onMounted(() => {
     </div>
 
     <!-- 知识库详情与管理弹窗 -->
-    <div v-if="detailOpen" class="modal-mask" @click.self="closeDetail">
-      <div class="card card-pad modal-card kb-detail-card">
-        <div class="card-title" style="margin-bottom: 10px">
-          {{ detail?.name || t('kbmanage.detailTitle') }}
-          <span v-if="detail" class="tag" :class="indexClass(detail.indexStatus)">{{ indexLabel(detail.indexStatus) }}</span>
-          <span class="more" style="cursor: pointer" @click="closeDetail">✕ {{ t('common.close') }}</span>
+    <div v-if="detailOpen" class="modal-mask kb-modal-mask" role="dialog" aria-modal="true" @click.self="closeDetail">
+      <div class="card modal-card kb-detail-modal">
+        <div class="kb-detail-head">
+          <div class="kb-detail-title-row">
+            <div class="kb-detail-title-group">
+              <div class="kb-detail-title">{{ detail?.name || t('kbmanage.detailTitle') }}</div>
+              <span v-if="detail" class="tag" :class="indexClass(detail.indexStatus)">{{ indexLabel(detail.indexStatus) }}</span>
+            </div>
+            <button type="button" class="kb-modal-close" :aria-label="t('common.close')" @click="closeDetail">×</button>
+          </div>
+          <div v-if="detail" class="kb-detail-bar">
+            <div class="kb-detail-actions">
+              <button v-if="canManageDetail" class="btn btn-ghost btn-sm" @click="openEdit">{{ t('common.edit') }}</button>
+              <button v-if="canManageDetail" class="btn btn-ghost btn-sm" @click="openAddDocs">{{ t('kbmanage.addDocsBtn') }}</button>
+              <button
+                v-if="canManageDetail"
+                class="btn btn-primary btn-sm"
+                :disabled="detail.indexStatus === 'REBUILDING'"
+                @click="openReindex"
+              >
+                {{ detail.indexStatus === 'REBUILDING' ? t('kbmanage.reindexing') : t('kbmanage.reindexBtn') }}
+              </button>
+            </div>
+            <span class="kb-detail-updated">{{ t('kbmanage.lastUpdated', { time: detail.updatedAt || '—' }) }}</span>
+          </div>
         </div>
 
-        <div v-if="detailLoading && !detail" class="empty-hint" style="padding: 40px 0">{{ t('kbmanage.loadingDetail') }}</div>
+        <div v-if="detailLoading && !detail" class="empty-hint kb-detail-loading">{{ t('kbmanage.loadingDetail') }}</div>
 
-        <template v-if="detail">
-          <div class="kb-detail-actions">
-            <button v-if="canManageDetail" class="btn btn-ghost btn-sm" @click="openEdit">{{ t('common.edit') }}</button>
-            <button v-if="canManageDetail" class="btn btn-ghost btn-sm" @click="openAddDocs">{{ t('kbmanage.addDocsBtn') }}</button>
-            <button
-              v-if="canManageDetail"
-              class="btn btn-primary btn-sm"
-              :disabled="detail.indexStatus === 'REBUILDING'"
-              @click="openReindex"
-            >
-              {{ detail.indexStatus === 'REBUILDING' ? t('kbmanage.reindexing') : t('kbmanage.reindexBtn') }}
-            </button>
-            <div class="kb-spacer"></div>
-            <span class="kb-sub">{{ t('kbmanage.lastUpdated', { time: detail.updatedAt || '—' }) }}</span>
-          </div>
-
-          <div v-if="detail.indexStatus === 'FAILED' && detail.indexInfo?.failedReason" class="kb-warn" style="margin-bottom: 12px">
+        <div v-if="detail" class="kb-detail-body">
+          <div v-if="detail.indexStatus === 'FAILED' && detail.indexInfo?.failedReason" class="kb-warn kb-detail-warn">
             {{ t('kbmanage.reindexFailed', { reason: detail.indexInfo.failedReason }) }}
           </div>
 
           <div class="kb-detail-grid">
-            <div><span class="kb-detail-label">{{ t('kbmanage.kbIdLabel') }}</span><span class="kb-id">{{ detail.kbId }}</span></div>
-            <div>
+            <div class="kb-detail-item">
+              <span class="kb-detail-label">{{ t('kbmanage.kbIdLabel') }}</span>
+              <span class="kb-id kb-detail-mono">{{ detail.kbId }}</span>
+            </div>
+            <div class="kb-detail-item">
               <span class="kb-detail-label">{{ t('doc.sensitivity') }}</span>
               <span class="tag" :class="sensClass(detail.sensitivityLevel)">{{ sensLabel(detail.sensitivityLevel) }}</span>
             </div>
-            <div>
+            <div class="kb-detail-item">
               <span class="kb-detail-label">{{ t('kbmanage.thStatus') }}</span>
               <span class="tag" :class="detail.enabled ? 'tag-green' : 'tag-gray'">{{ detail.enabled ? t('kbmanage.enabledOn') : t('kbmanage.enabledOff') }}</span>
             </div>
-            <div><span class="kb-detail-label">{{ t('doc.owner') }}</span>{{ detail.ownerName || '—' }}</div>
-            <div><span class="kb-detail-label">{{ t('kbmanage.aclLabel') }}</span>{{ detailAclText }}</div>
-            <div><span class="kb-detail-label">{{ t('kbmanage.docsChunksLabel') }}</span>{{ t('kbmanage.docsChunks', { docs: detail.documentCount, chunks: detail.chunkCount }) }}</div>
-            <div>
-              <span class="kb-detail-label">{{ t('kbmanage.indexVersion') }}</span>
-              <span class="tag" :class="indexClass(detail.indexStatus)">{{ indexLabel(detail.indexStatus) }}</span>
-              <span class="kb-sub" style="margin-left: 4px">v{{ detail.indexVersion }}</span>
+            <div class="kb-detail-item">
+              <span class="kb-detail-label">{{ t('doc.owner') }}</span>
+              <span class="kb-detail-value">{{ detail.ownerName || '—' }}</span>
             </div>
-            <div><span class="kb-detail-label">{{ t('kbmanage.lastIndexedAt') }}</span>{{ detail.indexInfo?.lastIndexedAt || '—' }}</div>
-            <div><span class="kb-detail-label">{{ t('kbmanage.dataVersion') }}</span>{{ detail.version }}</div>
-            <div><span class="kb-detail-label">{{ t('doc.createdAt') }}</span>{{ detail.createdAt || '—' }}</div>
-            <div><span class="kb-detail-label">{{ t('common.description') }}</span>{{ detail.description || t('kbmanage.noDesc') }}</div>
+            <div class="kb-detail-item">
+              <span class="kb-detail-label">{{ t('kbmanage.aclLabel') }}</span>
+              <span class="kb-detail-value">{{ detailAclText }}</span>
+            </div>
+            <div class="kb-detail-item">
+              <span class="kb-detail-label">{{ t('kbmanage.docsChunksLabel') }}</span>
+              <span class="kb-detail-value">{{ t('kbmanage.docsChunks', { docs: detail.documentCount, chunks: detail.chunkCount }) }}</span>
+            </div>
+            <div class="kb-detail-item">
+              <span class="kb-detail-label">{{ t('kbmanage.indexVersion') }}</span>
+              <span class="kb-detail-value kb-detail-inline">
+                <span class="tag" :class="indexClass(detail.indexStatus)">{{ indexLabel(detail.indexStatus) }}</span>
+                <span class="kb-sub">v{{ detail.indexVersion }}</span>
+              </span>
+            </div>
+            <div class="kb-detail-item">
+              <span class="kb-detail-label">{{ t('kbmanage.lastIndexedAt') }}</span>
+              <span class="kb-detail-value">{{ detail.indexInfo?.lastIndexedAt || '—' }}</span>
+            </div>
+            <div class="kb-detail-item">
+              <span class="kb-detail-label">{{ t('kbmanage.dataVersion') }}</span>
+              <span class="kb-detail-value">{{ detail.version }}</span>
+            </div>
+            <div class="kb-detail-item">
+              <span class="kb-detail-label">{{ t('doc.createdAt') }}</span>
+              <span class="kb-detail-value">{{ detail.createdAt || '—' }}</span>
+            </div>
+            <div class="kb-detail-item kb-detail-item-wide">
+              <span class="kb-detail-label">{{ t('common.description') }}</span>
+              <span class="kb-detail-value kb-detail-desc">{{ detail.description || t('kbmanage.noDesc') }}</span>
+            </div>
           </div>
 
-          <div class="kb-section-title">{{ t('kbmanage.kbDocsTitle', { count: docTotal }) }}</div>
-          <div class="kb-toolbar" style="margin-bottom: 10px">
+          <div class="kb-detail-docs-head">
+            <div class="kb-section-title">{{ t('kbmanage.kbDocsTitle', { count: docTotal }) }}</div>
+          </div>
+          <div class="kb-detail-toolbar">
             <input
               v-model="docKeyword"
-              class="kb-input"
-              style="width: 180px"
+              class="kb-input kb-detail-search"
               :placeholder="t('doc.searchNamePh')"
               @keydown.enter.exact.prevent="searchDocs"
             />
@@ -1264,51 +1295,57 @@ onMounted(() => {
             <button class="btn btn-ghost btn-sm" @click="resetDocFilters">{{ t('doc.reset') }}</button>
           </div>
 
-          <table>
-            <tr>
-              <th>{{ t('kbmanage.thDoc') }}</th>
-              <th>{{ t('kbmanage.thTypeSens') }}</th>
-              <th>{{ t('kbmanage.thParse') }}</th>
-              <th>{{ t('kbmanage.thIndex') }}</th>
-              <th>{{ t('kbmanage.thChunks') }}</th>
-              <th>{{ t('doc.updatedAt') }}</th>
-              <th>{{ t('tasks.thAction') }}</th>
-            </tr>
-            <tr v-if="!docsLoading && !kbDocs.length">
-              <td colspan="7" style="text-align: center; color: var(--text-3); padding: 22px 0">
-                {{ docsError || t('kbmanage.docsEmpty') }}
-              </td>
-            </tr>
-            <tr v-for="d in kbDocs" :key="d.documentId">
-              <td>
-                <b>{{ d.name }}</b><br />
-                <span class="kb-id">{{ d.documentId }}</span>
-              </td>
-              <td>
-                {{ d.fileType }} · {{ fmtSize(d.sizeBytes) }}<br />
-                <span class="tag" :class="sensClass(d.sensitivityLevel)">{{ sensLabel(d.sensitivityLevel) }}</span>
-              </td>
-              <td><span class="tag" :class="parseClass(d.parseStatus)">{{ parseLabel(d.parseStatus) }}</span></td>
-              <td><span class="tag" :class="docIndexClass(d.indexStatus)">{{ docIndexLabel(d.indexStatus) }}</span></td>
-              <td>{{ d.chunkCount }}</td>
-              <td>{{ d.updatedAt || '—' }}</td>
-              <td>
-                <button class="btn btn-ghost btn-sm" :disabled="!d.fileId" @click="downloadDoc(d.fileId)">
-                  {{ t('kbmanage.downloadDoc') }}
-                </button>
-                <button
-                  v-if="canManageDetail"
-                  class="btn btn-ghost btn-sm kb-danger"
-                  :disabled="removing"
-                  @click="removeTarget = d"
-                >
-                  {{ t('kb.remove') }}
-                </button>
-              </td>
-            </tr>
-          </table>
+          <div class="kb-docs-table-wrap">
+            <table class="kb-docs-table">
+              <thead>
+                <tr>
+                  <th>{{ t('kbmanage.thDoc') }}</th>
+                  <th>{{ t('kbmanage.thTypeSens') }}</th>
+                  <th>{{ t('kbmanage.thParse') }}</th>
+                  <th>{{ t('kbmanage.thIndex') }}</th>
+                  <th>{{ t('kbmanage.thChunks') }}</th>
+                  <th>{{ t('doc.updatedAt') }}</th>
+                  <th>{{ t('tasks.thAction') }}</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-if="!docsLoading && !kbDocs.length">
+                  <td colspan="7" class="kb-docs-empty">{{ docsError || t('kbmanage.docsEmpty') }}</td>
+                </tr>
+                <tr v-for="d in kbDocs" :key="d.documentId">
+                  <td>
+                    <div class="kb-doc-name">{{ d.name }}</div>
+                    <div class="kb-id">{{ d.documentId }}</div>
+                  </td>
+                  <td>
+                    <div class="kb-doc-type">{{ d.fileType }} · {{ fmtSize(d.sizeBytes) }}</div>
+                    <span class="tag" :class="sensClass(d.sensitivityLevel)">{{ sensLabel(d.sensitivityLevel) }}</span>
+                  </td>
+                  <td><span class="tag" :class="parseClass(d.parseStatus)">{{ parseLabel(d.parseStatus) }}</span></td>
+                  <td><span class="tag" :class="docIndexClass(d.indexStatus)">{{ docIndexLabel(d.indexStatus) }}</span></td>
+                  <td>{{ d.chunkCount }}</td>
+                  <td class="kb-doc-time">{{ d.updatedAt || '—' }}</td>
+                  <td class="kb-doc-actions">
+                    <div class="kb-row-actions">
+                      <button class="btn btn-ghost btn-sm" :disabled="!d.fileId" @click="downloadDoc(d.fileId)">
+                        {{ t('kbmanage.downloadDoc') }}
+                      </button>
+                      <button
+                        v-if="canManageDetail"
+                        class="btn btn-ghost btn-sm kb-danger"
+                        :disabled="removing"
+                        @click="removeTarget = d"
+                      >
+                        {{ t('kb.remove') }}
+                      </button>
+                    </div>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
 
-          <div class="kb-pager">
+          <div class="kb-pager kb-detail-pager">
             <span class="kb-sub">{{ t('kbmanage.docPager', { total: docTotal, page: docPageNum, pages: docPages || 1 }) }}</span>
             <div class="kb-spacer"></div>
             <select v-model.number="docPageSize" class="kb-select" :aria-label="t('kbmanage.docPageSizeAria')" @change="changeDocPageSize">
@@ -1321,7 +1358,7 @@ onMounted(() => {
               {{ t('doc.nextPage') }}
             </button>
           </div>
-        </template>
+        </div>
       </div>
     </div>
 
@@ -1679,9 +1716,292 @@ onMounted(() => {
   max-height: 85vh;
   overflow: auto;
 }
-.kb-detail-card {
-  width: 920px;
+/* ===== 知识库详情弹窗 ===== */
+.modal-card.kb-detail-modal {
+  width: 980px;
+  max-width: 100%;
   max-height: 88vh;
+  padding: 0;
+  border-radius: 16px;
+  border: 1px solid rgba(226, 232, 240, 0.9);
+  box-shadow: 0 24px 64px rgba(15, 23, 42, 0.24), 0 2px 6px rgba(15, 23, 42, 0.08);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  animation: kbModalIn 0.18s ease-out;
+}
+.kb-detail-head {
+  padding: 20px 24px 14px;
+  border-bottom: 1px solid #eef1f6;
+  background: #fff;
+  flex-shrink: 0;
+}
+.kb-detail-title-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.kb-detail-title-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.kb-detail-title {
+  font-size: calc(17px * var(--fs, 1));
+  font-weight: 600;
+  color: var(--text);
+  line-height: 1.4;
+  letter-spacing: 0.01em;
+  overflow-wrap: anywhere;
+}
+.kb-detail-head .kb-modal-close {
+  margin: -3px -6px 0 0;
+  flex-shrink: 0;
+}
+.kb-detail-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-top: 12px;
+}
+.kb-detail-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.kb-detail-actions .btn {
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 8px;
+  font-size: calc(12.5px * var(--fs, 1));
+}
+.kb-detail-updated {
+  margin-left: auto;
+  font-size: calc(11.5px * var(--fs, 1));
+  color: var(--text-3);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.kb-detail-loading {
+  padding: 48px 0;
+}
+.kb-detail-body {
+  padding: 16px 24px 20px;
+  overflow-y: auto;
+  flex: 1;
+  min-height: 0;
+  background: #fff;
+}
+.kb-detail-warn {
+  margin-bottom: 12px;
+}
+.kb-detail-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin-bottom: 18px;
+  text-align: left;
+}
+.kb-detail-item {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  min-width: 0;
+  padding: 11px 14px;
+  border: 1px solid #eef2f7;
+  border-radius: 11px;
+  background: #fafbfd;
+  font-size: calc(12.5px * var(--fs, 1));
+}
+.kb-detail-item-wide {
+  grid-column: 1 / -1;
+}
+.kb-detail-label {
+  display: block;
+  font-size: calc(11.5px * var(--fs, 1));
+  color: var(--text-3);
+  line-height: 1.4;
+}
+.kb-detail-value {
+  color: var(--text);
+  font-weight: 500;
+  line-height: 1.55;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.kb-detail-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.kb-detail-mono {
+  font-size: calc(12px * var(--fs, 1));
+  color: #475569;
+  overflow-wrap: anywhere;
+}
+.kb-detail-desc {
+  font-weight: 400;
+  color: var(--text-2);
+  line-height: 1.7;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.kb-detail-docs-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+.kb-section-title {
+  font-size: calc(14px * var(--fs, 1));
+  font-weight: 600;
+  color: var(--text);
+  text-align: left;
+}
+.kb-detail-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+.kb-detail-toolbar .kb-input,
+.kb-detail-toolbar .kb-select {
+  height: 36px;
+  border-radius: 10px;
+  border-color: #dbe2ea;
+  font-size: calc(12.5px * var(--fs, 1));
+  background-color: #fff;
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+.kb-detail-toolbar .kb-input {
+  width: 220px;
+  padding: 0 12px;
+}
+.kb-detail-toolbar .kb-input:focus,
+.kb-detail-toolbar .kb-select:focus {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px rgba(var(--primary-rgb), 0.12);
+}
+.kb-detail-toolbar .kb-select {
+  padding: 0 10px;
+}
+.kb-detail-toolbar .btn {
+  height: 36px;
+  padding: 0 14px;
+  border-radius: 10px;
+  font-size: calc(12.5px * var(--fs, 1));
+}
+.kb-docs-table-wrap {
+  border: 1px solid #e8edf3;
+  border-radius: 12px;
+  overflow: hidden;
+  background: #fff;
+}
+.kb-docs-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: calc(12.5px * var(--fs, 1));
+  text-align: left;
+}
+.kb-docs-table th {
+  padding: 11px 14px;
+  background: #f8fafc;
+  border-bottom: 1px solid #e8edf3;
+  color: var(--text-3);
+  font-weight: 500;
+  font-size: calc(11.5px * var(--fs, 1));
+  white-space: nowrap;
+  text-align: left;
+}
+.kb-docs-table td {
+  padding: 12px 14px;
+  border-bottom: 1px solid #f1f4f8;
+  vertical-align: top;
+  line-height: 1.55;
+  color: var(--text);
+}
+.kb-docs-table tbody tr:last-child td {
+  border-bottom: none;
+}
+.kb-docs-table tbody tr:hover td {
+  background: #fafcff;
+}
+.kb-doc-name {
+  font-weight: 600;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.kb-docs-table .kb-id {
+  margin-top: 2px;
+  overflow-wrap: anywhere;
+}
+.kb-doc-type {
+  color: var(--text-2);
+  margin-bottom: 5px;
+}
+.kb-doc-time {
+  font-size: calc(11.5px * var(--fs, 1));
+  color: var(--text-2);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.kb-doc-actions {
+  white-space: nowrap;
+}
+.kb-row-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.kb-row-actions .btn {
+  height: 28px;
+  padding: 0 9px;
+  border-radius: 7px;
+  font-size: calc(11.5px * var(--fs, 1));
+}
+.kb-docs-empty {
+  padding: 36px 0 !important;
+  text-align: center;
+  color: var(--text-3);
+  font-size: calc(12.5px * var(--fs, 1));
+}
+.kb-detail-pager {
+  margin-top: 12px;
+}
+.kb-detail-pager .kb-select {
+  height: 30px;
+  border-radius: 8px;
+}
+@media (max-width: 760px) {
+  .kb-detail-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .kb-detail-toolbar .kb-input {
+    flex: 1 1 180px;
+  }
+  .kb-detail-updated {
+    margin-left: 0;
+  }
+}
+@media (max-width: 560px) {
+  .kb-detail-head,
+  .kb-detail-body {
+    padding-left: 18px;
+    padding-right: 18px;
+  }
+  .kb-detail-grid {
+    grid-template-columns: 1fr;
+  }
 }
 /* ===== 新建/编辑知识库弹窗 ===== */
 .kb-modal-mask {
@@ -1931,41 +2251,6 @@ onMounted(() => {
     padding-left: 18px;
     padding-right: 18px;
   }
-}
-.kb-detail-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-  margin-bottom: 14px;
-}
-.kb-detail-grid {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 10px 16px;
-  font-size:calc(12.5px * var(--fs, 1));
-  background: #fafbfc;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  padding: 12px 14px;
-  margin-bottom: 16px;
-  text-align: left;
-}
-.kb-detail-grid > div {
-  min-width: 0;
-  word-break: break-all;
-}
-.kb-detail-label {
-  display: block;
-  font-size:calc(11.5px * var(--fs, 1));
-  color: var(--text-3);
-  margin-bottom: 3px;
-}
-.kb-section-title {
-  font-size:calc(13.5px * var(--fs, 1));
-  font-weight: 600;
-  margin: 6px 0 10px;
-  text-align: left;
 }
 .kb-pick-list {
   max-height: 320px;
