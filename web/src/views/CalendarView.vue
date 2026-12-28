@@ -21,6 +21,7 @@ import {
   startOfWeekIso,
 } from '../utils/date'
 import { normalizePriority, priorityClass, priorityLabel } from '../utils/labels'
+import { t } from '../i18n'
 
 type ViewKey = 'week' | 'month' | 'year'
 
@@ -59,13 +60,13 @@ interface PopoverState {
 const route = useRoute()
 const router = useRouter()
 
-const views: Array<{ key: ViewKey; label: string }> = [
-  { key: 'week', label: '周' },
-  { key: 'month', label: '月' },
-  { key: 'year', label: '年' },
+const views: Array<{ key: ViewKey; labelKey: string }> = [
+  { key: 'week', labelKey: 'cal.viewWeek' },
+  { key: 'month', labelKey: 'cal.viewMonth' },
+  { key: 'year', labelKey: 'cal.viewYear' },
 ]
-const monthWeekNames = ['一', '二', '三', '四', '五', '六', '日']
-const dayNames = ['周一', '周二', '周三', '周四', '周五', '周六', '周日']
+const monthWeekNames = ['year.w1', 'year.w2', 'year.w3', 'year.w4', 'year.w5', 'year.w6', 'year.w7']
+const dayNames = ['cal.wd1', 'cal.wd2', 'cal.wd3', 'cal.wd4', 'cal.wd5', 'cal.wd6', 'cal.wd7']
 
 function browserTimeZone(): string {
   try {
@@ -119,11 +120,11 @@ const anchorMonth = computed(() => anchorDate.value.getMonth() + 1)
 
 const weekDays = computed(() => {
   const start = startOfWeekIso(anchor.value)
-  return dayNames.map((name, i) => {
+  return dayNames.map((key, i) => {
     const iso = addDays(start, i)
     const d = parseIsoDate(iso)
     return {
-      name,
+      name: t(key),
       iso,
       monthDay: `${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`,
       isToday: iso === todayIso.value,
@@ -146,20 +147,22 @@ const monthCells = computed(() => {
 const periodTitle = computed(() => {
   if (view.value === 'week') {
     const wk = isoWeekOf(anchor.value)
-    return `${wk.year} 年第 ${wk.week} 周`
+    return t('cal.weekTitle', { year: wk.year, week: wk.week })
   }
-  if (view.value === 'month') return `${anchorYear.value} 年 ${anchorMonth.value} 月`
-  return `${anchorYear.value} 年`
+  if (view.value === 'month') {
+    return t('cal.monthTitle', { year: anchorYear.value, month: t(`year.m${anchorMonth.value}`) })
+  }
+  return t('cal.yearTitle', { year: anchorYear.value })
 })
 
 const periodSub = computed(() => {
   if (view.value === 'week') {
     const first = parseIsoDate(weekDays.value[0].iso)
     const last = parseIsoDate(weekDays.value[6].iso)
-    const fmt = (d: Date) => `${d.getMonth() + 1}月${d.getDate()}日`
+    const fmt = (d: Date) => t('cal.monthDay', { m: d.getMonth() + 1, d: d.getDate() })
     return `${fmt(first)} – ${fmt(last)}`
   }
-  if (view.value === 'year' && !loading.value) return `共 ${calendar.value.total} 项日程`
+  if (view.value === 'year' && !loading.value) return t('cal.yearTotal', { count: calendar.value.total })
   return ''
 })
 
@@ -216,7 +219,7 @@ function toggleExpand(iso: string) {
 
 function evTitle(ev: CalItem): string {
   const time = `${formatGmtTime(ev.startTime)}${ev.endTime ? `–${formatGmtTime(ev.endTime)}` : ''}`
-  const extra = [ev.location || ev.roomName, `优先级 ${priorityLabel(ev.priority)}`, ev.status === 'CANCELLED' ? '已取消' : '']
+  const extra = [ev.location || ev.roomName, t('cal.priorityText', { level: priorityLabel(ev.priority) }), ev.status === 'CANCELLED' ? t('labels.workCancelled') : '']
     .filter(Boolean)
     .join(' · ')
   return `${ev.title} · ${time}${extra ? ` · ${extra}` : ''}`
@@ -290,7 +293,7 @@ function normalizeCounts(raw: any): Record<string, number> {
 function normalizeItem(raw: any): CalItem {
   return {
     scheduleId: String(raw?.scheduleId || ''),
-    title: String(raw?.title || '日程'),
+    title: String(raw?.title || t('cal.event')),
     startTime: String(raw?.startTime || ''),
     endTime: String(raw?.endTime || ''),
     priority: normalizePriority(raw?.priority),
@@ -320,7 +323,7 @@ function normalizeCalendar(d: any, v: ViewKey): CalendarData {
 
 function errorText(e: any): string {
   const body = e?.response?.data
-  return body?.userTip || body?.errorMessage || e?.message || '日程加载失败，请稍后重试'
+  return body?.userTip || body?.errorMessage || e?.message || t('cal.loadFailed')
 }
 
 async function fetchScheduleRange(startLocal: string, endLocal: string): Promise<any[]> {
@@ -435,7 +438,7 @@ async function loadCalendar() {
   } catch (e: any) {
     if (seq !== reqSeq) return
     calendar.value = emptyCalendar()
-    calError.value = e?.message || '日程加载失败，请稍后重试'
+    calError.value = (e?.message as string) || t('cal.loadFailed')
   } finally {
     if (seq === reqSeq) loading.value = false
   }
@@ -514,16 +517,16 @@ onBeforeUnmount(() => {
         <!-- 工具栏 -->
         <div class="card cal-toolbar">
           <div class="cal-nav">
-            <button type="button" class="btn btn-ghost btn-sm cal-nav-btn" title="上一周期" @click="shift(-1)">‹</button>
-            <button type="button" class="btn btn-ghost btn-sm" @click="goToday">今天</button>
-            <button type="button" class="btn btn-ghost btn-sm cal-nav-btn" title="下一周期" @click="shift(1)">›</button>
+            <button type="button" class="btn btn-ghost btn-sm cal-nav-btn" :title="t('cal.prevPeriod')" @click="shift(-1)">‹</button>
+            <button type="button" class="btn btn-ghost btn-sm" @click="goToday">{{ t('cal.today') }}</button>
+            <button type="button" class="btn btn-ghost btn-sm cal-nav-btn" :title="t('cal.nextPeriod')" @click="shift(1)">›</button>
             <div class="cal-period">
               <div class="cal-period-title">{{ periodTitle }}</div>
               <div v-if="periodSub" class="cal-period-sub">{{ periodSub }}</div>
             </div>
           </div>
           <div class="cal-toolbar-right">
-            <div class="cal-seg" role="tablist" aria-label="日历视图切换">
+            <div class="cal-seg" role="tablist" :aria-label="t('cal.viewSwitchAria')">
               <button
                 v-for="v in views"
                 :key="v.key"
@@ -532,17 +535,17 @@ onBeforeUnmount(() => {
                 :class="{ active: view === v.key }"
                 @click="setView(v.key)"
               >
-                {{ v.label }}视图
+                {{ t(v.labelKey) }}
               </button>
             </div>
-            <button type="button" class="btn btn-primary btn-sm" @click="showCreate = true">＋ 创建日程</button>
+            <button type="button" class="btn btn-primary btn-sm" @click="showCreate = true">{{ t('cal.createEventBtn') }}</button>
           </div>
         </div>
 
         <!-- 错误态 -->
         <div v-if="calError" class="card card-pad cal-state">
           <div class="empty-hint" style="padding: 12px 0">{{ calError }}</div>
-          <button type="button" class="btn btn-ghost btn-sm" @click="loadCalendar">重试</button>
+          <button type="button" class="btn btn-ghost btn-sm" @click="loadCalendar">{{ t('common.retry') }}</button>
         </div>
 
         <template v-else>
@@ -573,42 +576,42 @@ onBeforeUnmount(() => {
                     class="cal-more"
                     @click="toggleExpand(d.iso)"
                   >
-                    {{ isExpanded(d.iso) ? '收起' : `+${eventsOf(d.iso).length - 6} 更多` }}
+                    {{ isExpanded(d.iso) ? t('cal.collapse') : t('cal.more', { count: eventsOf(d.iso).length - 6 }) }}
                   </button>
                   <button
                     v-if="dueCount(d.iso)"
                     type="button"
                     class="cal-due"
                     :class="{ overdue: d.iso < todayIso }"
-                    title="当日到期待办，点击查看我的待办"
+                    :title="t('cal.dueTitle')"
                     @click="openDueList"
                   >
-                    ✓ 待办 {{ dueCount(d.iso) }}
+                    {{ t('cal.dueBadge', { count: dueCount(d.iso) }) }}
                   </button>
                   <div v-if="!eventsOf(d.iso).length && !dueCount(d.iso)" class="cal-empty">—</div>
                 </div>
               </div>
             </div>
-            <div v-if="loading" class="cal-loading">加载中…</div>
-            <div v-else-if="calendar.total === 0" class="cal-empty-hint">本周暂无日程</div>
-            <div v-if="calendar.truncated" class="cal-note">本周期日程较多，仅展示前 {{ calendar.items.length }} 条</div>
+            <div v-if="loading" class="cal-loading">{{ t('common.loading') }}</div>
+            <div v-else-if="calendar.total === 0" class="cal-empty-hint">{{ t('cal.weekEmpty') }}</div>
+            <div v-if="calendar.truncated" class="cal-note">{{ t('cal.truncated', { count: calendar.items.length }) }}</div>
           </div>
 
           <!-- 月视图 -->
           <div v-else-if="view === 'month'" class="card card-pad cal-view-card">
             <div class="month-grid">
-              <div v-for="w in monthWeekNames" :key="w" class="month-head">{{ w }}</div>
+              <div v-for="w in monthWeekNames" :key="w" class="month-head">{{ t(w) }}</div>
               <div v-for="c in monthCells" :key="c.iso" class="month-cell" :class="{ out: !c.inMonth, today: c.isToday }">
                 <div class="month-cell-head">
                   <button
                     type="button"
                     class="month-day"
-                    :title="`查看 ${c.iso} 所在周`"
+                    :title="t('cal.viewWeekOf', { iso: c.iso })"
                     @click="switchViewAt('week', c.iso)"
                   >
                     {{ c.day }}
                   </button>
-                  <span v-if="dueCount(c.iso)" class="month-due" title="当日到期待办" @click="openDueList">✓{{ dueCount(c.iso) }}</span>
+                  <span v-if="dueCount(c.iso)" class="month-due" :title="t('cal.dueTodayTitle')" @click="openDueList">✓{{ dueCount(c.iso) }}</span>
                 </div>
                 <button
                   v-for="ev in visibleEvents(c.iso, 3)"
@@ -628,12 +631,12 @@ onBeforeUnmount(() => {
                   class="cal-more"
                   @click="toggleExpand(c.iso)"
                 >
-                  {{ isExpanded(c.iso) ? '收起' : `+${eventsOf(c.iso).length - 3} 更多` }}
+                  {{ isExpanded(c.iso) ? t('cal.collapse') : t('cal.more', { count: eventsOf(c.iso).length - 3 }) }}
                 </button>
               </div>
             </div>
-            <div v-if="loading" class="cal-loading">加载中…</div>
-            <div v-if="calendar.truncated" class="cal-note">本周期日程较多，仅展示前 {{ calendar.items.length }} 条</div>
+            <div v-if="loading" class="cal-loading">{{ t('common.loading') }}</div>
+            <div v-if="calendar.truncated" class="cal-note">{{ t('cal.truncated', { count: calendar.items.length }) }}</div>
           </div>
 
           <!-- 年视图 -->
@@ -645,7 +648,7 @@ onBeforeUnmount(() => {
               :today="todayIso"
               @select-date="onYearSelect"
             />
-            <div v-if="loading" class="cal-loading">加载中…</div>
+            <div v-if="loading" class="cal-loading">{{ t('common.loading') }}</div>
           </template>
         </template>
       </div>

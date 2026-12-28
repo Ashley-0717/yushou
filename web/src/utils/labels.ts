@@ -1,4 +1,5 @@
-/** 枚举中文标签与样式类：日程、待办、确认单统一展示口径 */
+/** 枚举标签与样式类：日程、待办、确认单统一展示口径（文案随界面语言切换） */
+import { t } from '../i18n'
 
 export type Priority = 'LOW' | 'MEDIUM' | 'HIGH' | 'URGENT'
 
@@ -8,7 +9,13 @@ export function normalizePriority(p?: string | null): Priority {
 }
 
 export function priorityLabel(p?: string | null): string {
-  return { LOW: '低', MEDIUM: '中', HIGH: '高', URGENT: '紧急' }[normalizePriority(p)]
+  const key: Record<Priority, string> = {
+    LOW: 'labels.priLow',
+    MEDIUM: 'labels.priMedium',
+    HIGH: 'labels.priHigh',
+    URGENT: 'labels.priUrgent',
+  }
+  return t(key[normalizePriority(p)])
 }
 
 export function priorityClass(p?: string | null): string {
@@ -16,7 +23,14 @@ export function priorityClass(p?: string | null): string {
 }
 
 export function workStatusLabel(s?: string | null): string {
-  return { TODO: '待办', DOING: '进行中', DONE: '已完成', CANCELLED: '已取消' }[String(s || '').toUpperCase()] || String(s || '—')
+  const map: Record<string, string> = {
+    TODO: 'labels.workTodo',
+    DOING: 'labels.workDoing',
+    DONE: 'labels.workDone',
+    CANCELLED: 'labels.workCancelled',
+  }
+  const key = map[String(s || '').toUpperCase()]
+  return key ? t(key) : String(s || '—')
 }
 
 export function workStatusClass(s?: string | null): string {
@@ -28,26 +42,28 @@ export function workStatusClass(s?: string | null): string {
 
 export function workSyncLabel(s?: string | null): string {
   const map: Record<string, string> = {
-    NOT_SYNCED: '未同步',
-    PENDING_CONFIRM: '待确认',
-    PENDING_SYNC: '待同步',
-    SYNCING: '同步中',
-    SYNCED: '已同步',
-    SYNC_FAILED: '同步失败',
+    NOT_SYNCED: 'labels.syncNotSynced',
+    PENDING_CONFIRM: 'labels.syncPendingConfirm',
+    PENDING_SYNC: 'labels.syncPendingSync',
+    SYNCING: 'labels.syncSyncing',
+    SYNCED: 'labels.syncSynced',
+    SYNC_FAILED: 'labels.syncFailed',
   }
-  return map[String(s || '').toUpperCase()] || String(s || '未同步')
+  const key = map[String(s || '').toUpperCase()]
+  return key ? t(key) : s ? String(s) : t('labels.syncNotSynced')
 }
 
 export function sourceTypeLabel(s?: string | null): string {
   const map: Record<string, string> = {
-    MANUAL: '手动创建',
-    MEETING_MINUTES: '会议纪要提取',
-    CONVERSATION: '对话提取',
-    CONVERSATION_MESSAGE: '对话提取',
-    DOCUMENT: '文档提取',
-    MESSAGE: '消息提取',
+    MANUAL: 'labels.srcManual',
+    MEETING_MINUTES: 'labels.srcMeetingMinutes',
+    CONVERSATION: 'labels.srcConversation',
+    CONVERSATION_MESSAGE: 'labels.srcConversation',
+    DOCUMENT: 'labels.srcDocument',
+    MESSAGE: 'labels.srcMessage',
   }
-  return map[String(s || '').toUpperCase()] || String(s || '业务待办')
+  const key = map[String(s || '').toUpperCase()]
+  return key ? t(key) : s ? String(s) : t('labels.srcDefault')
 }
 
 export function sourceTypeClass(s?: string | null): string {
@@ -57,43 +73,46 @@ export function sourceTypeClass(s?: string | null): string {
   return 'tag-gray'
 }
 
-export function confirmationTypeLabel(t?: string | null): string {
+export function confirmationTypeLabel(c?: string | null): string {
   const map: Record<string, string> = {
-    CALENDAR_CREATE: '创建日程',
-    CALENDAR_UPDATE: '修改日程',
-    CALENDAR_DELETE: '取消日程',
-    WORK_ITEM_SYNC: '同步待办',
-    MINUTES_DISTRIBUTE: '分发纪要',
-    MESSAGE_SEND: '发送消息',
-    DOCUMENT_DELETE: '删除文档',
-    APPROVAL_SUBMIT: '提交审批',
-    CALENDAR_INVITE: '日程邀请',
+    CALENDAR_CREATE: 'labels.confCalendarCreate',
+    CALENDAR_UPDATE: 'labels.confCalendarUpdate',
+    CALENDAR_DELETE: 'labels.confCalendarDelete',
+    WORK_ITEM_SYNC: 'labels.confWorkItemSync',
+    MINUTES_DISTRIBUTE: 'labels.confMinutesDistribute',
+    MESSAGE_SEND: 'labels.confMessageSend',
+    DOCUMENT_DELETE: 'labels.confDocumentDelete',
+    APPROVAL_SUBMIT: 'labels.confApprovalSubmit',
+    CALENDAR_INVITE: 'labels.confCalendarInvite',
   }
-  return map[String(t || '').toUpperCase()] || String(t || '待确认事项')
+  const key = map[String(c || '').toUpperCase()]
+  return key ? t(key) : c ? String(c) : t('labels.confDefault')
 }
 
 export function attendeeStatusLabel(s?: string | null): string {
   const map: Record<string, string> = {
-    INVITED: '待回复',
-    PENDING: '待回复',
-    ACCEPTED: '已接受',
-    DECLINED: '已拒绝',
-    TENTATIVE: '待定',
-    NEEDS_ACTION: '待回复',
+    INVITED: 'labels.attInvited',
+    PENDING: 'labels.attInvited',
+    ACCEPTED: 'labels.attAccepted',
+    DECLINED: 'labels.attDeclined',
+    TENTATIVE: 'labels.attTentative',
+    NEEDS_ACTION: 'labels.attInvited',
   }
-  return map[String(s || '').toUpperCase()] || (s ? String(s) : '')
+  const key = map[String(s || '').toUpperCase()]
+  return key ? t(key) : s ? String(s) : ''
 }
 
 export function scheduleSourceLabel(s?: string | null): string {
-  return String(s || '').toUpperCase() === 'FEISHU' ? '飞书日历' : '平台创建'
+  return String(s || '').toUpperCase() === 'FEISHU' ? t('labels.srcFeishu') : t('labels.srcPlatform')
 }
 
 export function scheduleSyncLabel(s?: string | null): string {
   const map: Record<string, string> = {
-    PENDING_CONFIRM: '待确认',
-    SYNCED: '已同步',
-    SYNC_FAILED: '同步失败',
-    NOT_SYNCED: '未同步',
+    PENDING_CONFIRM: 'labels.syncPendingConfirm',
+    SYNCED: 'labels.syncSynced',
+    SYNC_FAILED: 'labels.syncFailed',
+    NOT_SYNCED: 'labels.syncNotSynced',
   }
-  return map[String(s || '').toUpperCase()] || String(s || '未同步')
+  const key = map[String(s || '').toUpperCase()]
+  return key ? t(key) : s ? String(s) : t('labels.syncNotSynced')
 }

@@ -3,6 +3,7 @@ import { onMounted, reactive, ref } from 'vue'
 import WorkItemDrawer from './WorkItemDrawer.vue'
 import { toast } from '../../composables/useToast'
 import { api } from '../../api/http'
+import { t } from '../../i18n'
 import { formatGmtLocal, localInputToGmt } from '../../utils/date'
 import {
   confirmationTypeLabel,
@@ -87,11 +88,11 @@ async function decide(c: any, decision: 'APPROVE' | 'REJECT') {
   const id = String(c?.confirmationId || '')
   if (!id || decidingId.value) return
   const label = c?.title || confirmationTypeLabel(c?.confirmationType)
-  if (decision === 'REJECT' && !window.confirm(`确定拒绝「${label}」吗？`)) return
+  if (decision === 'REJECT' && !window.confirm(t('cal.rejectConfirm', { label }))) return
   decidingId.value = id
   try {
     await api.post(`/confirmations/${encodeURIComponent(id)}/decisions`, { decision, version: Number(c?.version ?? 0) }, true)
-    toast(decision === 'APPROVE' ? '已批准，正在执行' : '已拒绝')
+    toast(decision === 'APPROVE' ? t('cal.approvedRunning') : t('cal.rejected'))
     await loadConfirmations()
     if (decision === 'APPROVE') {
       emit('calendar-changed')
@@ -110,10 +111,10 @@ async function toggleWork(w: any) {
   try {
     await api.put(
       `/work_items/${w.workItemId}/status`,
-      { status: target, version: Number(w.version ?? 0), comment: '通过日程管理待办列表更新状态' },
+      { status: target, version: Number(w.version ?? 0), comment: t('cal.toggleStatusComment') },
       true,
     )
-    toast(target === 'DONE' ? `已完成：${w.title}` : `已恢复：${w.title}`)
+    toast(target === 'DONE' ? t('cal.doneToast', { title: w.title }) : t('cal.reopenedToast', { title: w.title }))
     await loadWork()
   } catch {
     /* 错误提示由请求拦截器统一给出 */
@@ -122,12 +123,12 @@ async function toggleWork(w: any) {
 
 async function createItem() {
   const title = newItem.title.trim()
-  if (!title) return toast('请填写待办标题')
+  if (!title) return toast(t('cal.titleRequired'))
   try {
     const payload: Record<string, any> = { title, priority: newItem.priority }
     if (newItem.dueTime) payload.dueTime = localInputToGmt(newItem.dueTime)
     const d = await api.post('/work_items', payload, true)
-    toast(`待办已创建${d?.workItemId ? `：${d.workItemId}` : ''}`)
+    toast(t('cal.itemCreated', { suffix: d?.workItemId ? t('common.withId', { id: d.workItemId }) : '' }))
     newItem.title = ''
     newItem.dueTime = ''
     showCreate.value = false
@@ -138,10 +139,10 @@ async function createItem() {
 }
 
 async function extractItems() {
-  if (!extractText.value.trim()) return toast('请填写待提取内容')
+  if (!extractText.value.trim()) return toast(t('cal.extractRequired'))
   try {
     const d = await api.post('/work_item_extractions', { sourceType: 'TEXT', text: extractText.value.trim() }, true)
-    toast(`提取任务已受理${d?.taskId ? `：${d.taskId}` : ''}，可在任务中心查看结果`)
+    toast(t('cal.extractAccepted', { suffix: d?.taskId ? t('common.withId', { id: d.taskId }) : '' }))
     extractText.value = ''
     showExtract.value = false
   } catch {
@@ -163,127 +164,127 @@ onMounted(() => {
 <template>
   <div class="card card-pad reminder-panel">
     <div class="card-title">
-      提醒与待确认
-      <span class="more" @click="loadAll">{{ confirmLoading || workLoading ? '刷新中…' : '↻ 刷新' }}</span>
+      {{ t('cal.remTitle') }}
+      <span class="more" @click="loadAll">{{ confirmLoading || workLoading ? t('common.refreshing') : t('common.refresh') }}</span>
     </div>
 
     <div class="rem-tabs">
       <button type="button" class="rem-tab" :class="{ active: activeTab === 'confirm' }" @click="activeTab = 'confirm'">
-        待我确认<span v-if="confirmations.length" class="rem-count">{{ confirmations.length }}</span>
+        {{ t('cal.tabConfirm') }}<span v-if="confirmations.length" class="rem-count">{{ confirmations.length }}</span>
       </button>
       <button type="button" class="rem-tab" :class="{ active: activeTab === 'work' }" @click="activeTab = 'work'">
-        我的待办<span v-if="workItems.length" class="rem-count">{{ workItems.length }}</span>
+        {{ t('cal.tabMine') }}<span v-if="workItems.length" class="rem-count">{{ workItems.length }}</span>
       </button>
     </div>
 
     <!-- 待我确认 -->
     <div v-if="activeTab === 'confirm'" class="rem-body">
-      <div v-if="confirmLoading && !confirmations.length" class="empty-hint" style="padding: 20px 0">加载中…</div>
+      <div v-if="confirmLoading && !confirmations.length" class="empty-hint" style="padding: 20px 0">{{ t('common.loading') }}</div>
       <div v-else-if="confirmError" class="rem-error">
-        待确认事项加载失败
-        <button class="btn btn-ghost btn-sm" @click="loadConfirmations">重试</button>
+        {{ t('cal.confirmLoadFailed') }}
+        <button class="btn btn-ghost btn-sm" @click="loadConfirmations">{{ t('common.retry') }}</button>
       </div>
-      <div v-else-if="!confirmations.length" class="empty-hint" style="padding: 20px 0">暂无待确认事项</div>
+      <div v-else-if="!confirmations.length" class="empty-hint" style="padding: 20px 0">{{ t('cal.noConfirmations') }}</div>
       <template v-else>
         <div v-for="c in confirmations" :key="c.confirmationId" class="rem-item">
           <div class="rem-title">{{ c.title || confirmationTypeLabel(c.confirmationType) }}</div>
           <div class="rem-meta">
             <span class="tag tag-orange">{{ confirmationTypeLabel(c.confirmationType) }}</span>
-            <span>过期 {{ c.expiresAt ? formatGmtLocal(c.expiresAt) : '—' }}</span>
+            <span>{{ t('cal.expiresAt', { time: c.expiresAt ? formatGmtLocal(c.expiresAt) : '—' }) }}</span>
           </div>
           <div v-if="c.payloadSummary || c.summary" class="rem-desc">{{ c.payloadSummary || c.summary }}</div>
           <div class="rem-actions">
             <button class="btn btn-primary btn-sm" :disabled="decidingId === String(c.confirmationId)" @click="decide(c, 'APPROVE')">
-              {{ decidingId === String(c.confirmationId) ? '提交中…' : (c.confirmationType === 'CALENDAR_INVITE' ? '接受' : '批准') }}
+              {{ decidingId === String(c.confirmationId) ? t('common.submitting') : (c.confirmationType === 'CALENDAR_INVITE' ? t('cal.accept') : t('cal.approve')) }}
             </button>
             <button class="btn btn-ghost btn-sm" :disabled="decidingId === String(c.confirmationId)" @click="decide(c, 'REJECT')">
-              拒绝
+              {{ t('cal.reject') }}
             </button>
           </div>
         </div>
       </template>
-      <div class="rem-footnote">日程创建 / 改期 / 取消、待办同步、纪要分发等均在此确认后生效。</div>
+      <div class="rem-footnote">{{ t('cal.confirmFootnote') }}</div>
     </div>
 
     <!-- 我的待办 -->
     <div v-else class="rem-body">
       <div v-if="board?.summary" class="work-summary">
-        <div>共 {{ board.summary.total ?? 0 }} 项 · 今日到期 {{ board.summary.dueTodayCount ?? 0 }} · 逾期 {{ board.summary.overdueCount ?? 0 }} · 本周完成 {{ board.summary.doneThisWeekCount ?? 0 }}</div>
+        <div>{{ t('cal.summaryLine', { total: board.summary.total ?? 0, today: board.summary.dueTodayCount ?? 0, overdue: board.summary.overdueCount ?? 0, weekDone: board.summary.doneThisWeekCount ?? 0 }) }}</div>
       </div>
       <div class="work-actions">
-        <button type="button" class="btn btn-primary btn-sm" @click="showCreate = !showCreate; showExtract = false">＋ 新建待办</button>
-        <button type="button" class="btn btn-ghost btn-sm" @click="showExtract = !showExtract; showCreate = false">从内容提取</button>
+        <button type="button" class="btn btn-primary btn-sm" @click="showCreate = !showCreate; showExtract = false">{{ t('cal.newTodo') }}</button>
+        <button type="button" class="btn btn-ghost btn-sm" @click="showExtract = !showExtract; showCreate = false">{{ t('cal.extractFrom') }}</button>
       </div>
 
       <div v-if="showCreate" class="mini-form">
         <div class="form-item">
-          <label>标题</label>
-          <input v-model="newItem.title" maxlength="120" placeholder="待办标题" />
+          <label>{{ t('common.title') }}</label>
+          <input v-model="newItem.title" maxlength="120" :placeholder="t('cal.todoTitlePh')" />
         </div>
         <div class="form-row" style="margin-bottom: 8px">
           <div class="form-item">
-            <label>优先级</label>
+            <label>{{ t('common.priority') }}</label>
             <select v-model="newItem.priority">
-              <option value="LOW">低</option>
-              <option value="MEDIUM">中</option>
-              <option value="HIGH">高</option>
-              <option value="URGENT">紧急</option>
+              <option value="LOW">{{ t('labels.priLow') }}</option>
+              <option value="MEDIUM">{{ t('labels.priMedium') }}</option>
+              <option value="HIGH">{{ t('labels.priHigh') }}</option>
+              <option value="URGENT">{{ t('labels.priUrgent') }}</option>
             </select>
           </div>
           <div class="form-item">
-            <label>截止时间</label>
+            <label>{{ t('cal.dueTimeLabel') }}</label>
             <input v-model="newItem.dueTime" type="datetime-local" />
           </div>
         </div>
         <div class="mini-form-actions">
-          <button class="btn btn-primary btn-sm" @click="createItem">创建</button>
-          <button class="btn btn-ghost btn-sm" @click="showCreate = false">取消</button>
+          <button class="btn btn-primary btn-sm" @click="createItem">{{ t('common.create') }}</button>
+          <button class="btn btn-ghost btn-sm" @click="showCreate = false">{{ t('common.cancel') }}</button>
         </div>
       </div>
 
       <div v-if="showExtract" class="mini-form">
         <div class="form-item">
-          <label>粘贴会议纪要或对话文本，自动提取待办</label>
-          <textarea v-model="extractText" class="chat-input" style="width: 100%; min-height: 54px; padding: 8px 10px" placeholder="粘贴文本内容…"></textarea>
+          <label>{{ t('cal.extractLabel') }}</label>
+          <textarea v-model="extractText" class="chat-input" style="width: 100%; min-height: 54px; padding: 8px 10px" :placeholder="t('cal.extractPh')"></textarea>
         </div>
         <div class="mini-form-actions">
-          <button class="btn btn-primary btn-sm" @click="extractItems">提取待办</button>
-          <button class="btn btn-ghost btn-sm" @click="showExtract = false">取消</button>
+          <button class="btn btn-primary btn-sm" @click="extractItems">{{ t('cal.extractBtn') }}</button>
+          <button class="btn btn-ghost btn-sm" @click="showExtract = false">{{ t('common.cancel') }}</button>
         </div>
       </div>
 
-      <div v-if="workLoading && !workItems.length" class="empty-hint" style="padding: 20px 0">加载中…</div>
+      <div v-if="workLoading && !workItems.length" class="empty-hint" style="padding: 20px 0">{{ t('common.loading') }}</div>
       <div v-else-if="workError" class="rem-error">
-        待办加载失败
-        <button class="btn btn-ghost btn-sm" @click="loadWork">重试</button>
+        {{ t('cal.workLoadFailed') }}
+        <button class="btn btn-ghost btn-sm" @click="loadWork">{{ t('common.retry') }}</button>
       </div>
-      <div v-else-if="!workItems.length" class="empty-hint" style="padding: 20px 0">暂无待办</div>
+      <div v-else-if="!workItems.length" class="empty-hint" style="padding: 20px 0">{{ t('cal.noTodos') }}</div>
       <template v-else>
         <div v-for="w in workItems" :key="w.workItemId" class="rem-work-item">
           <div
             class="todo-check"
             :class="{ done: w.status === 'DONE' || w.status === 'CANCELLED' }"
-            :title="w.status === 'DONE' ? '重新打开' : '标记完成'"
+            :title="w.status === 'DONE' ? t('cal.reopen') : t('cal.markDone')"
             @click="toggleWork(w)"
           >
             {{ w.status === 'DONE' ? '✓' : '' }}
           </div>
           <div class="rem-work-main">
-            <div class="rem-work-title" :class="{ done: w.status === 'DONE' }">{{ w.title || '未命名待办' }}</div>
+            <div class="rem-work-title" :class="{ done: w.status === 'DONE' }">{{ w.title || t('cal.unnamedTodo') }}</div>
             <div class="rem-work-meta">
               <span class="tag" :class="sourceTypeClass(w.sourceType)">{{ sourceTypeLabel(w.sourceType) }}</span>
               <span class="tag priority-tag" :class="priorityClass(w.priority)">{{ priorityLabel(w.priority) }}</span>
               <span class="tag" :class="workStatusClass(w.status)">{{ workStatusLabel(w.status) }}</span>
             </div>
             <div class="rem-work-meta">
-              <span>截止 {{ w.dueTime ? formatGmtLocal(w.dueTime) : '待定' }}</span>
+              <span>{{ t('cal.duePrefix', { time: w.dueTime ? formatGmtLocal(w.dueTime) : t('cal.tbd') }) }}</span>
               <span>{{ workSyncLabel(w.syncStatus) }}</span>
             </div>
           </div>
-          <button type="button" class="btn btn-ghost btn-sm" @click="activeWorkItemId = String(w.workItemId)">详情</button>
+          <button type="button" class="btn btn-ghost btn-sm" @click="activeWorkItemId = String(w.workItemId)">{{ t('cal.details') }}</button>
         </div>
       </template>
-      <div class="rem-footnote">通知消息请在右上角 🔔 查看；待办同步飞书的确认单会出现在「待我确认」。</div>
+      <div class="rem-footnote">{{ t('cal.remFootnote') }}</div>
     </div>
 
     <WorkItemDrawer

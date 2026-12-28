@@ -1,14 +1,20 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { toast } from '../composables/useToast'
 import { api } from '../api/http'
+import { t } from '../i18n'
 
-const activeFilter = ref('全部')
+const activeFilter = ref('ALL')
 const keyword = ref('')
 const loading = ref(false)
 const live = ref(false)
 
-const filters = ['全部', '进行中', '待确认', '已完成']
+const filters = computed(() => [
+  { key: 'ALL', label: t('tasks.filterAll'), status: '' },
+  { key: 'RUNNING', label: t('tasks.filterRunning'), status: 'RUNNING' },
+  { key: 'WAITING_CONFIRM', label: t('tasks.filterPending'), status: 'WAITING_CONFIRM' },
+  { key: 'SUCCEEDED', label: t('tasks.filterDone'), status: 'SUCCEEDED' },
+])
 
 interface TaskRow {
   taskId?: string
@@ -24,6 +30,15 @@ interface TaskRow {
 }
 
 const tasks = ref<TaskRow[]>([])
+
+function statusLabel(status: string): string {
+  const s = String(status || '').trim()
+  if (['已完成', 'SUCCEEDED', 'SUCCESS'].includes(s)) return t('tasks.statusDone')
+  if (['待确认', 'PENDING', 'WAITING_CONFIRM', 'WAITING'].includes(s)) return t('tasks.statusPending')
+  if (['失败', 'FAILED'].includes(s)) return t('tasks.statusFailed')
+  if (['进行中', 'RUNNING'].includes(s)) return t('tasks.statusRunning')
+  return s || '—'
+}
 
 function tagClass(status: string) {
   if (['已完成', 'SUCCEEDED', 'SUCCESS'].includes(status)) return 'tag-green'
@@ -47,23 +62,28 @@ async function load() {
   loading.value = true
   try {
     const params: Record<string, any> = { pageSize: 50 }
-    const statusMap: Record<string, string> = { 进行中: 'RUNNING', 待确认: 'WAITING_CONFIRM', 已完成: 'SUCCEEDED' }
-    if (statusMap[activeFilter.value]) params.status = statusMap[activeFilter.value]
+    const statusMap: Record<string, string> = {
+      RUNNING: 'RUNNING',
+      WAITING_CONFIRM: 'WAITING_CONFIRM',
+      SUCCEEDED: 'SUCCEEDED',
+    }
+    const status = statusMap[activeFilter.value]
+    if (status) params.status = status
     if (keyword.value.trim()) params.keyword = keyword.value.trim()
     const d = await api.get('/tasks', params)
     live.value = true
     const list = d?.list || []
-    tasks.value = list.map((t: any) => ({
-      taskId: String(t.taskId || t.id || ''),
-      name: t.title || t.name || '未命名任务',
-      code: String(t.taskId || t.code || ''),
-      scene: t.scene || '任务',
-      sceneClass: sceneClass(t.scene),
-      agent: t.agentName || t.agentType || t.scene || '智能体',
-      status: t.status || '进行中',
-      statusClass: tagClass(t.status),
-      duration: t.elapsedMs ? `${(t.elapsedMs / 1000).toFixed(1)}秒` : '—',
-      created: t.createdAt || '',
+    tasks.value = list.map((row: any) => ({
+      taskId: String(row.taskId || row.id || ''),
+      name: row.title || row.name || t('tasks.unnamed'),
+      code: String(row.taskId || row.code || ''),
+      scene: row.scene || t('tasks.defaultScene'),
+      sceneClass: sceneClass(row.scene),
+      agent: row.agentName || row.agentType || row.scene || t('tasks.defaultAgent'),
+      status: statusLabel(row.status || 'RUNNING'),
+      statusClass: tagClass(row.status),
+      duration: row.elapsedMs ? t('tasks.seconds', { n: (row.elapsedMs / 1000).toFixed(1) }) : '—',
+      created: row.createdAt || '',
     }))
   } catch {
     live.value = false
@@ -73,22 +93,30 @@ async function load() {
   }
 }
 
-async function setFilter(f: string) {
-  activeFilter.value = f
+async function setFilter(key: string) {
+  activeFilter.value = key
   await load()
 }
 
 /** 查看任务详情：读取基本信息、执行步骤与事件 */
-async function onAction(t: TaskRow) {
-  if (!t.taskId) return
+async function onAction(row: TaskRow) {
+  if (!row.taskId) return
   try {
     const [detail, steps, events] = await Promise.all([
-      api.get(`/tasks/${t.taskId}`),
-      api.get(`/tasks/${t.taskId}/steps`),
-      api.get(`/tasks/${t.taskId}/events`),
+      api.get(`/tasks/${row.taskId}`),
+      api.get(`/tasks/${row.taskId}/steps`),
+      api.get(`/tasks/${row.taskId}/events`),
     ])
     const stepCount = Array.isArray(steps) ? steps.length : (steps?.list?.length ?? 0)
-    toast(`任务 ${t.name}：状态 ${detail?.status || t.status} · ${stepCount} 个步骤 · ${events?.events?.length ?? events?.total ?? 0} 条事件`)
+    const eventCount = events?.events?.length ?? events?.total ?? 0
+    toast(
+      t('tasks.detailToast', {
+        name: row.name,
+        status: statusLabel(detail?.status || row.status),
+        steps: stepCount,
+        events: eventCount,
+      }),
+    )
   } catch {
     /* 错误提示由请求拦截器统一给出 */
   }
@@ -100,57 +128,57 @@ onMounted(load)
 <template>
   <section class="page active">
     <div class="card card-pad">
-      <div class="card-title">任务中心</div>
+      <div class="card-title">{{ t('nav.tasks') }}</div>
       <div style="display: flex; gap: 8px; margin-bottom: 16px; align-items: center; flex-wrap: wrap">
         <button
           v-for="f in filters"
-          :key="f"
+          :key="f.key"
           class="btn btn-sm"
-          :class="activeFilter === f ? 'btn-primary' : 'btn-ghost'"
-          @click="setFilter(f)"
+          :class="activeFilter === f.key ? 'btn-primary' : 'btn-ghost'"
+          @click="setFilter(f.key)"
         >
-          {{ f }}
+          {{ f.label }}
         </button>
         <div style="flex: 1"></div>
         <input
           v-model="keyword"
           class="chat-input"
           style="width: 200px; height: 32px"
-          placeholder="搜索任务名称"
+          :placeholder="t('tasks.searchPlaceholder')"
           @keydown.enter.exact.prevent="load"
         />
         <button class="btn btn-ghost btn-sm" :disabled="loading" @click="load">
-          {{ loading ? '查询中…' : '搜索' }}
+          {{ loading ? t('tasks.searching') : t('tasks.search') }}
         </button>
       </div>
 
       <table>
         <tr>
-          <th>任务</th>
-          <th>场景</th>
-          <th>执行智能体</th>
-          <th>状态</th>
-          <th>耗时</th>
-          <th>创建时间</th>
-          <th>操作</th>
+          <th>{{ t('tasks.thTask') }}</th>
+          <th>{{ t('tasks.thScene') }}</th>
+          <th>{{ t('tasks.thAgent') }}</th>
+          <th>{{ t('tasks.thStatus') }}</th>
+          <th>{{ t('tasks.thDuration') }}</th>
+          <th>{{ t('tasks.thCreated') }}</th>
+          <th>{{ t('tasks.thAction') }}</th>
         </tr>
         <tr v-if="!loading && !tasks.length">
           <td colspan="7" style="text-align: center; color: var(--text-3); padding: 28px 0">
-            {{ live ? '暂无符合条件的任务' : '任务加载失败，请稍后重试' }}
+            {{ live ? t('tasks.empty') : t('tasks.loadFailed') }}
           </td>
         </tr>
-        <tr v-for="t in tasks" :key="t.code || t.name">
+        <tr v-for="task in tasks" :key="task.code || task.name">
           <td>
-            <b>{{ t.name }}</b><br />
-            <span style="font-size:calc(11.5px * var(--fs, 1)); color: var(--text-3)">{{ t.code }}</span>
+            <b>{{ task.name }}</b><br />
+            <span style="font-size:calc(11.5px * var(--fs, 1)); color: var(--text-3)">{{ task.code }}</span>
           </td>
-          <td><span class="tag" :class="t.sceneClass">{{ t.scene }}</span></td>
-          <td>{{ t.agent }}</td>
-          <td><span class="tag" :class="t.statusClass">{{ t.status }}</span></td>
-          <td>{{ t.duration }}</td>
-          <td>{{ t.created }}</td>
+          <td><span class="tag" :class="task.sceneClass">{{ task.scene }}</span></td>
+          <td>{{ task.agent }}</td>
+          <td><span class="tag" :class="task.statusClass">{{ task.status }}</span></td>
+          <td>{{ task.duration }}</td>
+          <td>{{ task.created }}</td>
           <td>
-            <button class="btn btn-ghost btn-sm" @click="onAction(t)">查看详情</button>
+            <button class="btn btn-ghost btn-sm" @click="onAction(task)">{{ t('tasks.viewDetail') }}</button>
           </td>
         </tr>
       </table>

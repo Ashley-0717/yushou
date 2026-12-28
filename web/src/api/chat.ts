@@ -1,3 +1,5 @@
+import { t } from '../i18n'
+
 export interface ChatHistoryItem {
   role: 'user' | 'assistant'
   content: string
@@ -32,7 +34,7 @@ export async function streamChat(
     body: JSON.stringify({ message, history }),
   })
   if (!resp.ok || !resp.body) {
-    let tip = `请求失败（HTTP ${resp.status}）`
+    let tip = t('chat.requestFailed', { status: resp.status })
     try {
       const errBody = await resp.json()
       tip = errBody.userTip || errBody.errorMessage || tip
@@ -67,7 +69,7 @@ export async function streamChat(
       return
     }
     if (currentEvent === 'error') {
-      let tip = data || '模型服务异常，请稍后重试'
+      let tip = data || t('chat.serviceError')
       try {
         const payload = JSON.parse(data)
         tip = payload.userTip || payload.errorMessage || tip

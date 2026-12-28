@@ -4,6 +4,7 @@ import { toast } from '../../composables/useToast'
 import { api } from '../../api/http'
 import { formatGmtLocal, gmtToLocalInfo, localDateStr, localToGmt } from '../../utils/date'
 import { normalizePriority } from '../../utils/labels'
+import { t } from '../../i18n'
 
 const emit = defineEmits<{
   (e: 'close'): void
@@ -109,7 +110,7 @@ function matchedAttendeeIds(): string[] {
 /** 智能解析：提交自然语言生成草稿并覆盖表单内容（含冲突检测） */
 async function parseDraft() {
   if (loading.value) return
-  if (!draftText.value.trim()) return toast('请先描述日程内容')
+  if (!draftText.value.trim()) return toast(t('cal.parseEmpty'))
   loading.value = true
   try {
     const d = await api.post(
@@ -118,10 +119,10 @@ async function parseDraft() {
       true,
     )
     applyDraft(d)
-    const conflictTip = conflicts.value.length ? `，冲突 ${conflicts.value.length} 项` : ''
+    const conflictTip = conflicts.value.length ? t('cal.conflictClause', { count: conflicts.value.length }) : ''
     const unmatchedCount = draftAttendees.value.filter((a) => !a.matchedFlag).length
-    const attendeeTip = unmatchedCount ? `，${unmatchedCount} 位参与人未匹配` : ''
-    toast(`已解析内容${conflictTip}${attendeeTip}`)
+    const attendeeTip = unmatchedCount ? t('cal.unmatchedClause', { count: unmatchedCount }) : ''
+    toast(t('cal.parseDone') + conflictTip + attendeeTip)
   } catch {
     /* 错误提示由请求拦截器统一给出 */
   } finally {
@@ -133,12 +134,12 @@ async function parseDraft() {
 async function createFromForm() {
   if (loading.value) return
   if (draftId.value) return forceCreate()
-  if (!draft.title.trim()) return toast('请输入日程标题')
-  if (!draft.date || !draft.start || !draft.end) return toast('请填写完整的日期与起止时间')
+  if (!draft.title.trim()) return toast(t('cal.titleRequiredInput'))
+  if (!draft.date || !draft.start || !draft.end) return toast(t('cal.datetimeRequired'))
   const startTime = localToGmt(draft.date, draft.start)
   const endTime = localToGmt(draft.date, draft.end)
   if (!startTime || !endTime || endTime <= startTime) {
-    return toast('结束时间需晚于开始时间')
+    return toast(t('cal.endAfterStart'))
   }
   loading.value = true
   try {
@@ -159,9 +160,9 @@ async function createFromForm() {
     )
     applyDraft(d)
     if (draftStatus.value !== 'READY') {
-      const conflictTip = conflicts.value.length ? `：冲突 ${conflicts.value.length} 项` : ''
-      const missingTip = missingFields.value.length ? `：缺少 ${missingFields.value.join('、')}` : ''
-      toast(`暂不能创建${conflictTip}${missingTip}，请调整后重试`)
+      const conflictTip = conflicts.value.length ? t('cal.conflictColon', { count: conflicts.value.length }) : ''
+      const missingTip = missingFields.value.length ? t('cal.missingColon', { fields: missingFields.value.join(', ') }) : ''
+      toast(t('cal.cannotCreate', { details: conflictTip + missingTip }))
       return
     }
     await submitCreate()
@@ -194,18 +195,18 @@ function buildDraftPayload(): Record<string, any> | null {
 /** 保存草稿编辑（标题/起止时间/参与人/优先级/描述/地点）并重新检测；409/A0430 由拦截器提示 */
 async function saveDraft(silent = false): Promise<boolean> {
   if (!draftId.value) {
-    toast('请先生成日程草稿')
+    toast(t('cal.saveDraftFirst'))
     return false
   }
   const payload = buildDraftPayload()
   if (!payload) {
-    toast('请填写完整的日期与起止时间（结束时间需晚于开始时间）')
+    toast(t('cal.datetimeFull'))
     return false
   }
   try {
     const d = await api.put(`/schedule_drafts/${draftId.value}`, payload, true)
     applyDraft(d)
-    if (!silent) toast(`草稿已保存并重新检测：${draftStatus.value}`)
+    if (!silent) toast(t('cal.draftSaved', { status: draftStatus.value }))
     return true
   } catch {
     /* 错误提示由请求拦截器统一给出（版本冲突 A0430 时请重新解析草稿） */
@@ -215,17 +216,17 @@ async function saveDraft(silent = false): Promise<boolean> {
 
 /** 按建议时间修改草稿并重新检测（连同当前表单编辑与参与人一起提交） */
 async function adoptSuggested() {
-  if (!draftId.value) return toast('请先生成日程草稿')
+  if (!draftId.value) return toast(t('cal.saveDraftFirst'))
   const alt = alternatives.value[0]
-  if (!alt) return toast('当前没有可用的建议时间，可直接编辑表单后重新检测')
+  if (!alt) return toast(t('cal.noAlternative'))
   const s = gmtToLocalInfo(alt.startTime || '')
   const e = gmtToLocalInfo(alt.endTime || '')
-  if (!s || !e) return toast('建议时间格式异常')
+  if (!s || !e) return toast(t('cal.badAlternative'))
   draft.date = s.date
   draft.start = s.time
   draft.end = e.time
   const saved = await saveDraft(true)
-  if (saved) toast(`已按建议时间（${s.date} ${s.time}～${e.time}）重新检测：${draftStatus.value}`)
+  if (saved) toast(t('cal.adoptToast', { range: `${s.date} ${s.time} – ${e.time}`, status: draftStatus.value }))
 }
 
 /** 提交创建日程（返回确认单，到日程管理「待我确认」确认）：对未匹配参与人确认后提交 */
@@ -233,20 +234,18 @@ async function submitCreate() {
   if (!draftId.value) return
   const unmatched = draftAttendees.value.filter((a) => !a.matchedFlag).map((a) => a.name || a.userId)
   if (unmatched.length) {
-    const ok = window.confirm(
-      `以下参与人未匹配到平台成员，创建日程时将不会邀请：${unmatched.join('、')}。是否继续？`,
-    )
+    const ok = window.confirm(t('cal.unmatchedCreateConfirm', { names: unmatched.join(', ') }))
     if (!ok) return
   }
   const d = await api.post('/schedules', { draftId: draftId.value }, true)
-  toast(`创建日程确认单已生成${d?.confirmationId ? `：${d.confirmationId}` : ''}，请在日程管理「待我确认」中确认`)
+  toast(t('cal.createConfirmCreated', { suffix: d?.confirmationId ? t('common.withId', { id: d.confirmationId }) : '' }))
   emit('created', { confirmationId: String(d?.confirmationId || '') })
   emit('close')
 }
 
 /** 已有草稿时：先保存当前编辑，再提交创建 */
 async function forceCreate() {
-  if (!draftId.value) return toast('请先填写日程信息')
+  if (!draftId.value) return toast(t('cal.fillInfoFirst'))
   if (loading.value) return
   loading.value = true
   try {
@@ -289,9 +288,9 @@ async function searchPeople() {
 
 /** 选中候选成员加入参与人（已匹配，提交时进入 attendeeUserIds） */
 function addAttendee(u: DirectoryUser) {
-  if (draftAttendees.value.length >= 50) return toast('参与人最多 50 人')
+  if (draftAttendees.value.length >= 50) return toast(t('cal.maxAttendees'))
   if (draftAttendees.value.some((a) => a.matchedFlag && a.userId === u.userId)) {
-    return toast('该成员已在参与人中')
+    return toast(t('cal.attendeeExists'))
   }
   draftAttendees.value.push({
     userId: String(u.userId || ''),
@@ -339,19 +338,19 @@ onBeforeUnmount(() => {
   <div class="drawer-mask" @click.self="emit('close')">
     <aside class="drawer-panel drawer-panel-create">
       <div class="drawer-head">
-        <div class="drawer-title">创建日程</div>
-        <button type="button" class="pop-close" aria-label="关闭" @click="emit('close')">✕</button>
+        <div class="drawer-title">{{ t('cal.createTitle') }}</div>
+        <button type="button" class="pop-close" :aria-label="t('common.close')" @click="emit('close')">✕</button>
       </div>
 
       <div class="drawer-body">
         <div class="form-item" style="margin-bottom: 8px">
-          <label>智能解析</label>
+          <label>{{ t('cal.smartParse') }}</label>
           <textarea
             v-model="draftText"
             class="chat-input"
             style="width: 100%; min-height: 56px"
             maxlength="500"
-            placeholder="例如：下周三下午两点和产品部评审 Q4 方案，地点 会议室A，提前 15 分钟提醒，参与人 Linda"
+            :placeholder="t('cal.smartParsePh')"
           ></textarea>
         </div>
         <button
@@ -360,85 +359,85 @@ onBeforeUnmount(() => {
           :disabled="loading"
           @click="parseDraft"
         >
-          {{ loading ? '解析中…' : '解析内容' }}
+          {{ loading ? t('cal.parsing') : t('cal.parseContent') }}
         </button>
 
         <div class="drawer-section-title">
-          {{ draftId ? '日程草稿 · 待确认' : '日程信息' }}
+          {{ draftId ? t('cal.draftPending') : t('cal.eventInfo') }}
           <span v-if="draftId" class="draft-ver">{{ draftStatus }} · v{{ draftVersion }}</span>
         </div>
 
         <div class="form-row" style="margin-bottom: 10px">
           <div class="form-item">
-            <label>标题</label>
-            <input v-model="draft.title" maxlength="100" placeholder="请输入日程标题" />
+            <label>{{ t('common.title') }}</label>
+            <input v-model="draft.title" maxlength="100" :placeholder="t('cal.titlePh')" />
           </div>
           <div class="form-item">
-            <label>日期</label>
+            <label>{{ t('cal.date') }}</label>
             <input v-model="draft.date" type="date" />
           </div>
         </div>
         <div class="form-row" style="margin-bottom: 10px">
           <div class="form-item">
-            <label>开始</label>
+            <label>{{ t('cal.start') }}</label>
             <input v-model="draft.start" type="time" />
           </div>
           <div class="form-item">
-            <label>结束</label>
+            <label>{{ t('cal.end') }}</label>
             <input v-model="draft.end" type="time" />
           </div>
           <div class="form-item">
-            <label>优先级</label>
+            <label>{{ t('common.priority') }}</label>
             <select v-model="draft.priority">
-              <option value="LOW">低</option>
-              <option value="MEDIUM">中</option>
-              <option value="HIGH">高</option>
-              <option value="URGENT">紧急</option>
+              <option value="LOW">{{ t('labels.priLow') }}</option>
+              <option value="MEDIUM">{{ t('labels.priMedium') }}</option>
+              <option value="HIGH">{{ t('labels.priHigh') }}</option>
+              <option value="URGENT">{{ t('labels.priUrgent') }}</option>
             </select>
           </div>
         </div>
         <div class="form-item" style="margin-bottom: 10px">
-          <label>会议位置</label>
+          <label>{{ t('cal.roomLabel') }}</label>
           <select v-model="draft.roomId" @change="onRoomChange">
-            <option value="">不指定</option>
+            <option value="">{{ t('cal.unset') }}</option>
             <option v-for="r in roomOptions" :key="r.roomId" :value="r.roomId">{{ r.name }}</option>
           </select>
         </div>
         <div class="form-item" style="margin-bottom: 10px">
-          <label>描述 / 备注（可选）</label>
+          <label>{{ t('cal.descRemark') }}</label>
           <textarea
             v-model="draft.description"
             class="chat-input"
             style="width: 100%; min-height: 48px; padding: 8px 10px"
             maxlength="1000"
-            placeholder="补充日程说明"
+            :placeholder="t('cal.descRemarkPh')"
           ></textarea>
         </div>
 
         <div class="form-item" style="margin-bottom: 10px">
-          <label>参与人</label>
+          <label>{{ t('cal.attendees') }}</label>
           <div v-if="draftAttendees.length" class="attendee-list">
             <span
               v-for="(a, i) in draftAttendees"
               :key="`${a.userId || a.name}-${i}`"
               class="tag"
               :class="a.matchedFlag ? 'tag-blue' : a.ambiguous ? 'tag-orange' : 'tag-red'"
-              :title="a.matchedFlag ? a.email || a.name : '未匹配参与人不参与冲突检测，提交创建时不邀请'"
+              :title="a.matchedFlag ? a.email || a.name : t('cal.unmatchedTip')"
             >
-              {{ a.matchedFlag ? a.name || a.userId : `${a.name}${a.ambiguous ? '（同名待确认）' : '（未匹配）'}` }}
+              {{ a.matchedFlag ? a.name || a.userId : `${a.name}${a.ambiguous ? t('cal.ambiguousTag') : t('cal.unmatchedTag')}` }}
               <span class="chip-x" @click="removeAttendee(i)">✕</span>
             </span>
           </div>
           <div style="display: flex; gap: 6px">
             <input
               v-model="peopleKeyword"
-              placeholder="搜索姓名或邮箱添加参与人"
+              :placeholder="t('cal.searchPeoplePh')"
               style="flex: 1"
               @input="onPeopleInput"
               @keyup.enter="searchPeople"
             />
             <button class="btn btn-ghost btn-sm" :disabled="searchingPeople" @click="searchPeople">
-              {{ searchingPeople ? '搜索中…' : '搜索' }}
+              {{ searchingPeople ? t('common.searching') : t('common.search') }}
             </button>
           </div>
           <div v-if="peopleCandidates.length" class="people-candidates card">
@@ -448,10 +447,10 @@ onBeforeUnmount(() => {
             </div>
           </div>
           <div v-if="unmatchedNames.length" class="hint-error">
-            以下参与人未找到对应成员：{{ unmatchedNames.join('、') }}，请选择或移除
+            {{ t('cal.unmatchedNames', { names: unmatchedNames.join(', ') }) }}
           </div>
           <div v-if="ambiguousNames.length" class="hint-warn">
-            存在同名成员（{{ ambiguousNames.join('、') }}），请搜索选择具体成员或移除
+            {{ t('cal.ambiguousNames', { names: ambiguousNames.join(', ') }) }}
           </div>
         </div>
 
@@ -460,26 +459,26 @@ onBeforeUnmount(() => {
             <template v-if="conflicts.length">
               <div>
                 <div v-for="(c, i) in conflicts" :key="i">
-                  ⚠️ {{ c.description || '检测到冲突' }}<template v-if="c.attendeeName">（{{ c.attendeeName }}）</template>
+                  ⚠️ {{ c.description || t('cal.conflictDetected') }}<template v-if="c.attendeeName">（{{ c.attendeeName }}）</template>
                 </div>
                 <div v-if="alternatives.length" style="margin-top: 6px">
-                  建议改至 <b>{{ formatGmtLocal(alternatives[0].startTime) }} – {{ formatGmtLocal(alternatives[0].endTime) }}</b>（本地时间）
+                  {{ t('cal.suggestPrefix') }}<b>{{ formatGmtLocal(alternatives[0].startTime) }} – {{ formatGmtLocal(alternatives[0].endTime) }}</b>{{ t('cal.suggestSuffix') }}
                 </div>
               </div>
             </template>
-            <template v-else-if="missingFields.length">⚠️ 缺失必填字段：{{ missingFields.join('、') }}</template>
-            <template v-else>未检测到时间冲突</template>
+            <template v-else-if="missingFields.length">{{ t('cal.missingFields', { fields: missingFields.join(', ') }) }}</template>
+            <template v-else>{{ t('cal.noConflict') }}</template>
           </div>
 
           <div class="drawer-actions" style="margin-top: 12px">
-            <button class="btn btn-ghost btn-sm" @click="saveDraft()">保存并重新检测</button>
-            <button v-if="alternatives.length" class="btn btn-primary btn-sm" @click="adoptSuggested">采用建议时间</button>
+            <button class="btn btn-ghost btn-sm" @click="saveDraft()">{{ t('cal.saveRecheck') }}</button>
+            <button v-if="alternatives.length" class="btn btn-primary btn-sm" @click="adoptSuggested">{{ t('cal.adoptSuggested') }}</button>
             <button
               class="btn btn-sm"
               :class="draftStatus === 'READY' ? 'btn-primary' : 'btn-ghost'"
               @click="forceCreate"
             >
-              {{ draftStatus === 'READY' ? '创建日程' : '仍按原时间创建' }}
+              {{ draftStatus === 'READY' ? t('cal.createTitle') : t('cal.createAnyway') }}
             </button>
           </div>
         </template>
@@ -490,7 +489,7 @@ onBeforeUnmount(() => {
             :disabled="loading"
             @click="createFromForm"
           >
-            {{ loading ? '创建中…' : '创建日程' }}
+            {{ loading ? t('common.creating') : t('cal.createTitle') }}
           </button>
         </template>
       </div>
