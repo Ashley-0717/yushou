@@ -2,6 +2,8 @@ package com.yushou.api.modules.meeting.service.impl;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.yushou.api.confirmation.dto.DecisionRequest;
+import com.yushou.api.confirmation.service.ConfirmationService;
 import com.yushou.api.framework.auth.AuthContext;
 import com.yushou.api.framework.auth.UserPrincipal;
 import com.yushou.api.modules.common.port.AuditPort;
@@ -71,6 +73,7 @@ import static org.mockito.ArgumentMatchers.anyCollection;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
@@ -105,6 +108,7 @@ class MeetingServiceImplTest {
     private MeetingMinuteVersionMapper minuteVersionMapper;
     private TaskPort taskPort;
     private ConfirmationPort confirmationPort;
+    private ConfirmationService confirmationService;
     private FileServicePort fileServicePort;
     private UserDirectoryPort userDirectoryPort;
     private AuditPort auditPort;
@@ -120,12 +124,13 @@ class MeetingServiceImplTest {
         minuteVersionMapper = mock(MeetingMinuteVersionMapper.class);
         taskPort = mock(TaskPort.class);
         confirmationPort = mock(ConfirmationPort.class);
+        confirmationService = mock(ConfirmationService.class);
         fileServicePort = mock(FileServicePort.class);
         userDirectoryPort = mock(UserDirectoryPort.class);
         auditPort = mock(AuditPort.class);
         objectMapper = ContractTestSupport.objectMapper();
         service = new MeetingServiceImpl(meetingMapper, transcriptionMapper, segmentMapper, minuteMapper,
-                minuteVersionMapper, taskPort, confirmationPort, fileServicePort, userDirectoryPort,
+                minuteVersionMapper, taskPort, confirmationPort, confirmationService, fileServicePort, userDirectoryPort,
                 auditPort, new RoleBasedDataScope(), objectMapper);
         AuthContext.set(new UserPrincipal(USER, TENANT, "d-1", "张三", "zhangsan@example.com",
                 Set.of("EMPLOYEE"), Set.of("meeting:read", "meeting:manage"), 1));
@@ -1406,20 +1411,14 @@ class MeetingServiceImplTest {
     }
 
     @Test
-    @SuppressWarnings("unchecked")
     void distribute_createsMinutesDistributeConfirmationWithPayload() {
         stubMeeting(visibleMeeting());
         when(minuteMapper.selectByMeeting(TENANT_ID, MEETING_ID)).thenReturn(distributableMinute());
-        when(userDirectoryPort.findByIds(eq(TENANT), anyCollection()))
-                .thenReturn(List.of(userInfo("2001", "李四", "lisi@example.com")));
         OffsetDateTime expiresAt = OffsetDateTime.of(2026, 12, 25, 7, 45, 0, 0, ZoneOffset.UTC);
         when(confirmationPort.create(any(ConfirmationPort.CreateConfirmationCommand.class)))
                 .thenReturn(new ConfirmationPort.CreatedConfirmation("8801", "PENDING", expiresAt));
         DistributeMinutesRequest request = new DistributeMinutesRequest();
         request.setMinutesVersion(3);
-        request.setRecipientUserIds(List.of("2001"));
-        request.setRecipientChatIds(List.of("oc_123"));
-        request.setChannels(List.of("FEISHU_IM"));
         request.setMessage("请查收");
 
         ConfirmationRefVO vo = service.distribute("1001", request);
@@ -1427,6 +1426,8 @@ class MeetingServiceImplTest {
         assertThat(vo.getConfirmationId()).isEqualTo("8801");
         assertThat(vo.getStatus()).isEqualTo("PENDING");
         assertThat(vo.getExpiresAt()).isEqualTo("2026-12-25 07:45:00");
+        verify(confirmationService).decide(eq("8801"), argThat((DecisionRequest r) ->
+                "APPROVE".equals(r.decision()) && Integer.valueOf(0).equals(r.version())));
 
         ConfirmationPort.CreateConfirmationCommand command = captureConfirmationCommand();
         assertThat(command.tenantId()).isEqualTo(TENANT);
@@ -1434,9 +1435,9 @@ class MeetingServiceImplTest {
         assertThat(command.confirmationType()).isEqualTo(ConfirmationConfirmationType.MINUTES_DISTRIBUTE);
         assertThat(command.riskLevel()).isEqualTo(ConfirmationRiskLevel.MEDIUM);
         assertThat(command.title()).isEqualTo("分发会议纪要：产品评审会");
-        assertThat(command.summary()).contains("产品评审会").contains("v3");
+        assertThat(command.summary()).contains("发送人：张三").contains("产品评审会").contains("v3");
         assertThat(command.editableFields())
-                .containsExactlyInAnyOrder("message", "recipientUserIds", "recipientChatIds", "actionItems");
+                .containsExactlyInAnyOrder("message", "actionItems");
         assertThat(command.expiresAt())
                 .isAfter(OffsetDateTime.now(ZoneOffset.UTC).plusHours(23))
                 .isBefore(OffsetDateTime.now(ZoneOffset.UTC).plusHours(25));
@@ -1450,29 +1451,17 @@ class MeetingServiceImplTest {
                 .containsEntry("minutesId", "3001")
                 .containsEntry("minutesVersion", 3)
                 .containsEntry("summary", "本次评审确认了 V2 范围")
-                .containsEntry("recipientUserIds", List.of("2001"))
-                .containsEntry("recipientChatIds", List.of("oc_123"))
-                .containsEntry("channels", List.of("FEISHU_IM"))
                 .containsEntry("createWorkItems", true)
-                .containsEntry("syncFeishuTasks", false)
-                .containsEntry("message", "请查收");
+                .containsEntry("message", "请查收")
+                .doesNotContainKeys("recipients", "recipientUserIds", "recipientChatIds", "channels", "syncFeishuTasks");
         assertThat(payload.get("keyPoints")).isEqualTo(List.of("V2 范围冻结"));
         assertThat((List<?>) payload.get("actionItems")).hasSize(1);
-        List<Map<String, Object>> recipients = (List<Map<String, Object>>) payload.get("recipients");
-        assertThat(recipients).hasSize(2);
-        assertThat(recipients.get(0))
-                .containsEntry("recipientType", "USER")
-                .containsEntry("userId", "2001")
-                .containsEntry("name", "李四")
-                .containsEntry("email", "lisi@example.com");
-        assertThat(recipients.get(1))
-                .containsEntry("recipientType", "CHAT")
-                .containsEntry("chatId", "oc_123");
+        verify(userDirectoryPort, never()).findByIds(any(), anyCollection());
         verify(auditPort).record(any(AuditPort.AuditEvent.class));
     }
 
     @Test
-    void distribute_explicitFlagsAndChatOnlyRecipient() {
+    void distribute_createWorkItemsFalseIsPreserved() {
         stubMeeting(visibleMeeting());
         when(minuteMapper.selectByMeeting(TENANT_ID, MEETING_ID)).thenReturn(distributableMinute());
         when(confirmationPort.create(any(ConfirmationPort.CreateConfirmationCommand.class)))
@@ -1480,42 +1469,13 @@ class MeetingServiceImplTest {
                         OffsetDateTime.of(2026, 12, 25, 7, 45, 0, 0, ZoneOffset.UTC)));
         DistributeMinutesRequest request = new DistributeMinutesRequest();
         request.setMinutesVersion(3);
-        request.setRecipientChatIds(List.of("oc_1"));
-        request.setChannels(List.of("FEISHU_IM", "FEISHU_IM"));
         request.setCreateWorkItems(false);
-        request.setSyncFeishuTasks(true);
 
         ConfirmationRefVO vo = service.distribute("1001", request);
 
         assertThat(vo.getConfirmationId()).isEqualTo("8802");
         ConfirmationPort.CreateConfirmationCommand command = captureConfirmationCommand();
-        assertThat(command.payload())
-                .containsEntry("createWorkItems", false)
-                .containsEntry("syncFeishuTasks", true)
-                .containsEntry("recipientUserIds", List.of())
-                .containsEntry("channels", List.of("FEISHU_IM"));
-        verify(userDirectoryPort, never()).findByIds(any(), anyCollection());
-    }
-
-    @Test
-    void distribute_unsupportedChannelReturnsA0403() {
-        stubMeeting(visibleMeeting());
-        DistributeMinutesRequest request = new DistributeMinutesRequest();
-        request.setMinutesVersion(3);
-        request.setRecipientUserIds(List.of("2001"));
-        request.setChannels(List.of("EMAIL"));
-        assertBiz(() -> service.distribute("1001", request), "A0403");
-        verify(confirmationPort, never()).create(any());
-    }
-
-    @Test
-    void distribute_noRecipientsReturnsA0401() {
-        stubMeeting(visibleMeeting());
-        DistributeMinutesRequest request = new DistributeMinutesRequest();
-        request.setMinutesVersion(3);
-        request.setChannels(List.of("FEISHU_IM"));
-        assertBiz(() -> service.distribute("1001", request), "A0401");
-        verify(confirmationPort, never()).create(any());
+        assertThat(command.payload()).containsEntry("createWorkItems", false);
     }
 
     @Test
@@ -1524,8 +1484,6 @@ class MeetingServiceImplTest {
         when(minuteMapper.selectByMeeting(TENANT_ID, MEETING_ID)).thenReturn(distributableMinute());
         DistributeMinutesRequest request = new DistributeMinutesRequest();
         request.setMinutesVersion(2);
-        request.setRecipientChatIds(List.of("oc_1"));
-        request.setChannels(List.of("FEISHU_IM"));
         assertBiz(() -> service.distribute("1001", request), "A0430");
         verify(confirmationPort, never()).create(any());
     }
@@ -1537,8 +1495,6 @@ class MeetingServiceImplTest {
                 .thenReturn(minute(MINUTE_ID, "GENERATING", 0, ""));
         DistributeMinutesRequest request = new DistributeMinutesRequest();
         request.setMinutesVersion(0);
-        request.setRecipientChatIds(List.of("oc_1"));
-        request.setChannels(List.of("FEISHU_IM"));
         assertBiz(() -> service.distribute("1001", request), "A0430");
         verify(confirmationPort, never()).create(any());
     }
@@ -1549,22 +1505,7 @@ class MeetingServiceImplTest {
         when(minuteMapper.selectByMeeting(TENANT_ID, MEETING_ID)).thenReturn(null);
         DistributeMinutesRequest request = new DistributeMinutesRequest();
         request.setMinutesVersion(1);
-        request.setRecipientChatIds(List.of("oc_1"));
-        request.setChannels(List.of("FEISHU_IM"));
         assertBiz(() -> service.distribute("1001", request), "A0430");
-        verify(confirmationPort, never()).create(any());
-    }
-
-    @Test
-    void distribute_unknownRecipientUserReturnsA0402() {
-        stubMeeting(visibleMeeting());
-        when(minuteMapper.selectByMeeting(TENANT_ID, MEETING_ID)).thenReturn(distributableMinute());
-        when(userDirectoryPort.findByIds(eq(TENANT), anyCollection())).thenReturn(List.of());
-        DistributeMinutesRequest request = new DistributeMinutesRequest();
-        request.setMinutesVersion(3);
-        request.setRecipientUserIds(List.of("9999"));
-        request.setChannels(List.of("FEISHU_IM"));
-        assertBiz(() -> service.distribute("1001", request), "A0402");
         verify(confirmationPort, never()).create(any());
     }
 

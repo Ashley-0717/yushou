@@ -133,8 +133,8 @@ async function deleteItem() {
 </script>
 
 <template>
-  <div class="drawer-mask" @click.self="emit('close')">
-    <aside class="drawer-panel">
+  <div class="modal-mask wi-float-mask" @click.self="emit('close')">
+    <div class="card wi-float" role="dialog" aria-modal="true">
       <div class="drawer-head">
         <div class="drawer-title">{{ t('cal.todoDetail') }}</div>
         <button type="button" class="pop-close" :aria-label="t('common.close')" @click="emit('close')">✕</button>
@@ -206,6 +206,15 @@ async function deleteItem() {
           <div v-else class="empty-hint" style="padding: 14px 0">{{ t('cal.noComments') }}</div>
         </template>
       </div>
-    </aside>
+    </div>
   </div>
 </template>
+
+<style>
+.wi-float-mask{z-index:150}
+.wi-float{width:560px;max-width:calc(100vw - 32px);max-height:84vh;display:flex;flex-direction:column;padding:0;border-radius:12px;overflow:hidden;background:#fff;box-shadow:0 18px 50px rgba(15,23,42,.25)}
+.wi-float .drawer-head{border-bottom:1px solid var(--border)}
+.wi-float .drawer-body{padding:16px 20px 20px;overflow-y:auto;flex:1}
+.rem-work-clickable{cursor:pointer}
+.rem-work-clickable:hover .rem-work-title{color:var(--primary)}
+</style>

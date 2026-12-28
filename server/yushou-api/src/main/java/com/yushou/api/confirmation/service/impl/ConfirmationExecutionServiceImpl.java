@@ -5,12 +5,10 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.yushou.api.audit.service.AuditService;
 import com.yushou.api.config.AsyncConfig;
-import com.yushou.api.config.FeishuProperties;
 import com.yushou.api.confirmation.service.ConfirmationExecutionService;
 import com.yushou.api.knowledge.service.KbIndexService;
 import com.yushou.api.modules.common.port.UserDirectoryPort;
 import com.yushou.api.modules.feishu.port.FeishuCalendarPort;
-import com.yushou.api.modules.feishu.port.FeishuImPort;
 import com.yushou.api.modules.feishu.port.FeishuTaskPort;
 import com.yushou.api.task.service.TaskExecutionService;
 import com.yushou.api.util.SnowflakeIdGenerator;
@@ -99,8 +97,6 @@ public class ConfirmationExecutionServiceImpl implements ConfirmationExecutionSe
     private final NotificationMapper notificationMapper;
     private final FeishuCalendarPort feishuCalendarPort;
     private final FeishuTaskPort feishuTaskPort;
-    private final FeishuImPort feishuImPort;
-    private final FeishuProperties feishuProperties;
 
     public ConfirmationExecutionServiceImpl(ConfirmationMapper confirmationMapper,
                                             TaskMapper taskMapper,
@@ -121,9 +117,7 @@ public class ConfirmationExecutionServiceImpl implements ConfirmationExecutionSe
                                             UserDirectoryPort userDirectoryPort,
                                             NotificationMapper notificationMapper,
                                             FeishuCalendarPort feishuCalendarPort,
-                                            FeishuTaskPort feishuTaskPort,
-                                            FeishuImPort feishuImPort,
-                                            FeishuProperties feishuProperties) {
+                                            FeishuTaskPort feishuTaskPort) {
         this.confirmationMapper = confirmationMapper;
         this.taskMapper = taskMapper;
         this.stepMapper = stepMapper;
@@ -144,8 +138,6 @@ public class ConfirmationExecutionServiceImpl implements ConfirmationExecutionSe
         this.notificationMapper = notificationMapper;
         this.feishuCalendarPort = feishuCalendarPort;
         this.feishuTaskPort = feishuTaskPort;
-        this.feishuImPort = feishuImPort;
-        this.feishuProperties = feishuProperties;
     }
 
     @Override
@@ -607,56 +599,11 @@ public class ConfirmationExecutionServiceImpl implements ConfirmationExecutionSe
         if (minute == null) {
             return ExecutionOutcome.fail("A0420", "minutes not found: " + minutesId, "纪要不存在或已被删除。");
         }
-        String meetingTitle = nullToEmpty(stringValue(payload.get("meetingTitle")));
-        String summary = nullToEmpty(stringValue(payload.get("summary")));
-        List<String> keyPoints = stringList(payload.get("keyPoints"));
         List<Map<String, Object>> actionItems = mapList(payload.get("actionItems"));
-        List<Map<String, Object>> recipients = mapList(payload.get("recipients"));
-        String message = nullToEmpty(stringValue(payload.get("message")));
         int minutesVersion = intValue(payload.get("minutesVersion"), minute.getVersion() == null ? 0 : minute.getVersion());
         boolean createWorkItems = boolValue(payload.get("createWorkItems"), true);
-        boolean syncFeishuTasks = boolValue(payload.get("syncFeishuTasks"), false);
 
         List<Map<String, Object>> failures = new ArrayList<>();
-        List<Map<String, Object>> sentRecipients = new ArrayList<>();
-        Map<String, Object> card = buildMinutesCard(meetingId, meetingTitle, summary, keyPoints, actionItems, message);
-        int recipientIndex = 0;
-        for (Map<String, Object> recipient : recipients) {
-            recipientIndex++;
-            String type = stringValue(recipient.get("recipientType")).toUpperCase(Locale.ROOT);
-            String receiveIdType;
-            String receiveId;
-            String targetKey;
-            if ("CHAT".equals(type)) {
-                receiveIdType = "chat_id";
-                receiveId = stringValue(recipient.get("chatId")).trim();
-                targetKey = "chat-" + receiveId;
-            } else {
-                String userId = stringValue(recipient.get("userId")).trim();
-                receiveIdType = "open_id";
-                receiveId = resolveFeishuOpenId(tenantId, parseLong(userId));
-                targetKey = "user-" + userId;
-            }
-            if (!StringUtils.hasText(receiveId)) {
-                failures.add(failure("recipient-" + recipientIndex, "A0420",
-                        "recipient feishu identity is not bound: " + targetKey));
-                continue;
-            }
-            try {
-                String idemKey = "minutes-" + minutesId + "-v" + minutesVersion + "-" + targetKey;
-                FeishuImPort.SentMessage sent = feishuImPort.sendCard(
-                        new FeishuImPort.SendCardCommand(receiveIdType, receiveId, card, idemKey));
-                Map<String, Object> row = new LinkedHashMap<>();
-                row.put("recipientType", type);
-                row.put("receiveIdType", receiveIdType);
-                row.put("receiveId", receiveId);
-                row.put("messageId", sent == null ? "" : nullToEmpty(sent.messageId()));
-                sentRecipients.add(row);
-            } catch (Exception e) {
-                failures.add(failure(targetKey, errorCode(e), errorMessage(e)));
-            }
-        }
-
         List<Map<String, Object>> createdWorkItems = new ArrayList<>();
         if (createWorkItems) {
             String creatorName = resolveUserName(tenantId, requestedBy);
@@ -709,60 +656,19 @@ public class ConfirmationExecutionServiceImpl implements ConfirmationExecutionSe
             }
         }
 
-        int feishuTasksSynced = 0;
-        if (syncFeishuTasks) {
-            for (Map<String, Object> row : createdWorkItems) {
-                Long workItemId = parseLong(row.get("workItemId"));
-                if (workItemId == null) {
-                    continue;
-                }
-                WorkItem item = workItemMapper.selectByIdAndTenant(workItemId, tenantId);
-                if (item == null) {
-                    continue;
-                }
-                if (StringUtils.hasText(item.getExternalTaskId())) {
-                    feishuTasksSynced++;
-                    continue;
-                }
-                try {
-                    String key = "work-item-" + workItemId + "-" + workItemHash(item);
-                    FeishuTaskPort.CreatedTask created = feishuTaskPort.createTask(
-                            new FeishuTaskPort.CreateTaskCommand(
-                                    truncate(nullToEmpty(item.getTitle()), 120),
-                                    truncate(nullToEmpty(item.getDescription()), 2000),
-                                    item.getDueTime(),
-                                    item.getOwnerId() == null ? "" : String.valueOf(item.getOwnerId()),
-                                    key));
-                    if (created == null || !StringUtils.hasText(created.taskId())) {
-                        throw new BizException(ErrorCode.FEISHU_API_ERROR,
-                                "feishu task createTask returned empty taskId");
-                    }
-                    workItemMapper.updateSyncResult(workItemId, tenantId, created.taskId(), "SYNCED", now);
-                    row.put("externalTaskId", created.taskId());
-                    row.put("syncStatus", "SYNCED");
-                    feishuTasksSynced++;
-                } catch (Exception e) {
-                    workItemMapper.updateSyncResult(workItemId, tenantId, "", "SYNC_FAILED", now);
-                    failures.add(failure("feishu-task:" + workItemId, errorCode(e), errorMessage(e)));
-                }
-            }
-        }
-
         minuteMapper.markConfirmed(minutesId, tenantId, requestedBy, truncate(resolveUserName(tenantId, requestedBy), 64), now);
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("meetingId", String.valueOf(meetingId));
         result.put("minutesId", String.valueOf(minutesId));
         result.put("minutesVersion", minutesVersion);
         result.put("minutesStatus", "CONFIRMED");
-        result.put("sentRecipients", sentRecipients);
         result.put("workItems", createdWorkItems);
-        result.put("feishuTasksSynced", feishuTasksSynced);
         result.put("failures", failures);
         if (!failures.isEmpty()) {
             String code = String.valueOf(failures.get(0).get("errorCode"));
             return ExecutionOutcome.failWithResult(code,
                     "minutes distribution completed with " + failures.size() + " failure(s)",
-                    "纪要分发部分失败，已发送/已创建的记录已保留，可稍后重试。", result);
+                    "纪要分发部分失败，已创建的记录已保留，可稍后重试。", result);
         }
         return ExecutionOutcome.ok(result);
     }
@@ -775,63 +681,6 @@ public class ConfirmationExecutionServiceImpl implements ConfirmationExecutionSe
                 .eq(WorkItem::getTitle, truncate(title, 120))
                 .last("LIMIT 1"));
         return existing == null || existing.isEmpty() ? null : existing.get(0);
-    }
-
-    private Map<String, Object> buildMinutesCard(long meetingId, String meetingTitle, String summary,
-                                                 List<String> keyPoints, List<Map<String, Object>> actionItems,
-                                                 String message) {
-        Map<String, Object> card = new LinkedHashMap<>();
-        Map<String, Object> header = new LinkedHashMap<>();
-        header.put("title", Map.of("tag", "plain_text", "content", "会议纪要：" + nullToEmpty(meetingTitle)));
-        card.put("header", header);
-        List<Map<String, Object>> elements = new ArrayList<>();
-        StringBuilder content = new StringBuilder();
-        if (StringUtils.hasText(summary)) {
-            content.append("**摘要**\n").append(truncate(summary, 1500)).append("\n\n");
-        }
-        if (keyPoints != null && !keyPoints.isEmpty()) {
-            content.append("**关键要点**\n");
-            for (String point : keyPoints) {
-                if (StringUtils.hasText(point)) {
-                    content.append("- ").append(truncate(point, 300)).append("\n");
-                }
-            }
-            content.append("\n");
-        }
-        if (actionItems != null && !actionItems.isEmpty()) {
-            content.append("**待办事项**\n");
-            for (Map<String, Object> item : actionItems) {
-                String title = stringValue(item.get("title"));
-                if (!StringUtils.hasText(title)) {
-                    continue;
-                }
-                String ownerName = stringValue(item.get("ownerName"));
-                String dueTime = stringValue(item.get("dueTime"));
-                content.append("- ").append(truncate(title, 200));
-                if (StringUtils.hasText(ownerName)) {
-                    content.append("（").append(ownerName).append("）");
-                }
-                if (StringUtils.hasText(dueTime)) {
-                    content.append(" 截止 ").append(dueTime);
-                }
-                content.append("\n");
-            }
-            content.append("\n");
-        }
-        if (StringUtils.hasText(message)) {
-            content.append("**备注**\n").append(truncate(message, 500));
-        }
-        if (content.length() == 0) {
-            content.append("会议纪要已生成，请登录御助手查看。");
-        }
-        elements.add(Map.of("tag", "div", "text", Map.of("tag", "lark_md", "content", content.toString())));
-        String webBaseUrl = feishuProperties == null ? "" : nullToEmpty(feishuProperties.getWebBaseUrl());
-        if (StringUtils.hasText(webBaseUrl)) {
-            elements.add(Map.of("tag", "note", "elements", List.of(Map.of("tag", "plain_text",
-                    "content", "查看详情：" + webBaseUrl + "/meetings/" + meetingId))));
-        }
-        card.put("elements", elements);
-        return card;
     }
 
     // ================================================================== 任务联动
