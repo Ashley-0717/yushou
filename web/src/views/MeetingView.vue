@@ -165,6 +165,8 @@ const deletingId = ref('')
 const refreshingMeetings = ref(false)
 const meetingSearchInput = ref('')
 const meetingSearchKeywords = ref<string[]>([])
+const meetingSearchOpen = ref(false)
+const meetingSearchWrap = ref<HTMLElement | null>(null)
 
 /* 待办责任人搜索选择（复用 /directory/users） */
 const ownerSearchIndex = ref(-1)
@@ -274,6 +276,35 @@ function removeMeetingKeyword(index: number) {
 function clearMeetingSearch() {
   meetingSearchKeywords.value = []
   meetingSearchInput.value = ''
+}
+
+/** 当前选中的已有会议标题 */
+const selectedMeetingTitle = computed(() => {
+  const hit = meetingList.value.find((m: any) => String(m.meetingId) === String(selectedMeetingId.value))
+  return hit?.title || selectedMeetingId.value
+})
+
+/** 选择已有会议并关闭搜索面板 */
+async function pickExistingMeeting(id: string) {
+  meetingSearchOpen.value = false
+  selectedMeetingId.value = id
+  await onExistingMeetingChange()
+}
+
+/** 切回新建会议（清除已有会议关联）并关闭搜索面板 */
+async function pickNewMeeting() {
+  meetingSearchOpen.value = false
+  selectedMeetingId.value = ''
+  await onExistingMeetingChange()
+}
+
+/** 点击搜索区域外时收起搜索面板（同浏览器搜索下拉） */
+function onMeetingSearchDocClick(e: MouseEvent) {
+  if (!meetingSearchOpen.value) return
+  const el = meetingSearchWrap.value
+  if (el && e.target instanceof Node && !el.contains(e.target)) {
+    meetingSearchOpen.value = false
+  }
 }
 
 /** 刷新会议列表：重新拉取列表、保留当前选中项（如已不存在则清空选中）并提示结果 */
@@ -943,6 +974,7 @@ function fillExample() {
 
 onMounted(async () => {
   window.addEventListener('keydown', onGuideKey)
+  document.addEventListener('mousedown', onMeetingSearchDocClick)
   await loadMeetings()
   loadCurrentUser()
   // 支持从日程浮窗「查看会议纪要」带 meetingId 跳转直达
@@ -957,6 +989,7 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onGuideKey)
+  document.removeEventListener('mousedown', onMeetingSearchDocClick)
   if (ownerTimer) clearTimeout(ownerTimer)
   stopTranscriptPolling()
   stopMinutesPolling()
@@ -979,29 +1012,71 @@ onBeforeUnmount(() => {
       <div v-if="step === 1" class="form-row" style="margin-bottom: 12px">
         <div class="form-item">
           <label>{{ t('mt.existingMeetings') }}</label>
-          <div class="meeting-search-bar">
-            <div v-if="meetingSearchKeywords.length || meetingSearchInput" class="search-chips">
-              <span v-for="(kw, ki) in meetingSearchKeywords" :key="kw" class="tag tag-blue">
-                {{ kw }}<span class="chip-x" @click="removeMeetingKeyword(ki)">✕</span>
-              </span>
-              <button type="button" class="link-inline" @click="clearMeetingSearch">{{ t('mt.clearAllSearch') }}</button>
-            </div>
-            <div style="display: flex; gap: 6px">
+          <div ref="meetingSearchWrap" class="meeting-search-bar">
+            <div class="ms-input-wrap">
               <input
                 v-model="meetingSearchInput"
+                class="ms-input"
                 :placeholder="t('mt.meetingSearchPh')"
-                style="flex: 1"
+                @focus="meetingSearchOpen = true"
                 @keyup.enter="addMeetingKeyword"
+                @keydown.esc="meetingSearchOpen = false"
               />
-              <button type="button" class="btn btn-ghost btn-sm" @click="addMeetingKeyword">{{ t('common.search') }}</button>
+              <button
+                v-if="meetingSearchInput"
+                type="button"
+                class="ms-input-x"
+                :title="t('mt.clearAllSearch')"
+                @click="meetingSearchInput = ''"
+              >✕</button>
+            </div>
+            <div v-if="selectedMeetingId" class="ms-selected-line">
+              <span class="tag tag-blue ms-selected-chip">
+                {{ selectedMeetingTitle }}
+                <span class="chip-x" @click="pickNewMeeting">✕</span>
+              </span>
+            </div>
+            <div v-if="meetingSearchOpen" class="ms-panel card">
+              <template v-if="meetingSearchKeywords.length">
+                <div class="ms-panel-label">{{ t('mt.recentSearches') }}</div>
+                <div v-for="(kw, ki) in meetingSearchKeywords" :key="kw" class="ms-history-row">
+                  <span class="ms-clock" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6">
+                      <circle cx="12" cy="12" r="9"></circle>
+                      <path d="M12 7v5l3.2 2"></path>
+                    </svg>
+                  </span>
+                  <span class="ms-kw">{{ kw }}</span>
+                  <button
+                    type="button"
+                    class="ms-row-x"
+                    :title="t('mt.removeKeyword')"
+                    @click.stop="removeMeetingKeyword(ki)"
+                  >✕</button>
+                </div>
+              </template>
+              <div class="ms-panel-label">{{ t('mt.matchedMeetings', { count: filteredMeetingList.length }) }}</div>
+              <div class="ms-meeting-row" :class="{ active: !selectedMeetingId }" @click="pickNewMeeting">
+                <span class="ms-mtitle">{{ t('mt.newMeetingOption') }}</span>
+                <span v-if="!selectedMeetingId" class="ms-check">✓</span>
+              </div>
+              <div
+                v-for="m in filteredMeetingList"
+                :key="m.meetingId"
+                class="ms-meeting-row"
+                :class="{ active: String(selectedMeetingId) === String(m.meetingId) }"
+                @click="pickExistingMeeting(String(m.meetingId))"
+              >
+                <span class="ms-mtitle">{{ m.title || m.meetingId }}</span>
+                <span class="ms-mstatus">{{ m.status || '—' }}</span>
+                <span v-if="String(selectedMeetingId) === String(m.meetingId)" class="ms-check">✓</span>
+              </div>
+              <div v-if="!filteredMeetingList.length" class="ms-empty">{{ t('mt.noMatchedMeetings') }}</div>
+              <div class="ms-panel-footer">
+                <button type="button" class="link-inline" @click="clearMeetingSearch">{{ t('mt.clearAllSearch') }}</button>
+              </div>
             </div>
           </div>
-          <select v-model="selectedMeetingId" @change="onExistingMeetingChange">
-            <option value="">{{ t('mt.selectExisting') }}</option>
-            <option v-for="m in filteredMeetingList" :key="m.meetingId" :value="m.meetingId">
-              {{ m.title || m.meetingId }}{{ t('mt.statusWrap', { status: m.status || '—' }) }}
-            </option>
-          </select>
           <div v-if="usingExisting" class="field-hint">{{ t('mt.existingSelectedHint') }}</div>
         </div>
         <div class="form-item">
@@ -1427,8 +1502,27 @@ onBeforeUnmount(() => {
 .link-inline{border:0;background:none;padding:0;color:var(--primary);font-size:calc(12px * var(--fs, 1));cursor:pointer;font-family:inherit}
 .link-inline:hover{text-decoration:underline}
 .field-hint{font-size:calc(11.5px * var(--fs, 1));color:var(--text-3);line-height:calc(1.5 * var(--lh, 1));margin-top:5px}
-.meeting-search-bar{margin-bottom:8px}
-.search-chips{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:6px}
+.meeting-search-bar{position:relative;margin-bottom:8px}
+.ms-input-wrap{position:relative;display:flex;align-items:center}
+.ms-input-wrap .ms-input{padding-right:32px}
+.ms-input-x{position:absolute;right:8px;top:50%;transform:translateY(-50%);border:none;background:transparent;color:var(--text-3);cursor:pointer;font-size:calc(12px * var(--fs, 1));padding:4px;line-height:1}
+.ms-input-x:hover{color:var(--text)}
+.ms-selected-line{margin-top:6px;display:flex;align-items:center;gap:6px}
+.ms-selected-chip{display:inline-flex;align-items:center;max-width:100%}
+.ms-panel{position:absolute;left:0;right:0;top:calc(100% + 4px);z-index:40;background:var(--card);border:1px solid var(--border);border-radius:10px;box-shadow:0 10px 28px rgba(15,23,42,.16);padding:6px 0;max-height:360px;overflow:auto}
+.ms-panel-label{padding:6px 14px 4px;font-size:calc(11.5px * var(--fs, 1));color:var(--text-3)}
+.ms-history-row,.ms-meeting-row{display:flex;align-items:center;gap:10px;padding:9px 14px;font-size:calc(13px * var(--fs, 1));color:var(--text);cursor:pointer}
+.ms-history-row:hover,.ms-meeting-row:hover{background:var(--bg)}
+.ms-meeting-row.active{background:var(--primary-light);color:var(--primary-dark)}
+.ms-clock{display:inline-flex;align-items:center;color:var(--text-3);flex-shrink:0}
+.ms-kw{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ms-row-x{border:none;background:transparent;color:var(--text-3);cursor:pointer;font-size:calc(12px * var(--fs, 1));padding:2px 6px;border-radius:6px;line-height:1;opacity:.7}
+.ms-history-row:hover .ms-row-x,.ms-row-x:hover{opacity:1;color:var(--text)}
+.ms-mtitle{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ms-mstatus{font-size:calc(11.5px * var(--fs, 1));color:var(--text-3);flex-shrink:0}
+.ms-check{color:var(--primary);font-weight:600;flex-shrink:0}
+.ms-empty{padding:10px 14px;font-size:calc(12.5px * var(--fs, 1));color:var(--text-3)}
+.ms-panel-footer{border-top:1px solid var(--border);margin-top:4px;padding:8px 14px 4px}
 .owner-cell{position:relative}
 .owner-chip{display:inline-flex;align-items:center;max-width:100%}
 .owner-change{margin-left:4px}
