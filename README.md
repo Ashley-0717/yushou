@@ -15,9 +15,11 @@
 | 知识问答 | 基于知识库的 RAG 问答，回答附引用来源，支持点赞/点踩反馈与附件上传 |
 | 日程管理 | 周/月/年视图，自然语言智能创建日程、冲突检测、参与人检索、改期/取消、提前提醒；待办与飞书同步 |
 | 文档处理 | 上传 PDF / Word / PPT / Excel 等文档，自动解析、AI 摘要、下载与删除 |
-| 用户中心 | 个人资料与头像、角色查看、中英文切换、外观设置（主题色、字体、字号、行距、背景图） |
-| 成员开通 | 待开通申请审批、手工开通、成员目录、角色调整（高危操作需飞书二次验证） |
-| 管理后台 API | 租户、角色、模型、提示词、连接器、审计日志、指标、评测等管理接口 |
+| 角色分流 | 按权限落地到办公工作台、平台管理后台、安全审计台或用户中心；无权访问跳转 403，双身份可在控制台/审计台间切换 |
+| 用户中心 | 个人资料与头像、角色查看、中英文切换、外观设置（主题色、字体、字号、行距、背景图），独立浅色壳 |
+| 成员与角色管理 | 待开通申请审批、手工开通、成员目录与状态、角色权限矩阵（权限按模块勾选、数据范围、内置角色保护、乐观锁），高危操作需二次验证 |
+| 平台管理后台 | 运营概览（7d/30d 指标与场景分布）、租户管理、成员与角色、模型与场景路由（连通性测试）、连接器与工具、Prompt 版本与发布门禁、评测集与评测运行 |
+| 安全审计台 | 只读审计日志（多条件筛选、默认近 7 天且跨度 ≤90 天、仅手动查询并记审计）、详情抽屉、CSV 导出（异步任务、IP 脱敏） |
 
 ## 技术栈
 
@@ -52,12 +54,14 @@ yushou/
 │   ├── yushou-model/                    # 实体、DTO、VO、枚举
 │   ├── yushou-mapper/                   # MyBatis-Plus Mapper
 │   ├── yushou-api/                      # 启动模块与业务实现（按章拆包）
-│   │   └── src/main/resources/db/migration/   # Flyway 迁移脚本 V1~V8
+│   │   └── src/main/resources/db/migration/   # Flyway 迁移脚本 V1~V12（版本号唯一，不可改已执行脚本）
 │   └── Dockerfile
 ├── web/                                 # 前端 Vue 3 应用
-│   ├── src/views/                       # 页面：工作台/任务/会议/知识库/问答/日历/文档/用户中心/成员开通
-│   ├── src/components/                  # 公共组件与日历组件
-│   ├── src/composables/                 # useUser / useI18n / useAppearance / useReauth / useToast
+│   ├── src/views/                       # 页面：工作台/任务/会议/知识库/问答/日历/文档/用户中心
+│   │   ├── console/                     # 平台管理后台壳与管理页面（租户/成员/角色/模型/Prompt/连接器/评测/概览）
+│   │   └── audit/                       # 安全审计台壳与只读审计日志页
+│   ├── src/components/                  # 公共组件（身份徽标/语言切换/通知/二次验证条）与日历组件
+│   ├── src/composables/                 # useUser / useShell / useI18n / useAppearance / useReauth / useAuditStatus / useToast
 │   ├── src/api/                         # Axios 封装与接口（chat / reauth / http）
 │   ├── src/i18n/                        # 中英文字典与取词运行时
 │   └── Dockerfile
@@ -146,6 +150,15 @@ cd server && mvn test
 | `API_REQUIRE_VERSION` | `false` | 是否强制请求携带 `X-API-Version` |
 
 > 请勿提交 `.env`、密钥、token 或口令到仓库；模型 API Key、飞书 AppSecret、MinIO Secret 等生产凭据通过部署环境变量注入。
+
+## 角色与权限
+
+内置角色：员工、部门主管、管理者、知识库管理员、安全审计员、平台管理员；角色权限与数据范围保存在数据库，可通过平台管理后台的角色管理维护（权限变化在用户下次 `GET /auth/me` 后生效）。
+
+- 权限驱动界面：前端只判断权限码（`admin:user:read`、`admin:metrics:read`、`admin:audit:read`、`audit:export` 等），不硬编码角色名。
+- 职责分离：`admin:audit:read` / `audit:export` 仅授予安全审计员（及显式配置的自定义角色），平台管理员不含审计权限。
+- 高危写操作需飞书二次验证（请求头 `X-Reauth-Token`）与幂等键（`Idempotency-Key`）；审计日志只追加、无修改/删除接口，每次查询本身记审计。
+- 详细权限口径见 `server/yushou-api/src/main/resources/db/migration/V9~V11` 与接口文档 15.7。
 
 ## 接口与数据库约定
 
