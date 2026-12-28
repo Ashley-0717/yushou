@@ -35,7 +35,6 @@ const audioInput = ref<HTMLInputElement | null>(null)
 const audioFileName = ref('')
 const uploadingAudio = ref(false)
 const uploadPercent = ref(0)
-const showGuide = ref(false)
 const transcript = ref<any>(null)
 const transcriptProgress = ref(0)
 const minutes = ref<any>(null)
@@ -204,6 +203,25 @@ let meetingSearchTimer: ReturnType<typeof setTimeout> | null = null
 let meetingSearchSeq = 0
 const MEETING_SEARCH_HISTORY_KEY = 'yushou.meeting.searchHistory'
 const MEETING_SEARCH_HISTORY_MAX = 12
+const MEETING_REMOVED_KEY = 'yushou.meeting.removedMeetings'
+
+function loadRemovedMeetings(): string[] {
+  try {
+    const raw = localStorage.getItem(MEETING_REMOVED_KEY)
+    const list = raw ? JSON.parse(raw) : []
+    return Array.isArray(list) ? list.map(String).filter(Boolean) : []
+  } catch {
+    return []
+  }
+}
+const removedMeetingIds = ref<string[]>(loadRemovedMeetings())
+function persistRemovedMeetings() {
+  try {
+    localStorage.setItem(MEETING_REMOVED_KEY, JSON.stringify(removedMeetingIds.value))
+  } catch {
+    /* 本地存储不可用时忽略 */
+  }
+}
 
 function dedupeMeetingHistory(list: unknown): string[] {
   const seen = new Set<string>()
@@ -327,7 +345,8 @@ const filteredMeetingList = computed(() => {
   const src = meetingSearchKeyword.value ? meetingSearchResults.value : meetingList.value
   return src.filter((m: any) => !m?.deletedAt
     && String(m?.status || '').toUpperCase() !== 'DELETED'
-    && m?.deleted !== true)
+    && m?.deleted !== true
+    && !removedMeetingIds.value.includes(String(m?.meetingId || '')))
 })
 
 /** 打开下拉时同步后端会议列表，避免已删除会议残留在匹配列表里 */
@@ -396,8 +415,25 @@ function clearMeetingSearch() {
   }
 }
 
-/** 清空匹配列表：清掉本地缓存与搜索历史，再按数据库当前数据重建（已删除会议不再出现） */
-async function clearMatchedList() {
+/** 从匹配列表移除单个会议（本地持久记录，刷新/重新打开下拉也不再出现） */
+function removeMeetingFromOptions(id: string) {
+  const key = String(id || '')
+  if (!key) return
+  if (!removedMeetingIds.value.includes(key)) {
+    removedMeetingIds.value = [...removedMeetingIds.value, key]
+    persistRemovedMeetings()
+  }
+  meetingList.value = meetingList.value.filter((m: any) => String(m?.meetingId) !== key)
+  meetingSearchResults.value = meetingSearchResults.value.filter((m: any) => String(m?.meetingId) !== key)
+}
+
+/** 清空匹配列表：把当前所有会议加入移除记录并清空显示，刷新页面也不会自动恢复 */
+function clearMatchedList() {
+  for (const m of [...meetingList.value, ...meetingSearchResults.value]) {
+    const id = String(m?.meetingId || '')
+    if (id && !removedMeetingIds.value.includes(id)) removedMeetingIds.value.push(id)
+  }
+  persistRemovedMeetings()
   meetingSearchHistory.value = []
   try {
     localStorage.removeItem(MEETING_SEARCH_HISTORY_KEY)
@@ -408,7 +444,17 @@ async function clearMatchedList() {
   meetingSearchResults.value = []
   meetingList.value = []
   meetingSearchOpen.value = true
-  await refreshMeetingOptions()
+}
+
+/** 恢复全部被移除的会议选项 */
+function restoreMeetingOptions() {
+  removedMeetingIds.value = []
+  try {
+    localStorage.removeItem(MEETING_REMOVED_KEY)
+  } catch {
+    /* 本地存储不可用时忽略 */
+  }
+  void refreshMeetingOptions()
 }
 
 /** 当前选中的已有会议标题 */
@@ -1185,29 +1231,6 @@ async function confirmSend() {
   }
 }
 
-function onGuideKey(e: KeyboardEvent) {
-  if (e.key === 'Escape') showGuide.value = false
-}
-
-/** 示例会议时间：明天 14:00（datetime-local 值） */
-function tomorrowAt14(): string {
-  const d = new Date()
-  d.setDate(d.getDate() + 1)
-  const p = (n: number) => String(n).padStart(2, '0')
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T14:00`
-}
-
-/** 一键回填示例案例：产品评审会 / 明天 14:00 / 评审 V1.2 需求范围与上线时间 */
-function fillExample() {
-  form.value.title = t('mt.sampleTitle')
-  form.value.time = tomorrowAt14()
-  form.value.remark = t('mt.sampleRemark')
-  clearAudio()
-  step.value = 1
-  showGuide.value = false
-  toast(t('mt.sampleFilled'))
-}
-
 /** 从日程浮窗「查看会议纪要」带 meetingId 跳转时直达对应会议 */
 async function openMeetingFromQuery(qid: string) {
   selectedMeetingId.value = qid
@@ -1230,11 +1253,9 @@ onActivated(() => {
 
 onDeactivated(() => {
   meetingSearchOpen.value = false
-  showGuide.value = false
 })
 
 onMounted(async () => {
-  window.addEventListener('keydown', onGuideKey)
   document.addEventListener('mousedown', onMeetingSearchDocClick)
   await loadMeetings()
   // 支持从日程浮窗「查看会议纪要」带 meetingId 跳转直达
@@ -1256,7 +1277,6 @@ onMounted(async () => {
 })
 
 onBeforeUnmount(() => {
-  window.removeEventListener('keydown', onGuideKey)
   document.removeEventListener('mousedown', onMeetingSearchDocClick)
   if (ownerTimer) clearTimeout(ownerTimer)
   if (meetingSearchTimer) clearTimeout(meetingSearchTimer)
@@ -1271,7 +1291,6 @@ onBeforeUnmount(() => {
       <div class="card-title">
         {{ t('mt.title') }}
         <span class="title-actions">
-          <span class="guide-entry" @click="showGuide = true">{{ t('mt.guideEntry') }}</span>
           <span class="more" :class="{ refreshing: refreshingMeetings }" @click="refreshMeetings">
             {{ refreshingMeetings ? t('common.loading') : t('mt.refreshList') }}
           </span>
@@ -1349,12 +1368,25 @@ onBeforeUnmount(() => {
                   <span class="ms-mtitle">{{ m.title || m.meetingId }}</span>
                   <span class="ms-mstatus">{{ m.status || '—' }}</span>
                   <span v-if="String(selectedMeetingId) === String(m.meetingId)" class="ms-check">✓</span>
+                  <button
+                    type="button"
+                    class="ms-row-x"
+                    :title="t('mt.removeMeetingOption')"
+                    @click.stop="removeMeetingFromOptions(String(m.meetingId))"
+                  >✕</button>
                 </div>
                 <div v-if="!filteredMeetingList.length" class="ms-empty">
                   {{ meetingSearchLoading ? t('common.loading') : t('mt.noMatchedMeetings') }}
                 </div>
                 <div class="ms-panel-footer">
                   <button type="button" class="link-inline" @click="clearMatchedList">{{ t('mt.clearMatchedList') }}</button>
+                  <button
+                    v-if="removedMeetingIds.length"
+                    type="button"
+                    class="link-inline"
+                    style="margin-left: 12px"
+                    @click="restoreMeetingOptions"
+                  >{{ t('mt.restoreMeetingOptions') }}</button>
                 </div>
               </template>
             </div>
@@ -1364,7 +1396,6 @@ onBeforeUnmount(() => {
         <div class="form-item">
           <div class="label-line">
             <label>{{ t('mt.audioFile') }}</label>
-            <button type="button" class="link-inline" @click="showGuide = true">{{ t('mt.howToGet') }}</button>
           </div>
           <input
             ref="audioInput"
@@ -1458,9 +1489,6 @@ onBeforeUnmount(() => {
         </div>
         <div v-if="!transcripts.length && !transcribing && !transcribeFailed" class="empty-hint" style="padding: 28px 0; text-align: center">
           {{ t('mt.noTranscript') }}
-          <div style="margin-top: 8px">
-            <button type="button" class="link-inline" @click="showGuide = true">{{ t('mt.viewGuide') }}</button>
-          </div>
         </div>
         <div v-if="transcripts.length" class="card" style="padding: 6px 16px; max-height: 280px; overflow-y: auto">
           <div v-for="seg in transcripts" :key="`${seg.time}-${seg.speaker}-${seg.text.slice(0, 8)}`" class="seg">
@@ -1716,64 +1744,12 @@ onBeforeUnmount(() => {
       </div>
     </div>
 
-    <!-- 使用指南弹窗 -->
-    <div v-if="showGuide" class="modal-mask" @click.self="showGuide = false">
-      <div class="card guide-card">
-        <div class="guide-head">
-          <div class="guide-title">{{ t('mt.guideTitle') }}</div>
-          <button type="button" class="guide-close" :aria-label="t('common.close')" @click="showGuide = false">✕</button>
-        </div>
-        <div class="guide-body">
-          <section class="guide-sec">
-            <h4>{{ t('mt.guideSec1') }}</h4>
-            <ol class="guide-steps">
-              <li><b>{{ t('mt.gs1Title') }}</b>{{ t('mt.gs1Text') }}</li>
-              <li><b>{{ t('mt.gs2Title') }}</b>{{ t('mt.gs2Text') }}</li>
-              <li><b>{{ t('mt.gs3Title') }}</b>{{ t('mt.gs3Text') }}</li>
-              <li><b>{{ t('mt.gs4Title') }}</b>{{ t('mt.gs4Text') }}</li>
-              <li><b>{{ t('mt.gs5Title') }}</b>{{ t('mt.gs5Text') }}</li>
-            </ol>
-          </section>
-
-          <section class="guide-sec">
-            <h4>{{ t('mt.guideSec2') }}</h4>
-            <div class="guide-demo">
-              <div class="demo-row"><span>{{ t('mt.demoTitle') }}</span>{{ t('mt.sampleTitle') }}</div>
-              <div class="demo-row"><span>{{ t('mt.demoTime') }}</span>{{ t('mt.demoTimeVal') }}</div>
-              <div class="demo-row"><span>{{ t('mt.demoAgenda') }}</span>{{ t('mt.sampleRemark') }}</div>
-            </div>
-            <div class="demo-expect">
-              <div><b>{{ t('mt.demoSummary') }}</b>{{ t('mt.demoSummaryText') }}</div>
-              <div><b>{{ t('mt.demoKey') }}</b>{{ t('mt.demoKeyText') }}</div>
-              <div><b>{{ t('mt.demoTodo') }}</b>{{ t('mt.demoTodoText') }}</div>
-            </div>
-            <div class="demo-tip">{{ t('mt.demoTip') }}</div>
-          </section>
-
-          <section class="guide-sec">
-            <h4>{{ t('mt.guideSec3') }}</h4>
-            <p>{{ t('mt.guideUploadText') }}</p>
-            <ul class="guide-bullets">
-              <li v-html="t('mt.guideUpload1')"></li>
-              <li v-html="t('mt.guideUpload2')"></li>
-              <li v-html="t('mt.guideUpload3')"></li>
-            </ul>
-          </section>
-        </div>
-        <div class="guide-actions">
-          <button type="button" class="btn btn-ghost" @click="showGuide = false">{{ t('common.close') }}</button>
-          <button type="button" class="btn btn-primary" @click="fillExample">{{ t('mt.guideFillExample') }}</button>
-        </div>
-      </div>
-    </div>
   </section>
 </template>
 
 <style scoped>
 .title-actions{margin-left:auto;display:flex;align-items:center;gap:14px}
 .title-actions .more{margin-left:0}
-.guide-entry{font-size:calc(12px * var(--fs, 1));color:var(--primary);cursor:pointer;font-weight:400}
-.guide-entry:hover{text-decoration:underline}
 .label-line{display:flex;align-items:center;gap:8px;margin-bottom:6px}
 .label-line label{margin-bottom:0}
 .link-inline{border:0;background:none;padding:0;color:var(--primary);font-size:calc(12px * var(--fs, 1));cursor:pointer;font-family:inherit}
@@ -1837,7 +1813,6 @@ onBeforeUnmount(() => {
 .audio-none{font-size:calc(12px * var(--fs, 1));color:var(--text-3)}
 .audio-picked{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:6px;font-size:calc(12.5px * var(--fs, 1));color:var(--text-2)}
 .audio-ready{color:var(--primary);font-size:calc(12px * var(--fs, 1))}
-.guide-bullets{margin:0;padding-left:18px;font-size:calc(12.5px * var(--fs, 1));color:var(--text-2);line-height:calc(1.8 * var(--lh, 1))}
 .modal-mask{position:fixed;inset:0;background:rgba(15,23,42,.45);display:flex;align-items:center;justify-content:center;z-index:2000;padding:20px}
 .guide-card{width:700px;max-width:100%;max-height:86vh;display:flex;flex-direction:column;padding:0;overflow:hidden}
 .guide-head{display:flex;align-items:center;padding:16px 20px;border-bottom:1px solid var(--border);flex-shrink:0}
@@ -1845,22 +1820,5 @@ onBeforeUnmount(() => {
 .guide-close{margin-left:auto;border:0;background:none;font-size:calc(15px * var(--fs, 1));color:var(--text-3);cursor:pointer;line-height:1;padding:4px}
 .guide-close:hover{color:var(--text)}
 .guide-body{padding:16px 20px;overflow-y:auto;flex:1}
-.guide-sec{margin-bottom:16px}
-.guide-sec:last-child{margin-bottom:0}
-.guide-sec h4{font-size:calc(13.5px * var(--fs, 1));font-weight:600;margin:0 0 8px}
-.guide-steps{margin:0;padding-left:20px;font-size:calc(13px * var(--fs, 1));color:var(--text-2);line-height:calc(1.85 * var(--lh, 1))}
-.guide-steps b{color:var(--text)}
-.guide-demo{background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:10px 12px;margin-bottom:8px}
-.demo-row{font-size:calc(12.5px * var(--fs, 1));color:var(--text);line-height:calc(1.9 * var(--lh, 1))}
-.demo-row span{display:inline-block;min-width:72px;margin-right:10px;color:var(--text-3)}
-.demo-expect{font-size:calc(12.5px * var(--fs, 1));color:var(--text-2);line-height:calc(1.8 * var(--lh, 1));margin-bottom:6px}
-.demo-expect b{color:var(--text)}
-.demo-tip{font-size:calc(12px * var(--fs, 1));color:var(--text-3);line-height:calc(1.6 * var(--lh, 1))}
-.guide-sec p{font-size:calc(12.5px * var(--fs, 1));color:var(--text-2);line-height:calc(1.8 * var(--lh, 1));margin:0 0 8px}
-.guide-sec code{background:var(--bg);border:1px solid var(--border);border-radius:4px;padding:0 4px;font-size:calc(11.5px * var(--fs, 1));color:var(--text)}
-.guide-code{background:#0f172a;color:#e2e8f0;border-radius:8px;padding:10px 12px;font-size:calc(11.5px * var(--fs, 1));line-height:calc(1.7 * var(--lh, 1));overflow-x:auto;margin:0 0 8px;white-space:pre-wrap;word-break:break-all}
-.guide-warn{background:var(--orange-bg);border:1px solid #fde68a;border-radius:8px;padding:10px 12px}
-.warn-title{font-size:calc(12.5px * var(--fs, 1));font-weight:600;color:var(--orange);margin-bottom:4px}
-.guide-warn ul{margin:0;padding-left:18px;font-size:calc(12.5px * var(--fs, 1));color:var(--text-2);line-height:calc(1.8 * var(--lh, 1))}
 .guide-actions{display:flex;justify-content:flex-end;gap:8px;padding:12px 20px;border-top:1px solid var(--border);flex-shrink:0}
 </style>
