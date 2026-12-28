@@ -359,6 +359,7 @@ public class AdminUserServiceImpl implements AdminUserService {
         long id = AdminIds.require(userId, "userId");
         AppUser user = requireUser(id, tenantId);
         requireCanManageTarget(user, roleMap(tenantId));
+        requireNotDisablingSelf(id, status);
         user.setStatus(status);
         user.setSessionVersion((user.getSessionVersion() == null ? 0 : user.getSessionVersion()) + 1);
         user.setUpdatedAt(OffsetDateTime.now(ZoneOffset.UTC));
@@ -398,6 +399,7 @@ public class AdminUserServiceImpl implements AdminUserService {
         }
         requireCanManageTarget(user, roles);
         requireCanGrantRoles(roles, roleIds);
+        requireNotRemoveLastPlatformAdmin(tenantId, id, roles, roleIds);
         userRoleMapper.delete(new LambdaQueryWrapper<UserRole>()
                 .eq(UserRole::getTenantId, tenantId).eq(UserRole::getUserId, id));
         OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
@@ -504,6 +506,59 @@ public class AdminUserServiceImpl implements AdminUserService {
                 throw BizException.of(ErrorCode.DATA_FORBIDDEN,
                         "role cannot be granted: " + role.getCode());
             }
+        }
+    }
+
+    /**
+     * 防自锁：禁止把当前登录账号置为 DISABLED/LEFT，否则会立即踢掉自己的会话并失去后台入口，
+     * 只能改库恢复。
+     */
+    private void requireNotDisablingSelf(long targetUserId, String status) {
+        if ("ACTIVE".equals(status)) {
+            return;
+        }
+        if (targetUserId == AdminAuthSupport.userId()) {
+            throw BizException.of(ErrorCode.STATE_CONFLICT,
+                    "cannot disable current login account",
+                    "不能停用或移出当前登录的账号，请由其他平台管理员操作。");
+        }
+    }
+
+    /**
+     * 防自锁：若本次角色调整会移除目标账号的 PLATFORM_ADMIN，且目标账号是该租户最后一个
+     * 启用中的平台管理员，则拒绝，避免管理后台再无账号可进入（只能改库恢复）。
+     */
+    private void requireNotRemoveLastPlatformAdmin(long tenantId, long targetUserId, Map<Long, Role> roles,
+                                                   List<Long> newRoleIds) {
+        Long platformAdminRoleId = roles.values().stream()
+                .filter(r -> "PLATFORM_ADMIN".equals(r.getCode()))
+                .map(Role::getId)
+                .findFirst().orElse(null);
+        if (platformAdminRoleId == null || newRoleIds.contains(platformAdminRoleId)) {
+            return;
+        }
+        List<UserRole> bindings = userRoleMapper.selectList(new LambdaQueryWrapper<UserRole>()
+                .eq(UserRole::getTenantId, tenantId).eq(UserRole::getUserId, targetUserId));
+        boolean targetIsPlatformAdmin = bindings != null && bindings.stream()
+                .anyMatch(b -> platformAdminRoleId.equals(b.getRoleId()));
+        if (!targetIsPlatformAdmin) {
+            return;
+        }
+        List<UserRole> holderBindings = userRoleMapper.selectList(new LambdaQueryWrapper<UserRole>()
+                .eq(UserRole::getTenantId, tenantId).eq(UserRole::getRoleId, platformAdminRoleId));
+        long otherActiveHolders = holderBindings == null ? 0 : holderBindings.stream()
+                .map(UserRole::getUserId)
+                .filter(uid -> uid != null && !Objects.equals(uid, targetUserId))
+                .distinct()
+                .filter(uid -> {
+                    AppUser holder = appUserMapper.selectById(uid);
+                    return holder != null && "ACTIVE".equals(holder.getStatus());
+                })
+                .count();
+        if (otherActiveHolders == 0) {
+            throw BizException.of(ErrorCode.STATE_CONFLICT,
+                    "cannot remove last PLATFORM_ADMIN of tenant",
+                    "不能移除最后一个平台管理员，请先为其他账号授予平台管理员角色。");
         }
     }
 
