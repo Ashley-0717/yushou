@@ -51,6 +51,11 @@ public interface ScheduleMapper extends BaseMapper<Schedule> {
             """)
     long countVisible(@Param("q") ScheduleListCondition condition);
 
+    /** 日程提醒扫描：未结束且即将开始（查询窗口内）的 ACTIVE 日程。 */
+    @Select("SELECT " + COLUMNS + " FROM schedule"
+            + " WHERE status = 'ACTIVE' AND start_time <= #{until} AND end_time > #{now}")
+    List<Schedule> selectForReminder(@Param("now") OffsetDateTime now, @Param("until") OffsetDateTime until);
+
     /** 11.4 列表分页（按 start_time 升/降序 + id 兜底稳定排序）。 */
     @Select("""
             <script>
