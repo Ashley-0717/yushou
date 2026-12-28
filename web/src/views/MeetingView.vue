@@ -47,6 +47,15 @@ const MAX_AUDIO_BYTES = 200 * 1024 * 1024
 let transcriptTimer: number | null = null
 let minutesTimer: number | null = null
 
+/** 已在下拉框选中已有会议：重复操作时直接复用该会议，不再新建 */
+const usingExisting = computed(() => Boolean(selectedMeetingId.value && selectedMeetingId.value === meetingId.value))
+const startLabel = computed(() => {
+  if (loading.value) return usingExisting.value ? t('mt.startingTranscribe') : t('common.creating')
+  if (!canManage.value) return t('mt.nextStep')
+  if (usingExisting.value) return audioFileId.value.trim() ? t('mt.transcribeExisting') : t('mt.nextStep')
+  return audioFileId.value.trim() ? t('mt.createAndTranscribe') : t('mt.createMeetingGo')
+})
+
 /** 正在语音转写（轮询进度条） */
 const transcribing = computed(() => {
   const st = transcript.value?.status
@@ -251,7 +260,7 @@ async function loadDetail(id?: string) {
   }
 }
 
-/** 创建会议，已选择录音文件时同时发起转写；无管理权限时仅可前进查看已选会议 */
+/** 创建会议，已选择录音文件时同时发起转写；已选已有会议时复用该会议，不再重复新建 */
 async function startFlow() {
   if (!canManage.value) {
     if (!meetingId.value) return toast(t('mt.createOrSelect'))
@@ -262,6 +271,23 @@ async function startFlow() {
   }
   if (loading.value) return
   if (uploadingAudio.value) return toast(t('mt.audioUploading', { percent: uploadPercent.value }))
+
+  if (usingExisting.value) {
+    loading.value = true
+    try {
+      if (audioFileId.value.trim()) {
+        await requestTranscription()
+      } else {
+        await loadTranscript()
+        if (transcribing.value) startTranscriptPolling()
+        go(2)
+      }
+    } finally {
+      loading.value = false
+    }
+    return
+  }
+
   if (!form.value.title.trim()) return toast(t('mt.titleRequired'))
   if (!form.value.time) return toast(t('mt.timeRequired'))
   loading.value = true
@@ -280,26 +306,35 @@ async function startFlow() {
     return
   }
 
+  if (audioFileId.value.trim()) {
+    await requestTranscription()
+  } else {
+    await loadTranscript()
+    if (transcribing.value) startTranscriptPolling()
+    go(2)
+  }
+  loading.value = false
+}
+
+/** 为当前会议发起录音转写并进入转写步骤 */
+async function requestTranscription() {
   try {
-    if (audioFileId.value.trim()) {
-      const tr = await api.post(
-        `/meetings/${meetingId.value}/transcriptions`,
-        { source: 'UPLOAD', fileId: audioFileId.value.trim(), language: 'auto' },
-        true,
-      )
-      const trId = tr?.taskId || tr?.transcriptionId
-      toast(t('mt.transcriptionAccepted', { suffix: trId ? t('common.withId', { id: trId }) : '' }))
-      transcript.value = { status: 'PENDING', progress: 5 }
-      transcriptProgress.value = 5
-      startTranscriptPolling()
-    }
+    const tr = await api.post(
+      `/meetings/${meetingId.value}/transcriptions`,
+      { source: 'UPLOAD', fileId: audioFileId.value.trim(), language: 'auto' },
+      true,
+    )
+    const trId = tr?.taskId || tr?.transcriptionId
+    toast(t('mt.transcriptionAccepted', { suffix: trId ? t('common.withId', { id: trId }) : '' }))
+    transcript.value = { status: 'PENDING', progress: 5 }
+    transcriptProgress.value = 5
+    startTranscriptPolling()
   } catch {
     /* 转写发起失败不阻断进入下一步，错误提示由拦截器给出 */
   }
   await loadTranscript()
   if (transcribing.value) startTranscriptPolling()
   go(2)
-  loading.value = false
 }
 
 /** 查询转写结果（silent=true 时用于轮询，不覆盖已有结果） */
@@ -592,6 +627,7 @@ onBeforeUnmount(() => {
               {{ m.title || m.meetingId }}{{ t('mt.statusWrap', { status: m.status || '—' }) }}
             </option>
           </select>
+          <div v-if="usingExisting" class="field-hint">{{ t('mt.existingSelectedHint') }}</div>
         </div>
         <div class="form-item">
           <div class="label-line">
@@ -647,7 +683,7 @@ onBeforeUnmount(() => {
             :disabled="loading || uploadingAudio"
             @click="startFlow"
           >
-            {{ loading ? t('common.creating') : !canManage ? t('mt.nextStep') : audioFileId.trim() ? t('mt.createAndTranscribe') : t('mt.createMeetingGo') }}
+            {{ startLabel }}
           </button>
         </div>
       </div>
