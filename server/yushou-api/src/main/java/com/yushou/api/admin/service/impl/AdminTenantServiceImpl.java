@@ -6,6 +6,7 @@ import com.yushou.api.admin.dto.AdminDtos;
 import com.yushou.api.admin.dto.AdminRequests;
 import com.yushou.api.admin.service.AdminTenantService;
 import com.yushou.api.admin.support.AdminAuditRecorder;
+import com.yushou.api.admin.support.AdminAuthSupport;
 import com.yushou.api.admin.support.AdminCodes;
 import com.yushou.api.admin.support.AdminPage;
 import com.yushou.api.admin.support.AdminTime;
@@ -97,6 +98,12 @@ public class AdminTenantServiceImpl implements AdminTenantService {
         if (request.getStatus() != null && !request.getStatus().isBlank()) {
             if (!AdminCodes.TENANT_STATUS.contains(request.getStatus())) {
                 throw BizException.paramInvalid("invalid tenant status: " + request.getStatus());
+            }
+            if (!"ACTIVE".equals(request.getStatus()) && id == AdminAuthSupport.tenantId()) {
+                // 防自锁：平台管理员登录身份挂在租户内，停用/注销自己所在租户会导致无法再次登录
+                throw BizException.of(ErrorCode.STATE_CONFLICT,
+                        "cannot suspend or close current tenant",
+                        "不能停用或注销当前登录账号所属的租户，请联系其他平台管理员处理。");
             }
             tenant.setStatus(request.getStatus());
         }

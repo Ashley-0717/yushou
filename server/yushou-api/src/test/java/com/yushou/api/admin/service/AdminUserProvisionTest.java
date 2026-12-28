@@ -512,4 +512,112 @@ class AdminUserProvisionTest {
                 .extracting("errorCode").isEqualTo("A0302");
         verify(userRoleMapper, never()).delete(any());
     }
+
+    @Test
+    void cannotDisableCurrentLoginAccount() {
+        long selfId = Long.parseLong(USER);
+        AppUser user = new AppUser();
+        user.setId(selfId);
+        user.setTenantId(TENANT_ID);
+        user.setSessionVersion(0);
+        when(appUserMapper.selectById(selfId)).thenReturn(user);
+        when(roleMapper.selectList(any())).thenReturn(List.of(employeeRole()));
+
+        AdminRequests.UserStatusRequest request = new AdminRequests.UserStatusRequest();
+        request.setStatus("DISABLED");
+
+        assertThatThrownBy(() -> service.updateStatus(String.valueOf(selfId), request))
+                .isInstanceOf(BizException.class)
+                .satisfies(e -> {
+                    assertThat(((BizException) e).getErrorCode()).isEqualTo("A0430");
+                    assertThat(((BizException) e).getUserTip()).contains("不能停用或移出当前登录的账号");
+                });
+        verify(appUserMapper, never()).updateById(any(AppUser.class));
+    }
+
+    @Test
+    void canDisableAnotherAccount() {
+        long userId = 2136433688833871890L;
+        AppUser user = new AppUser();
+        user.setId(userId);
+        user.setTenantId(TENANT_ID);
+        user.setSessionVersion(0);
+        when(appUserMapper.selectById(userId)).thenReturn(user);
+        when(roleMapper.selectList(any())).thenReturn(List.of(employeeRole()));
+        when(departmentMapper.selectList(any())).thenReturn(List.of());
+
+        AdminRequests.UserStatusRequest request = new AdminRequests.UserStatusRequest();
+        request.setStatus("DISABLED");
+
+        AdminDtos.AdminUserVO vo = service.updateStatus(String.valueOf(userId), request);
+        assertThat(vo.getStatus()).isEqualTo("DISABLED");
+    }
+
+    @Test
+    void cannotRemoveLastPlatformAdminRole() {
+        long userId = 2136433688833871891L;
+        long platformAdminRoleId = 1938471029384762004L;
+        AppUser user = new AppUser();
+        user.setId(userId);
+        user.setTenantId(TENANT_ID);
+        user.setSessionVersion(0);
+        when(appUserMapper.selectById(userId)).thenReturn(user);
+        when(roleMapper.selectList(any()))
+                .thenReturn(List.of(employeeRole(), role(platformAdminRoleId, "PLATFORM_ADMIN")));
+        UserRole selfBinding = new UserRole();
+        selfBinding.setTenantId(TENANT_ID);
+        selfBinding.setUserId(userId);
+        selfBinding.setRoleId(platformAdminRoleId);
+        when(userRoleMapper.selectList(any())).thenReturn(List.of(selfBinding));
+
+        AdminRequests.UserRolesRequest request = new AdminRequests.UserRolesRequest();
+        request.setRoleIds(List.of(String.valueOf(EMPLOYEE_ROLE_ID)));
+        request.setVersion(0);
+
+        assertThatThrownBy(() -> service.updateRoles(String.valueOf(userId), request))
+                .isInstanceOf(BizException.class)
+                .satisfies(e -> {
+                    assertThat(((BizException) e).getErrorCode()).isEqualTo("A0430");
+                    assertThat(((BizException) e).getUserTip()).contains("不能移除最后一个平台管理员");
+                });
+        verify(userRoleMapper, never()).delete(any());
+    }
+
+    @Test
+    void canRemovePlatformAdminRoleWhenAnotherActiveAdminRemains() {
+        long userId = 2136433688833871892L;
+        long otherId = 2136433688833871893L;
+        long platformAdminRoleId = 1938471029384762004L;
+        AppUser user = new AppUser();
+        user.setId(userId);
+        user.setTenantId(TENANT_ID);
+        user.setSessionVersion(0);
+        AppUser other = new AppUser();
+        other.setId(otherId);
+        other.setTenantId(TENANT_ID);
+        other.setStatus("ACTIVE");
+        when(appUserMapper.selectById(userId)).thenReturn(user);
+        when(appUserMapper.selectById(otherId)).thenReturn(other);
+        when(roleMapper.selectList(any()))
+                .thenReturn(List.of(employeeRole(), role(platformAdminRoleId, "PLATFORM_ADMIN")));
+        UserRole selfBinding = new UserRole();
+        selfBinding.setTenantId(TENANT_ID);
+        selfBinding.setUserId(userId);
+        selfBinding.setRoleId(platformAdminRoleId);
+        UserRole otherBinding = new UserRole();
+        otherBinding.setTenantId(TENANT_ID);
+        otherBinding.setUserId(otherId);
+        otherBinding.setRoleId(platformAdminRoleId);
+        when(userRoleMapper.selectList(any()))
+                .thenReturn(List.of(selfBinding))
+                .thenReturn(List.of(selfBinding, otherBinding));
+
+        AdminRequests.UserRolesRequest request = new AdminRequests.UserRolesRequest();
+        request.setRoleIds(List.of(String.valueOf(EMPLOYEE_ROLE_ID)));
+        request.setVersion(0);
+
+        AdminDtos.UserRoleResult result = service.updateRoles(String.valueOf(userId), request);
+
+        assertThat(result.getRoleCodes()).containsExactly("EMPLOYEE");
+    }
 }
