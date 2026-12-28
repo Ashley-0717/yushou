@@ -6,6 +6,8 @@ import com.yushou.api.auth.service.DataScopeService;
 import com.yushou.api.framework.auth.AuthContext;
 import com.yushou.api.framework.auth.UserPrincipal;
 import com.yushou.api.modules.common.port.AuditPort;
+import com.yushou.api.confirmation.dto.DecisionRequest;
+import com.yushou.api.confirmation.service.ConfirmationService;
 import com.yushou.api.modules.common.port.ConfirmationPort;
 import com.yushou.api.modules.common.port.FileServicePort;
 import com.yushou.api.modules.common.port.TaskPort;
@@ -58,6 +60,8 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.util.StringUtils;
 
 import java.time.LocalDateTime;
@@ -96,7 +100,7 @@ public class MeetingServiceImpl implements MeetingService {
     private static final Set<String> PRIORITIES = Set.of("LOW", "MEDIUM", "HIGH", "URGENT");
     /** 10.11 确认单 MODIFY 决策允许修改的顶层字段（与接口文档 10.11 一致） */
     private static final Set<String> DISTRIBUTE_EDITABLE_FIELDS =
-            Set.of("message", "recipientUserIds", "recipientChatIds", "actionItems");
+            Set.of("message", "actionItems");
     /** 10.4 录音文件大小上限：200MB */
     private static final long MAX_AUDIO_BYTES = 200L * 1024 * 1024;
     /** 接口时间格式：GMT yyyy-MM-dd HH:mm:ss */
@@ -109,6 +113,7 @@ public class MeetingServiceImpl implements MeetingService {
     private final MeetingMinuteVersionMapper minuteVersionMapper;
     private final TaskPort taskPort;
     private final ConfirmationPort confirmationPort;
+    private final ConfirmationService confirmationService;
     private final FileServicePort fileServicePort;
     private final UserDirectoryPort userDirectoryPort;
     private final AuditPort auditPort;
@@ -707,59 +712,6 @@ public class MeetingServiceImpl implements MeetingService {
         if (request.getMinutesVersion() == null) {
             throw BizException.of(ErrorCode.PARAM_MISSING, "minutesVersion is required");
         }
-        List<String> rawChannels = request.getChannels();
-        if (rawChannels == null || rawChannels.isEmpty()) {
-            throw BizException.of(ErrorCode.PARAM_MISSING, "channels is required");
-        }
-        LinkedHashSet<String> channelSet = new LinkedHashSet<>();
-        for (String channel : rawChannels) {
-            String normalized = channel == null ? "" : channel.trim();
-            if (!"FEISHU_IM".equals(normalized)) {
-                // 接口文档 10.11：其他渠道返回 A0403（不是 A0402）
-                throw BizException.of(ErrorCode.PARAM_OUT_OF_RANGE,
-                        "unsupported channel: " + (channel == null ? "null" : channel) + " (only FEISHU_IM is supported)");
-            }
-            channelSet.add(normalized);
-        }
-        List<String> channels = new ArrayList<>(channelSet);
-
-        List<String> recipientUserIds = normalizeIdList(request.getRecipientUserIds(), "recipientUserIds");
-        List<String> recipientChatIds = normalizeStringList(request.getRecipientChatIds(), "recipientChatIds");
-        if (recipientUserIds.isEmpty() && recipientChatIds.isEmpty()) {
-            throw BizException.of(ErrorCode.PARAM_MISSING,
-                    "at least one of recipientUserIds or recipientChatIds is required");
-        }
-        List<Map<String, Object>> recipients = new ArrayList<>();
-        if (!recipientUserIds.isEmpty()) {
-            List<UserDirectoryPort.UserInfo> users = userDirectoryPort.findByIds(tenantIdText, recipientUserIds);
-            Map<String, UserDirectoryPort.UserInfo> userMap = new LinkedHashMap<>();
-            if (users != null) {
-                for (UserDirectoryPort.UserInfo user : users) {
-                    if (user != null && user.userId() != null) {
-                        userMap.put(user.userId(), user);
-                    }
-                }
-            }
-            for (String recipientUserId : recipientUserIds) {
-                UserDirectoryPort.UserInfo user = userMap.get(recipientUserId);
-                if (user == null) {
-                    throw BizException.of(ErrorCode.PARAM_INVALID, "unknown recipient userId: " + recipientUserId);
-                }
-                Map<String, Object> recipient = new LinkedHashMap<>();
-                recipient.put("recipientType", "USER");
-                recipient.put("userId", recipientUserId);
-                recipient.put("name", nullToEmpty(user.name()));
-                recipient.put("email", nullToEmpty(user.email()));
-                recipients.add(recipient);
-            }
-        }
-        for (String chatId : recipientChatIds) {
-            Map<String, Object> recipient = new LinkedHashMap<>();
-            recipient.put("recipientType", "CHAT");
-            recipient.put("chatId", chatId);
-            recipients.add(recipient);
-        }
-
         MeetingMinute minute = minuteMapper.selectByMeeting(tenantId, meeting.getId());
         if (minute == null) {
             throw BizException.of(ErrorCode.STATE_CONFLICT, "minutes not generated yet for meeting: " + meetingId);
@@ -776,7 +728,6 @@ public class MeetingServiceImpl implements MeetingService {
         List<MinuteActionItemVO> actionItems = parseActionItems(minute.getActionItems());
         String message = request.getMessage() == null ? "" : request.getMessage();
         boolean createWorkItems = request.getCreateWorkItems() == null || request.getCreateWorkItems();
-        boolean syncFeishuTasks = request.getSyncFeishuTasks() != null && request.getSyncFeishuTasks();
 
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("meetingId", String.valueOf(meeting.getId()));
@@ -786,19 +737,14 @@ public class MeetingServiceImpl implements MeetingService {
         payload.put("summary", nullToEmpty(minute.getSummary()));
         payload.put("keyPoints", parseStringList(minute.getKeyPoints()));
         payload.put("actionItems", actionItems);
-        payload.put("recipientUserIds", recipientUserIds);
-        payload.put("recipientChatIds", recipientChatIds);
-        payload.put("recipients", recipients);
-        payload.put("channels", channels);
         payload.put("createWorkItems", createWorkItems);
-        payload.put("syncFeishuTasks", syncFeishuTasks);
         payload.put("message", message);
         String senderName = resolveUserName(principal, tenantIdText);
         payload.put("senderName", senderName);
 
         OffsetDateTime expiresAt = OffsetDateTime.now(ZoneOffset.UTC).plusHours(24);
         String title = truncate("分发会议纪要：" + nullToEmpty(meeting.getTitle()), 128);
-        String summaryText = truncate("发送人：" + senderName + "；接收人 " + recipients.size() + " 位；分发《"
+        String summaryText = truncate("发送人：" + senderName + "；分发《"
                 + nullToEmpty(meeting.getTitle()) + "》纪要 v" + currentVersion, 300);
 
         ConfirmationPort.CreatedConfirmation created = confirmationPort.create(
@@ -814,11 +760,36 @@ public class MeetingServiceImpl implements MeetingService {
         audit(principal, "meeting.minutes.distribute", String.valueOf(meeting.getId()),
                 AuditOutcome.success("confirmationId=" + created.confirmationId() + ",minutesVersion=" + currentVersion));
 
+        // 步骤4「确认并分发」已由用户确认，直接自动审批执行，不再进入日程管理/消息通知二次确认
+        autoApproveDistribution(created.confirmationId());
+
         ConfirmationRefVO vo = new ConfirmationRefVO();
         vo.setConfirmationId(created.confirmationId());
         vo.setStatus(StringUtils.hasText(created.status()) ? created.status() : "PENDING");
         vo.setExpiresAt(TimeFormat.gmt(created.expiresAt() != null ? created.expiresAt() : expiresAt));
         return vo;
+    }
+
+    /** 自动审批刚创建的纪要分发确认单；事务提交后再触发，避免异步执行器读不到 EXECUTING 记录 */
+    private void autoApproveDistribution(String confirmationIdText) {
+        Runnable approve = () -> {
+            try {
+                confirmationService.decide(confirmationIdText, new DecisionRequest("APPROVE", "", null, 0));
+            } catch (Exception e) {
+                log.warn("auto approve minutes distribution failed, confirmationId={}", confirmationIdText, e);
+            }
+        };
+        if (TransactionSynchronizationManager.isSynchronizationActive()
+                && TransactionSynchronizationManager.isActualTransactionActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    approve.run();
+                }
+            });
+        } else {
+            approve.run();
+        }
     }
 
     // =====================================================================

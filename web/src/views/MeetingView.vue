@@ -41,8 +41,6 @@ const minutes = ref<any>(null)
 const minutesGenerating = ref(false)
 const minutesProgress = ref(0)
 const versions = ref<any[]>([])
-const currentUserId = ref('')
-const currentUserName = ref('')
 const participants = ref<any[]>([])
 
 const MAX_AUDIO_BYTES = 200 * 1024 * 1024
@@ -145,12 +143,7 @@ const keyPoints = computed(() =>
 )
 const minutesLoaded = ref(false)
 const savingMinutes = ref(false)
-
-const autoRecipientIds = computed(() => {
-  const ids = participants.value.filter((p: any) => p && p.userId).map((p: any) => String(p.userId))
-  if (ids.length) return ids
-  return currentUserId.value ? [currentUserId.value] : []
-})
+const distributing = ref(false)
 
 interface Recipient {
   userId: string
@@ -960,40 +953,61 @@ async function loadVersions() {
   go(4)
 }
 
-/** 分发纪要（生成确认单，到日程管理「待我确认」确认） */
+/** 等待后端自动执行的分发结果（步骤4点击即分发，无需去日程管理二次确认） */
+async function waitDistributionResult(confirmationId: string) {
+  for (let i = 0; i < 30; i++) {
+    await new Promise((resolve) => window.setTimeout(resolve, 1500))
+    try {
+      const c = await api.get(`/confirmations/${encodeURIComponent(confirmationId)}`, undefined, { silent: true })
+      const status = String(c?.status || '')
+      if (status === 'EXECUTED') {
+        toast(t('mt.distributeDone'))
+        await loadMinutes()
+        void loadMeetings()
+        return
+      }
+      if (['FAILED', 'REJECTED', 'CANCELLED', 'EXPIRED'].includes(status)) {
+        toast(t('mt.distributeFailed'))
+        await loadMinutes()
+        void loadMeetings()
+        return
+      }
+    } catch {
+      /* 轮询期间网络异常忽略，继续重试 */
+    }
+  }
+  toast(t('mt.distributePendingSlow'))
+}
+
+/** 分发纪要：提交后后端自动审批执行，无需在日程管理/消息通知再确认 */
 async function confirmSend() {
   if (!meetingId.value) return toast(t('mt.createOrSelect'))
-  if (!currentUserId.value) await loadCurrentUser()
-  if (!autoRecipientIds.value.length) return toast(t('mt.chooseRecipient'))
+  if (distributing.value) return
   await loadMinutes()
   if (!minutes.value?.version) return toast(t('mt.noMinutesToSend'))
+  distributing.value = true
   try {
     const d = await api.post(
       `/meetings/${meetingId.value}/distributions`,
       {
         minutesVersion: minutes.value.version,
-        channels: ['FEISHU_IM'],
-        recipientUserIds: autoRecipientIds.value,
         message: form.value.remark || '',
         createWorkItems: true,
-        syncFeishuTasks: false,
       },
       true,
     )
-    toast(t('mt.distributeCreated', { suffix: d?.confirmationId ? t('common.withId', { id: d.confirmationId }) : '' }))
+    const confirmationId = String(d?.confirmationId || '')
+    if (confirmationId) {
+      await waitDistributionResult(confirmationId)
+    } else {
+      toast(t('mt.distributeCreated', { suffix: '' }))
+    }
     step.value = 1
+    persistActiveMeeting(1)
   } catch {
     /* 错误提示由请求拦截器统一给出 */
-  }
-}
-
-async function loadCurrentUser() {
-  try {
-    const d = await api.get('/auth/me')
-    currentUserId.value = String(d?.user?.userId || '')
-    currentUserName.value = String(d?.user?.name || '')
-  } catch {
-    /* 错误提示由请求拦截器统一给出 */
+  } finally {
+    distributing.value = false
   }
 }
 
@@ -1024,7 +1038,6 @@ onMounted(async () => {
   window.addEventListener('keydown', onGuideKey)
   document.addEventListener('mousedown', onMeetingSearchDocClick)
   await loadMeetings()
-  loadCurrentUser()
   // 支持从日程浮窗「查看会议纪要」带 meetingId 跳转直达
   const qid = typeof route.query.meetingId === 'string' ? route.query.meetingId : ''
   if (qid) {
@@ -1386,14 +1399,10 @@ onBeforeUnmount(() => {
             <label>{{ t('mt.postscriptOptional') }}</label>
             <input v-model="form.remark" :placeholder="t('mt.postscriptPh')" />
           </div>
-          <div class="form-item">
-            <label>{{ t('mt.channel') }}</label>
-            <div style="font-size:calc(13px * var(--fs, 1)); color: var(--text-2); padding-top: 6px">{{ t('mt.feishuCard') }}</div>
-          </div>
         </div>
         <div style="display: flex; justify-content: flex-end; margin-top: 8px; gap: 8px">
           <button class="btn btn-ghost" @click="go(3)">{{ t('mt.prevStep') }}</button>
-          <button v-if="canManage" class="btn btn-primary" :disabled="!minutes?.version" @click="confirmSend">{{ t('mt.confirmSend') }}</button>
+          <button v-if="canManage" class="btn btn-primary" :disabled="!minutes?.version || distributing" @click="confirmSend">{{ distributing ? t('mt.distributeSending') : t('mt.confirmSend') }}</button>
         </div>
       </div>
     </div>
@@ -1453,6 +1462,25 @@ onBeforeUnmount(() => {
               <span v-if="detailMinutes.updatedAt">{{ formatGmtLocal(detailMinutes.updatedAt) }}</span>
             </div>
             <div class="minutes-section">
+              <h4>{{ t('mt.actionItemsTitle') }} · {{ (detailMinutes.actionItems || []).length }}</h4>
+              <table v-if="(detailMinutes.actionItems || []).length" class="todo-table">
+                <tr>
+                  <th>{{ t('mt.thItem') }}</th>
+                  <th>{{ t('mt.thOwner') }}</th>
+                  <th>{{ t('mt.thDue') }}</th>
+                </tr>
+                <tr v-for="(it, i) in detailMinutes.actionItems" :key="i">
+                  <td>
+                    <div>{{ it.title || t('mt.unnamedTodo') }}</div>
+                    <div v-if="it.description" class="detail-todo-desc">{{ it.description }}</div>
+                  </td>
+                  <td>{{ it.ownerName || t('mt.unassigned') }}</td>
+                  <td>{{ it.dueTime ? formatGmtDate(it.dueTime) : t('cal.tbd') }}</td>
+                </tr>
+              </table>
+              <div v-else class="detail-text">{{ t('mt.noActionItems') }}</div>
+            </div>
+            <div class="minutes-section">
               <h4>{{ t('mt.summaryTitle') }}</h4>
               <div class="detail-text">{{ detailMinutes.summary || t('mt.listEmptySummary') }}</div>
             </div>
@@ -1462,24 +1490,6 @@ onBeforeUnmount(() => {
                 <li v-for="(kp, i) in detailMinutes.keyPoints" :key="i">{{ kp }}</li>
               </ul>
               <div v-else class="detail-text">{{ t('mt.noActionItems') }}</div>
-            </div>
-            <div class="minutes-section">
-              <h4>{{ t('mt.actionItemsTitle') }}</h4>
-              <table class="todo-table">
-                <tr>
-                  <th>{{ t('mt.thItem') }}</th>
-                  <th>{{ t('mt.thOwner') }}</th>
-                  <th>{{ t('mt.thDue') }}</th>
-                </tr>
-                <tr v-if="!detailMinutes.actionItems?.length">
-                  <td colspan="3" style="text-align: center; color: var(--text-3)">{{ t('mt.noActionItems') }}</td>
-                </tr>
-                <tr v-for="(it, i) in detailMinutes.actionItems" :key="i">
-                  <td>{{ it.title || t('mt.unnamedTodo') }}</td>
-                  <td>{{ it.ownerName || t('mt.unassigned') }}</td>
-                  <td>{{ it.dueTime ? formatGmtDate(it.dueTime) : t('cal.tbd') }}</td>
-                </tr>
-              </table>
             </div>
           </template>
           <div v-else class="empty-hint" style="padding: 24px 0; text-align: center">{{ t('mt.generatedListEmpty') }}</div>
@@ -1597,6 +1607,7 @@ onBeforeUnmount(() => {
 .minutes-row-meta{display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:calc(12px * var(--fs, 1));color:var(--text-3)}
 .minutes-row-actions{display:flex;gap:6px;flex-shrink:0}
 .detail-text{font-size:calc(13px * var(--fs, 1));color:var(--text-2);line-height:calc(1.8 * var(--lh, 1));white-space:pre-wrap}
+.detail-todo-desc{font-size:calc(11.5px * var(--fs, 1));color:var(--text-3);line-height:calc(1.5 * var(--lh, 1));margin-top:3px;white-space:pre-wrap}
 .detail-points{margin:0;padding-left:20px;font-size:calc(13px * var(--fs, 1));color:var(--text-2);line-height:calc(1.8 * var(--lh, 1))}
 .todo-input{width:100%;box-sizing:border-box;padding:5px 8px;font-size:calc(12.5px * var(--fs, 1));border:1px solid var(--border);border-radius:6px;background:var(--card);color:var(--text)}
 .progress{height:8px;border-radius:999px;background:var(--bg);border:1px solid var(--border);overflow:hidden}
