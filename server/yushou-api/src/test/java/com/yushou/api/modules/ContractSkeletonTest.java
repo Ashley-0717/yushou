@@ -40,6 +40,7 @@ class ContractSkeletonTest {
             "GET /api/meetings/{meetingId}/minutes",
             "PUT /api/meetings/{meetingId}/minutes",
             "GET /api/meetings/{meetingId}/minutes/versions",
+            "DELETE /api/meetings/{meetingId}/minutes",
             "POST /api/meetings/{meetingId}/distributions");
 
     private static final Set<String> SCHEDULE_ENDPOINTS = Set.of(
@@ -130,7 +131,7 @@ class ContractSkeletonTest {
             }
         }
 
-        assertThat(all).hasSize(34);
+        assertThat(all).hasSize(35);
         Set<String> expected = new LinkedHashSet<>();
         expected.addAll(MEETING_ENDPOINTS);
         expected.addAll(SCHEDULE_ENDPOINTS);
