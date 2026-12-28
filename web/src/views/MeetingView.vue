@@ -186,6 +186,7 @@ async function onAudioChange(e: Event) {
 }
 
 async function uploadAudio(file: File): Promise<boolean> {
+  if (!canManage.value) return false
   audioFileName.value = file.name || ''
   audioFileId.value = ''
   uploadingAudio.value = true
@@ -251,8 +252,15 @@ async function loadDetail(id?: string) {
   }
 }
 
-/** 创建会议，已选择录音文件时同时发起转写 */
+/** 创建会议，已选择录音文件时同时发起转写；无管理权限时仅可前进查看已选会议 */
 async function startFlow() {
+  if (!canManage.value) {
+    if (!meetingId.value) return toast(t('mt.createOrSelect'))
+    await loadTranscript()
+    if (transcribing.value) startTranscriptPolling()
+    go(2)
+    return
+  }
   if (loading.value) return
   if (uploadingAudio.value) return toast(t('mt.audioUploading', { percent: uploadPercent.value }))
   if (!form.value.title.trim()) return toast(t('mt.titleRequired'))
@@ -346,10 +354,10 @@ async function correctSpeakers() {
   }
 }
 
-/** 下一步：转写完成则触发生成纪要；暂不可生成时仍可进入手动填写纪要 */
+/** 下一步：有转写且有管理权限则触发生成纪要；否则进入手动填写/只读查看纪要 */
 async function goMinutesStep() {
   if (!meetingId.value) return toast(t('mt.createOrSelect'))
-  if (canGenerateMinutes.value) {
+  if (canGenerateMinutes.value && canManage.value) {
     await generateMinutes()
     return
   }
@@ -456,6 +464,16 @@ async function saveMinutes(silent = false): Promise<boolean> {
   } finally {
     savingMinutes.value = false
   }
+}
+
+/** 进入确认分发步骤：有管理权限时自动保存/加载版本，否则只读查看 */
+async function nextToDistribute() {
+  if (!meetingId.value) return toast(t('mt.createOrSelect'))
+  if (!canManage.value) {
+    go(4)
+    return
+  }
+  await loadVersions()
 }
 
 /** 查询纪要版本记录并进入分发步骤；尚无纪要时先自动保存当前手动填写内容 */
@@ -576,7 +594,7 @@ onBeforeUnmount(() => {
             </option>
           </select>
         </div>
-        <div class="form-item">
+        <div v-if="canManage" class="form-item">
           <div class="label-line">
             <label>{{ t('mt.audioFile') }}</label>
             <button type="button" class="link-inline" @click="showGuide = true">{{ t('mt.howToGet') }}</button>
@@ -624,13 +642,13 @@ onBeforeUnmount(() => {
           <label>{{ t('mt.agendaOptional') }}</label>
           <input v-model="form.remark" :placeholder="t('mt.agendaPh')" />
         </div>
-        <div v-if="canManage" style="display: flex; justify-content: flex-end; margin-top: 18px">
+        <div style="display: flex; justify-content: flex-end; margin-top: 18px">
           <button
             class="btn btn-primary"
             :disabled="loading || uploadingAudio"
             @click="startFlow"
           >
-            {{ loading ? t('common.creating') : audioFileId.trim() ? t('mt.createAndTranscribe') : t('mt.createMeetingGo') }}
+            {{ loading ? t('common.creating') : !canManage ? t('mt.nextStep') : audioFileId.trim() ? t('mt.createAndTranscribe') : t('mt.createMeetingGo') }}
           </button>
         </div>
       </div>
@@ -675,7 +693,7 @@ onBeforeUnmount(() => {
         <div style="display: flex; justify-content: flex-end; margin-top: 16px; gap: 8px">
           <button class="btn btn-ghost" @click="go(1)">{{ t('mt.prevStep') }}</button>
           <span v-if="!canGenerateMinutes && !transcribing" style="font-size:calc(12px * var(--fs, 1)); color: var(--text-3); align-self: center">{{ t('mt.transcriptIncompleteHint') }}</span>
-          <button v-if="canManage" class="btn btn-primary" @click="goMinutesStep">{{ canGenerateMinutes ? t('mt.generateGo') : t('mt.nextStep') }}</button>
+          <button class="btn btn-primary" @click="goMinutesStep">{{ canGenerateMinutes && canManage ? t('mt.generateGo') : t('mt.nextStep') }}</button>
         </div>
       </div>
 
@@ -739,7 +757,7 @@ onBeforeUnmount(() => {
             <button class="btn btn-ghost btn-sm" @click="loadMinutes()">{{ t('mt.refreshMinutes') }}</button>
             <button v-if="canManage" class="btn btn-ghost btn-sm" :disabled="savingMinutes" @click="saveMinutes(false)">{{ savingMinutes ? t('common.saving') : t('mt.saveMinutes') }}</button>
             <button class="btn btn-ghost" @click="go(2)">{{ t('mt.prevStep') }}</button>
-            <button v-if="canManage" class="btn btn-primary" :disabled="savingMinutes" @click="loadVersions">{{ t('mt.confirmDistributeGo') }}</button>
+            <button class="btn btn-primary" :disabled="savingMinutes" @click="nextToDistribute">{{ canManage ? t('mt.confirmDistributeGo') : t('mt.nextStep') }}</button>
           </template>
           <button v-else class="btn btn-ghost" @click="go(2)">{{ t('mt.prevStep') }}</button>
         </div>
