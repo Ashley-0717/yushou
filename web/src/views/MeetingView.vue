@@ -75,12 +75,14 @@ const minutesPercent = computed(() =>
 )
 
 const transcripts = ref<Array<{ time: string; speaker: string; color: string; text: string }>>([])
+interface TodoOwner {
+  ownerId: string
+  ownerName: string
+}
 interface TodoRow {
   actionItemId: string
   title: string
-  ownerId: string
-  resolvedOwnerName: string
-  ownerName: string
+  owners: TodoOwner[]
   dueDate: string
   priority: string
   description: string
@@ -94,9 +96,7 @@ function addTodo() {
   todos.value.push({
     actionItemId: '',
     title: '',
-    ownerId: '',
-    resolvedOwnerName: '',
-    ownerName: '',
+    owners: [],
     dueDate: '',
     priority: 'MEDIUM',
     description: '',
@@ -115,16 +115,20 @@ function buildActionItems() {
   return todos.value
     .filter((row) => row.title.trim())
     .map((row) => {
-      const ownerName = row.ownerName.trim()
-      const ownerPending = !ownerName
+      const owners = row.owners.filter((o) => o.ownerName.trim())
+      const ownerIds = owners.map((o) => o.ownerId).filter(Boolean)
+      const ownerNames = owners.map((o) => o.ownerName.trim())
+      const ownerName = ownerNames.join('、')
+      const ownerPending = !owners.length
       const duePending = !row.dueDate
-      const keepLinkedUser = ownerName && ownerName === row.resolvedOwnerName && row.ownerId
       return {
         actionItemId: row.actionItemId || '',
         title: row.title.trim(),
         description: row.description || '',
-        ownerId: keepLinkedUser ? row.ownerId : '',
+        ownerId: ownerIds[0] || '',
         ownerName,
+        ownerIds,
+        ownerNames,
         ownerPending,
         dueTime: row.dueDate ? localToGmt(row.dueDate, '23:59') : '',
         duePending,
@@ -136,6 +140,27 @@ function buildActionItems() {
 }
 const summaryText = ref('')
 const keyPointsText = ref('')
+
+/** 待办行责任人展示文本（多个用「、」连接） */
+function ownerNamesText(row: TodoRow): string {
+  return row.owners.map((o) => o.ownerName.trim()).filter(Boolean).join('、')
+}
+
+/** 后端待办责任人 → 前端多责任人数组（兼容旧单责任人数据） */
+function normalizeOwners(it: any): TodoOwner[] {
+  const ids: string[] = Array.isArray(it?.ownerIds) ? it.ownerIds.map(String) : []
+  const names: string[] = Array.isArray(it?.ownerNames) ? it.ownerNames.map(String) : []
+  if (!names.length) {
+    const legacy = String(it?.ownerName || '').trim()
+    if (!legacy) return []
+    const parts = legacy.split(/[、,，;；]/).map((n) => n.trim()).filter(Boolean)
+    if (parts.length > 1) return parts.map((n) => ({ ownerId: '', ownerName: n }))
+    return [{ ownerId: String(it?.ownerId || ''), ownerName: legacy }]
+  }
+  return names
+    .map((n, i) => ({ ownerId: ids[i] || '', ownerName: String(n).trim() }))
+    .filter((o) => o.ownerName)
+}
 const savedMinutesSignature = ref('')
 
 /** 当前纪要表单签名：用于判断进入分发前是否需要先保存改动 */
@@ -297,14 +322,34 @@ const showMeetingSearchHistory = computed(
   () => !meetingSearchKeyword.value && meetingSearchHistory.value.length > 0,
 )
 
-/** 按输入文本查询数据库匹配会议（输入为空时展示全部已有会议） */
-const filteredMeetingList = computed(() =>
-  meetingSearchKeyword.value ? meetingSearchResults.value : meetingList.value,
-)
+/** 按输入文本查询数据库匹配会议（输入为空时展示全部已有会议），过滤掉已删除会议 */
+const filteredMeetingList = computed(() => {
+  const src = meetingSearchKeyword.value ? meetingSearchResults.value : meetingList.value
+  return src.filter((m: any) => !m?.deletedAt
+    && String(m?.status || '').toUpperCase() !== 'DELETED'
+    && m?.deleted !== true)
+})
+
+/** 打开下拉时同步后端会议列表，避免已删除会议残留在匹配列表里 */
+async function refreshMeetingOptions() {
+  try {
+    const d = await api.get('/meetings', { pageSize: 100 }, { silent: true })
+    meetingList.value = Array.isArray(d?.list) ? d.list : []
+  } catch {
+    /* 请求失败时保留现有列表，错误提示由拦截器处理 */
+  }
+}
+
+function openMeetingSearch() {
+  meetingSearchOpen.value = true
+  void refreshMeetingOptions()
+}
 
 /** 输入变化时防抖查询后端 /meetings?keyword=，结果按数据库匹配逐条展示 */
 watch(meetingSearchInput, (raw) => {
   const kw = raw.trim()
+  // 顶部唯一主题输入：新建会议时同步到表单主题（已有会议不覆盖详情返回的主题）
+  if (!selectedMeetingId.value) form.value.title = kw
   if (meetingSearchTimer) clearTimeout(meetingSearchTimer)
   const seq = ++meetingSearchSeq
   if (!kw) {
@@ -351,6 +396,21 @@ function clearMeetingSearch() {
   }
 }
 
+/** 清空匹配列表：清掉本地缓存与搜索历史，再按数据库当前数据重建（已删除会议不再出现） */
+async function clearMatchedList() {
+  meetingSearchHistory.value = []
+  try {
+    localStorage.removeItem(MEETING_SEARCH_HISTORY_KEY)
+  } catch {
+    /* 本地存储不可用时忽略 */
+  }
+  meetingSearchInput.value = ''
+  meetingSearchResults.value = []
+  meetingList.value = []
+  meetingSearchOpen.value = true
+  await refreshMeetingOptions()
+}
+
 /** 当前选中的已有会议标题 */
 const selectedMeetingTitle = computed(() => {
   const hit = meetingList.value.find((m: any) => String(m.meetingId) === String(selectedMeetingId.value))
@@ -367,12 +427,12 @@ async function pickExistingMeeting(id: string) {
   await onExistingMeetingChange()
 }
 
-/** 切回新建会议（清除已有会议关联）并关闭搜索面板 */
+/** 切回新建会议：保留顶部已输入的主题作为新会议名称 */
 async function pickNewMeeting() {
   meetingSearchOpen.value = false
-  meetingSearchInput.value = ''
   selectedMeetingId.value = ''
   await onExistingMeetingChange()
+  form.value.title = meetingSearchInput.value.trim()
 }
 
 /** 点击搜索区域外时收起搜索面板（同浏览器搜索下拉） */
@@ -466,23 +526,29 @@ function clearOwnerSearchContent() {
   ownerCandidates.value = []
 }
 
-/** 选中候选人作为待办责任人 */
+/** 选中候选人作为待办责任人：可多选，保留搜索框以便继续添加 */
 function pickTodoOwner(index: number, u: Recipient) {
   const row = todos.value[index]
   if (!row) return
-  row.ownerId = u.userId
-  row.ownerName = u.name || u.email || u.userId
-  row.resolvedOwnerName = row.ownerName
-  closeOwnerSearch()
+  const id = u.userId
+  const name = u.name || u.email || u.userId
+  if (row.owners.some((o) => (o.ownerId && o.ownerId === id) || o.ownerName === name)) return
+  row.owners.push({ ownerId: id, ownerName: name })
+  clearOwnerSearchContent()
 }
 
-/** 移除待办责任人（逐条删除） */
-function clearTodoOwner(index: number) {
+/** 移除单个责任人 */
+function removeTodoOwner(index: number, ownerIndex: number) {
   const row = todos.value[index]
   if (!row) return
-  row.ownerId = ''
-  row.ownerName = ''
-  row.resolvedOwnerName = ''
+  row.owners.splice(ownerIndex, 1)
+}
+
+/** 清空该行全部责任人（原「更换」按钮） */
+function clearTodoOwners(index: number) {
+  const row = todos.value[index]
+  if (!row) return
+  row.owners = []
   openOwnerSearch(index)
 }
 
@@ -924,9 +990,7 @@ function applyMinutes(d: any) {
     ? d.actionItems.map((it: any) => ({
       actionItemId: it.actionItemId || '',
       title: it.title || '',
-      ownerId: it.ownerId || '',
-      resolvedOwnerName: it.ownerName || '',
-      ownerName: it.ownerName || '',
+      owners: normalizeOwners(it),
       dueDate: it.dueTime ? formatGmtDate(it.dueTime) : '',
       priority: it.priority || 'MEDIUM',
       description: it.description || '',
@@ -1223,7 +1287,7 @@ onBeforeUnmount(() => {
                 v-model="meetingSearchInput"
                 class="ms-input"
                 :placeholder="t('mt.meetingSearchPh')"
-                @focus="meetingSearchOpen = true"
+                @focus="openMeetingSearch"
                 @keyup.enter="rememberCurrentMeetingSearch"
                 @keydown.esc="meetingSearchOpen = false"
               />
@@ -1289,6 +1353,9 @@ onBeforeUnmount(() => {
                 <div v-if="!filteredMeetingList.length" class="ms-empty">
                   {{ meetingSearchLoading ? t('common.loading') : t('mt.noMatchedMeetings') }}
                 </div>
+                <div class="ms-panel-footer">
+                  <button type="button" class="link-inline" @click="clearMatchedList">{{ t('mt.clearMatchedList') }}</button>
+                </div>
               </template>
             </div>
           </div>
@@ -1345,10 +1412,6 @@ onBeforeUnmount(() => {
       <!-- Step 1 -->
       <div v-if="step === 1">
         <div class="form-row">
-          <div class="form-item">
-            <label>{{ t('mt.meetingTitle') }}</label>
-            <input v-model="form.title" :placeholder="t('mt.titlePh')" @input="detachExistingIfEdited" />
-          </div>
           <div class="form-item">
             <label>{{ t('mt.meetingTime') }}</label>
             <input v-model="form.time" type="datetime-local" @input="detachExistingIfEdited" />
@@ -1466,32 +1529,30 @@ onBeforeUnmount(() => {
                     <input v-model="todo.title" class="todo-input" :placeholder="t('mt.todoItemPh')" />
                   </td>
                   <td class="owner-cell">
-                    <template v-if="todo.ownerName && ownerSearchIndex !== idx">
-                      <span class="tag tag-blue owner-chip">
-                        {{ todo.ownerName }}<span class="chip-x" @click="clearTodoOwner(idx)">✕</span>
+                    <div v-if="todo.owners.length" class="owner-chips">
+                      <span v-for="(o, oi) in todo.owners" :key="`${o.ownerId}-${oi}`" class="tag tag-blue owner-chip">
+                        {{ o.ownerName }}<span class="chip-x" @click="removeTodoOwner(idx, oi)">✕</span>
                       </span>
-                      <button type="button" class="link-inline owner-change" @click="openOwnerSearch(idx)">{{ t('mt.changeOwner') }}</button>
-                    </template>
-                    <template v-else>
-                      <input
-                        class="todo-input"
-                        :value="ownerSearchIndex === idx ? ownerKeyword : ''"
-                        :placeholder="t('mt.todoOwnerSearchPh')"
-                        @focus="openOwnerSearch(idx)"
-                        @input="onOwnerInputEvent(idx, $event)"
-                        @keyup.enter="searchOwnerCandidates"
-                      />
-                      <div v-if="ownerSearchIndex === idx" class="people-candidates card owner-candidates">
-                        <div class="owner-search-head">
-                          <span>{{ ownerSearching ? t('common.searching') : t('mt.todoOwnerSearchHint') }}</span>
-                          <button type="button" class="link-inline" @click="clearOwnerSearchContent">{{ t('mt.clearAllSearch') }}</button>
-                        </div>
-                        <div v-for="u in ownerCandidates" :key="u.userId" class="people-candidate" @click="pickTodoOwner(idx, u)">
-                          <span>{{ u.name || u.email }} <span style="color: var(--text-3)">{{ u.email }}</span></span>
-                          <span style="color: var(--primary)">＋</span>
-                        </div>
+                    </div>
+                    <input
+                      class="todo-input"
+                      :value="ownerSearchIndex === idx ? ownerKeyword : ''"
+                      :placeholder="t('mt.todoOwnerSearchPh')"
+                      @focus="openOwnerSearch(idx)"
+                      @input="onOwnerInputEvent(idx, $event)"
+                      @keyup.enter="searchOwnerCandidates"
+                    />
+                    <div v-if="ownerSearchIndex === idx" class="people-candidates card owner-candidates">
+                      <div class="owner-search-head">
+                        <span>{{ ownerSearching ? t('common.searching') : t('mt.todoOwnerSearchHint') }}</span>
+                        <button type="button" class="link-inline" @click="clearOwnerSearchContent">{{ t('mt.clearAllSearch') }}</button>
                       </div>
-                    </template>
+                      <div v-for="u in ownerCandidates" :key="u.userId" class="people-candidate" @click="pickTodoOwner(idx, u)">
+                        <span>{{ u.name || u.email }} <span style="color: var(--text-3)">{{ u.email }}</span></span>
+                        <span style="color: var(--primary)">＋</span>
+                      </div>
+                    </div>
+                    <button v-if="todo.owners.length" type="button" class="link-inline owner-change" @click="clearTodoOwners(idx)">{{ t('mt.clearOwner') }}</button>
                   </td>
                   <td>
                     <input v-model="todo.dueDate" class="todo-input" type="date" />
@@ -1503,7 +1564,7 @@ onBeforeUnmount(() => {
                 </template>
                 <template v-else>
                   <td>{{ todo.title || t('mt.unnamedTodo') }}</td>
-                  <td>{{ todo.ownerName || t('mt.unassigned') }}</td>
+                  <td>{{ ownerNamesText(todo) || t('mt.unassigned') }}</td>
                   <td>{{ todo.dueDate || t('cal.tbd') }}</td>
                   <td><span class="tag tag-orange">{{ t('mt.pendingStatus') }}</span></td>
                 </template>
@@ -1741,7 +1802,8 @@ onBeforeUnmount(() => {
 .ms-panel-footer{border-top:1px solid var(--border);margin-top:4px;padding:8px 14px 4px}
 .owner-cell{position:relative}
 .owner-chip{display:inline-flex;align-items:center;max-width:100%}
-.owner-change{margin-left:4px}
+.owner-chips{display:flex;flex-wrap:wrap;gap:4px;margin-bottom:5px}
+.owner-change{display:block;margin-top:4px}
 .owner-candidates{position:absolute;z-index:30;left:0;right:0;min-width:220px;background:var(--card);box-shadow:0 6px 18px rgba(15,23,42,.12)}
 .owner-search-head{display:flex;justify-content:space-between;gap:8px;padding:4px 6px;font-size:calc(11.5px * var(--fs, 1));color:var(--text-3);border-bottom:1px solid var(--border);margin-bottom:4px}
 .more.refreshing{opacity:.6;pointer-events:none}

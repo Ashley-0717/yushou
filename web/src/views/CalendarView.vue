@@ -20,6 +20,7 @@ import {
   monthCoverRange,
   monthGridDays,
   pad2,
+  parseGmt,
   parseIsoDate,
   startOfWeekIso,
 } from '../utils/date'
@@ -43,6 +44,8 @@ interface CalItem {
   attendeeCount: number
   /** 当前用户作为参会人的回复状态：INVITED / ACCEPTED / DECLINED，非参会人为空 */
   inviteStatus: string
+  /** 尚未回复（未确认）的受邀人数 */
+  unconfirmedCount: number
 }
 
 interface CalendarData {
@@ -227,10 +230,35 @@ function toggleExpand(iso: string) {
   }
 }
 
+/** 已过结束时间的有效日程视为已完成（不再提示未确认，详情仍保留参会人回复状态） */
+function isEventCompleted(ev: CalItem): boolean {
+  if (String(ev.status || '').toUpperCase() === 'CANCELLED') return false
+  const end = parseGmt(ev.endTime)
+  return !!end && end.getTime() < Date.now()
+}
+
+/** 未删除、未到期、仍有未确认参会人（或当前用户待回复）时展示未确认提示 */
+function hasPendingBadge(ev: CalItem): boolean {
+  if (String(ev.status || '').toUpperCase() !== 'ACTIVE') return false
+  if (isEventCompleted(ev)) return false
+  return ev.inviteStatus === 'INVITED' || ev.unconfirmedCount > 0
+}
+
+function pendingBadgeText(ev: CalItem): string {
+  if (ev.inviteStatus === 'INVITED') return `⏳ ${t('cal.invitePending')}`
+  return `⏳ ${t('cal.membersUnconfirmed', { count: ev.unconfirmedCount })}`
+}
+
 function evTitle(ev: CalItem): string {
   const time = `${formatGmtTime(ev.startTime)}${ev.endTime ? `–${formatGmtTime(ev.endTime)}` : ''}`
-  const invite = ev.inviteStatus === 'INVITED' ? t('cal.invitePending') : ev.inviteStatus === 'DECLINED' ? t('labels.attDeclined') : ''
-  const extra = [ev.location || ev.roomName, t('cal.priorityText', { level: priorityLabel(ev.priority) }), invite, ev.status === 'CANCELLED' ? t('labels.workCancelled') : '']
+  const completed = isEventCompleted(ev)
+  const invite = ev.inviteStatus === 'INVITED'
+    ? t('cal.invitePending')
+    : ev.inviteStatus === 'DECLINED'
+      ? t('labels.attDeclined')
+      : (hasPendingBadge(ev) ? t('cal.membersUnconfirmed', { count: ev.unconfirmedCount }) : '')
+  const state = ev.status === 'CANCELLED' ? t('labels.workCancelled') : completed ? t('cal.statusCompleted') : ''
+  const extra = [ev.location || ev.roomName, t('cal.priorityText', { level: priorityLabel(ev.priority) }), invite, state]
     .filter(Boolean)
     .join(' · ')
   return `${ev.title} · ${time}${extra ? ` · ${extra}` : ''}`
@@ -359,6 +387,7 @@ function normalizeItem(raw: any): CalItem {
     syncStatus: String(raw?.syncStatus || ''),
     attendeeCount: Number(raw?.attendeeCount ?? (Array.isArray(raw?.attendees) ? raw.attendees.length : 0)),
     inviteStatus: String(raw?.inviteStatus || '').toUpperCase(),
+    unconfirmedCount: Number(raw?.unconfirmedCount || 0),
   }
 }
 
@@ -627,13 +656,14 @@ onBeforeUnmount(() => {
                     :key="ev.scheduleId"
                     type="button"
                     class="cal-ev"
-                    :class="[priorityClass(ev.priority), { cancelled: ev.status === 'CANCELLED', pending: ev.inviteStatus === 'INVITED', declined: ev.inviteStatus === 'DECLINED' }]"
+                    :class="[priorityClass(ev.priority), { cancelled: ev.status === 'CANCELLED', pending: hasPendingBadge(ev), declined: ev.inviteStatus === 'DECLINED', completed: isEventCompleted(ev) }]"
                     :title="evTitle(ev)"
                     @click.stop="openPopover(ev, $event)"
                   >
                     <span class="cal-ev-time">{{ formatGmtTime(ev.startTime) }}</span>
                     <span class="cal-ev-title">{{ ev.title }}</span>
-                    <span v-if="ev.inviteStatus === 'INVITED'" class="cal-ev-pending">⏳ {{ t('cal.invitePending') }}</span>
+                    <span v-if="hasPendingBadge(ev)" class="cal-ev-pending">{{ pendingBadgeText(ev) }}</span>
+                    <span v-else-if="isEventCompleted(ev)" class="cal-ev-done">✓ {{ t('cal.statusCompleted') }}</span>
                     <span v-else-if="ev.inviteStatus === 'DECLINED'" class="cal-ev-declined">✕ {{ t('labels.attDeclined') }}</span>
                   </button>
                   <button
@@ -705,13 +735,14 @@ onBeforeUnmount(() => {
                   :key="ev.scheduleId"
                   type="button"
                   class="cal-ev cal-ev-sm"
-                  :class="[priorityClass(ev.priority), { cancelled: ev.status === 'CANCELLED', pending: ev.inviteStatus === 'INVITED', declined: ev.inviteStatus === 'DECLINED' }]"
+                  :class="[priorityClass(ev.priority), { cancelled: ev.status === 'CANCELLED', pending: hasPendingBadge(ev), declined: ev.inviteStatus === 'DECLINED', completed: isEventCompleted(ev) }]"
                   :title="evTitle(ev)"
                   @click.stop="openPopover(ev, $event)"
                 >
                   <span class="cal-ev-time">{{ formatGmtTime(ev.startTime) }}</span>
                   <span class="cal-ev-title">{{ ev.title }}</span>
-                  <span v-if="ev.inviteStatus === 'INVITED'" class="cal-ev-pending">⏳ {{ t('cal.invitePending') }}</span>
+                  <span v-if="hasPendingBadge(ev)" class="cal-ev-pending">{{ pendingBadgeText(ev) }}</span>
+                    <span v-else-if="isEventCompleted(ev)" class="cal-ev-done">✓ {{ t('cal.statusCompleted') }}</span>
                   <span v-else-if="ev.inviteStatus === 'DECLINED'" class="cal-ev-declined">✕ {{ t('labels.attDeclined') }}</span>
                 </button>
                 <button

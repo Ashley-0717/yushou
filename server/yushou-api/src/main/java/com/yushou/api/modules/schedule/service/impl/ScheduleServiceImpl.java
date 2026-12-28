@@ -1170,12 +1170,22 @@ public class ScheduleServiceImpl implements ScheduleService {
         List<ScheduleAttendeeVO> attendees = parseScheduleAttendees(schedule.getAttendees());
         item.setAttendeeCount(attendees.size());
         String currentUserIdText = String.valueOf(currentUserId);
+        String inviteStatus = "";
+        int unconfirmedCount = 0;
         for (ScheduleAttendeeVO attendee : attendees) {
-            if (attendee != null && currentUserIdText.equals(nullToEmpty(attendee.getUserId()).trim())) {
-                item.setInviteStatus(nullToEmpty(attendee.getStatus()).trim().toUpperCase(Locale.ROOT));
-                break;
+            if (attendee == null) {
+                continue;
+            }
+            String status = nullToEmpty(attendee.getStatus()).trim().toUpperCase(Locale.ROOT);
+            if (currentUserIdText.equals(nullToEmpty(attendee.getUserId()).trim())) {
+                inviteStatus = status;
+            }
+            if (!"ACCEPTED".equals(status) && !"DECLINED".equals(status)) {
+                unconfirmedCount++;
             }
         }
+        item.setInviteStatus(inviteStatus);
+        item.setUnconfirmedCount(unconfirmedCount);
         return item;
     }
 

@@ -49,6 +49,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -466,6 +467,34 @@ class ConfirmationExecutionServiceImplTest {
         verify(minuteMapper).markConfirmed(eq(6101L), eq(TENANT_ID), eq(REQUESTED_BY), eq("林晓彤"), any());
         assertThat(result).contains("CONFIRMED").contains("workItems");
         assertThat(result).doesNotContain("sentRecipients").doesNotContain("feishuTasksSynced");
+    }
+
+    @Test
+    void minutesDistribute_multipleOwnersCreatesOneWorkItemPerOwner() {
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("meetingId", "6001");
+        payload.put("minutesId", "6101");
+        payload.put("minutesVersion", 2);
+        payload.put("actionItems", List.of(Map.of("title", "输出需求清单",
+                "ownerIds", List.of("3001", "3002"), "ownerNames", List.of("张三", "赵六"),
+                "priority", "HIGH")));
+        payload.put("createWorkItems", true);
+        confirmation("MINUTES_DISTRIBUTE", payload);
+
+        MeetingMinute minute = new MeetingMinute();
+        minute.setId(6101L);
+        minute.setTenantId(TENANT_ID);
+        minute.setVersion(2);
+        when(minuteMapper.selectMinuteById(TENANT_ID, 6101L)).thenReturn(minute);
+        when(workItemMapper.selectList(any())).thenReturn(new ArrayList<>());
+
+        service.executeAsync(CONFIRMATION_ID, TENANT_ID, null);
+        runAndCaptureResult("EXECUTED");
+
+        ArgumentCaptor<WorkItem> captor = ArgumentCaptor.forClass(WorkItem.class);
+        verify(workItemMapper, times(2)).insertWorkItem(captor.capture());
+        assertThat(captor.getAllValues()).extracting(WorkItem::getOwnerName).containsExactly("张三", "赵六");
+        assertThat(captor.getAllValues()).extracting(WorkItem::getOwnerId).containsExactly(3001L, 3002L);
     }
 
     // ===================== 日程邀请：飞书 open_id 映射 + 平台待确认邀请 =====================
