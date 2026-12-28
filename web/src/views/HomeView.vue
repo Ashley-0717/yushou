@@ -1,26 +1,34 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref } from 'vue'
+import { computed, nextTick, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { toast } from '../composables/useToast'
 import { api } from '../api/http'
 import { streamChat } from '../api/chat'
+import { useI18n } from '../composables/useI18n'
 
 const router = useRouter()
+const { t } = useI18n()
 
 const rawName = ref(localStorage.getItem('yushou_user') || '')
-const userName = computed(() => rawName.value || '用户')
+const userName = computed(() => rawName.value || t('home.defaultUser'))
 const greeting = computed(() => {
   const h = new Date().getHours()
-  if (h < 6) return '凌晨好'
-  if (h < 12) return '上午好'
-  if (h < 14) return '中午好'
-  if (h < 18) return '下午好'
-  return '晚上好'
+  if (h < 6) return t('home.greetingDawn')
+  if (h < 12) return t('home.greetingMorning')
+  if (h < 14) return t('home.greetingNoon')
+  if (h < 18) return t('home.greetingAfternoon')
+  return t('home.greetingEvening')
 })
 
 const homeInput = ref('')
 const loading = ref(false)
-const heroLine = ref('正在加载工作台数据…')
+const heroState = ref<'loading' | 'ready' | 'error'>('loading')
+const heroCounts = reactive({ meetings: 0, todos: 0, confirms: 0 })
+const heroLine = computed(() => {
+  if (heroState.value === 'loading') return t('home.loadingData')
+  if (heroState.value === 'error') return t('home.loadError')
+  return t('home.heroLine', heroCounts)
+})
 
 const chatMessages = ref<{ role: 'user' | 'assistant'; content: string; time: string }[]>([])
 const streaming = ref(false)
@@ -29,10 +37,10 @@ const chatScrollEl = ref<HTMLElement | null>(null)
 const avatarChar = computed(() => (rawName.value || '我').slice(0, 1))
 
 const stats = ref([
-  { ico: '📅', bg: 'var(--primary-light)', num: '0', label: '今日日程' },
-  { ico: '⏳', bg: 'var(--orange-bg)', num: '0', label: '待办事项' },
-  { ico: '🤖', bg: 'var(--purple-bg)', num: '0', label: '进行中任务' },
-  { ico: '✋', bg: 'var(--red-bg)', num: '0', label: '待我确认' },
+  { ico: '📅', bg: 'var(--primary-light)', num: '0', labelKey: 'home.statSchedules' },
+  { ico: '⏳', bg: 'var(--orange-bg)', num: '0', labelKey: 'home.statTodos' },
+  { ico: '🤖', bg: 'var(--purple-bg)', num: '0', labelKey: 'home.statTasks' },
+  { ico: '✋', bg: 'var(--red-bg)', num: '0', labelKey: 'home.statConfirm' },
 ])
 
 const sceneStyle: Record<string, { path: string; ico: string; bg: string }> = {
@@ -47,16 +55,25 @@ const scenes = ref<Array<{ path: string; ico: string; bg: string; name: string; 
 
 const recentTasks = ref<Array<{ name: string; scene: string; sceneClass: string; status: string; statusClass: string }>>([])
 
-const todaySchedule = ref<Array<{ time: string; title: string; meta: string }>>([])
+const todaySchedule = ref<Array<{ time: string; title: string; count: number; location: string }>>([])
 
-const homeTodos = ref<Array<{ title: string; meta: string }>>([])
+const homeTodos = ref<Array<{ title: string; due: string; status: string }>>([])
 
-const chips = ref([
-  { ico: '📝', label: '生成会议纪要', path: '/meeting' },
-  { ico: '🔍', label: '问知识库', path: '/kb' },
-  { ico: '📅', label: '创建日程', path: '/calendar' },
-  { ico: '📄', label: '处理文档', path: '/docs' },
-  { ico: '📅', label: '日程与待办', path: '/calendar' },
+interface HomeChip {
+  ico: string
+  path: string
+  /** 后端 quickScenes 返回的场景名（原样展示） */
+  label?: string
+  /** 默认快捷入口的文案键（随语言切换） */
+  labelKey?: string
+}
+
+const chips = ref<HomeChip[]>([
+  { ico: '📝', labelKey: 'home.chipMeeting', path: '/meeting' },
+  { ico: '🔍', labelKey: 'home.chipKb', path: '/kb' },
+  { ico: '📅', labelKey: 'home.chipSchedule', path: '/calendar' },
+  { ico: '📄', labelKey: 'home.chipDocs', path: '/docs' },
+  { ico: '📅', labelKey: 'home.chipCalendar', path: '/calendar' },
 ])
 
 function tagClass(status: string) {
@@ -95,25 +112,30 @@ async function loadOverview() {
 
   stats.value[0].num = String(schedules.length)
   stats.value[1].num = String(pendingCount)
-  stats.value[2].num = String(recent.filter((t: any) => !['已完成', 'SUCCEEDED', 'SUCCESS'].includes(t.status)).length)
+  stats.value[2].num = String(recent.filter((task: any) => !['已完成', 'SUCCEEDED', 'SUCCESS'].includes(task.status)).length)
   stats.value[3].num = String(pending.length)
-  heroLine.value = `今天有 ${schedules.length} 场会议、${pendingCount} 项待办、${pending.length} 项任务等待你确认。试试直接告诉我你要做什么。`
+  heroCounts.meetings = schedules.length
+  heroCounts.todos = pendingCount
+  heroCounts.confirms = pending.length
+  heroState.value = 'ready'
 
-  recentTasks.value = recent.slice(0, 5).map((t: any) => ({
-    name: t.title || t.name || '未命名任务',
-    scene: t.scene || '任务',
-    sceneClass: sceneClass(t.scene),
-    status: t.status || '进行中',
-    statusClass: tagClass(t.status),
+  recentTasks.value = recent.slice(0, 5).map((task: any) => ({
+    name: task.title || task.name || '',
+    scene: task.scene || '',
+    sceneClass: sceneClass(task.scene || ''),
+    status: task.status || '',
+    statusClass: tagClass(task.status || ''),
   }))
-  todaySchedule.value = schedules.slice(0, 5).map((s: any) => ({
-    time: timeOf(s.startTime || ''),
-    title: s.title || '日程',
-    meta: `${s.participantCount ?? 0}人 · ${s.location || '未指定'}`,
+  todaySchedule.value = schedules.slice(0, 5).map((item: any) => ({
+    time: timeOf(item.startTime || ''),
+    title: item.title || '',
+    count: item.participantCount ?? 0,
+    location: item.location || '',
   }))
-  homeTodos.value = topItems.slice(0, 5).map((t: any) => ({
-    title: t.title || '待办',
-    meta: `${t.dueTime || '无截止时间'} · ${t.status || ''}`,
+  homeTodos.value = topItems.slice(0, 5).map((item: any) => ({
+    title: item.title || '',
+    due: item.dueTime || '',
+    status: item.status || '',
   }))
   if (quick.length) {
     chips.value = quick.filter((q: any) => q.enabled !== false).map((q: any) => ({
@@ -144,10 +166,10 @@ async function refresh() {
     const name = localStorage.getItem('yushou_user')
     if (name) rawName.value = name
     await Promise.all([loadOverview(), loadScenes()])
-    toast('工作台数据已刷新')
+    toast(t('home.refreshed'))
   } catch {
-    heroLine.value = '工作台数据加载失败，请点击刷新重试。'
-    toast('工作台数据加载失败，请稍后重试')
+    heroState.value = 'error'
+    toast(t('home.refreshFail'))
   } finally {
     loading.value = false
   }
@@ -207,10 +229,10 @@ async function sendChat() {
       },
     })
     if (!chatMessages.value[idx].content) {
-      chatMessages.value[idx].content = '（模型未返回内容，请重试）'
+      chatMessages.value[idx].content = t('home.noReply')
     }
   } catch (e) {
-    const message = (e as Error).message || '对话请求失败'
+    const message = (e as Error).message || t('home.chatFail')
     if (!chatMessages.value[idx].content) {
       chatMessages.value[idx].content = `（${message}）`
     }
@@ -237,7 +259,7 @@ onMounted(refresh)
       <p>{{ heroLine }}</p>
       <div style="margin-top: 8px">
         <button class="btn btn-ghost btn-sm" :disabled="loading" @click="refresh">
-          {{ loading ? '请求中…' : '⟳ 刷新工作台数据' }}
+          {{ loading ? t('home.refreshing') : t('home.refresh') }}
         </button>
       </div>
     </div>
@@ -245,22 +267,22 @@ onMounted(refresh)
     <div class="card input-card">
       <textarea
         v-model="homeInput"
-        placeholder="描述你要做的事，例如：把昨天的周会录音转成纪要并发给参会人…"
+        :placeholder="t('home.inputPh')"
         @keydown.enter.exact.prevent="sendChat"
       ></textarea>
       <div class="input-tools">
         <div style="flex: 1"></div>
         <button class="btn btn-primary" :disabled="streaming" @click="sendChat">
-          {{ streaming ? '回复中…' : '发送 →' }}
+          {{ streaming ? t('home.sending') : t('home.send') }}
         </button>
       </div>
     </div>
 
     <div v-if="chatMessages.length" class="card card-pad" style="margin-top: 12px">
       <div class="card-title">
-        对话
-        <span style="font-size: 12px; font-weight: 400; color: var(--text-3)">{{ modelLabel }}</span>
-        <span class="more" @click="clearChat">清空对话</span>
+        {{ t('home.chatTitle') }}
+        <span style="font-size:calc(12px * var(--fs, 1)); font-weight: 400; color: var(--text-3)">{{ modelLabel }}</span>
+        <span class="more" @click="clearChat">{{ t('home.clearChat') }}</span>
       </div>
       <div ref="chatScrollEl" class="chat-scroll" style="max-height: 420px; padding: 0 4px; max-width: none">
         <div
@@ -279,16 +301,16 @@ onMounted(refresh)
     </div>
 
     <div class="quick-chips">
-      <div v-for="c in chips" :key="c.path" class="chip" @click="go(c.path)">
-        {{ c.ico }} {{ c.label }}
+      <div v-for="(c, idx) in chips" :key="`${c.path}-${idx}`" class="chip" @click="go(c.path)">
+        {{ c.ico }} {{ c.label || (c.labelKey ? t(c.labelKey) : '') }}
       </div>
     </div>
 
     <div class="grid grid-4" style="margin-top: 16px">
-      <div v-for="s in stats" :key="s.label" class="card stat-card">
+      <div v-for="s in stats" :key="s.labelKey" class="card stat-card">
         <div class="stat-ico" :style="{ background: s.bg }">{{ s.ico }}</div>
         <div class="stat-num">{{ s.num }}</div>
-        <div class="stat-label">{{ s.label }}</div>
+        <div class="stat-label">{{ t(s.labelKey) }}</div>
       </div>
     </div>
 
@@ -297,10 +319,10 @@ onMounted(refresh)
         <div class="grid grid-2">
           <div class="card card-pad">
             <div class="card-title">
-              办公场景
-              <span class="more" style="cursor: pointer" @click="showScenes">全部 →</span>
+              {{ t('home.sceneTitle') }}
+              <span class="more" style="cursor: pointer" @click="showScenes">{{ t('home.viewAll') }}</span>
             </div>
-            <div v-if="!scenes.length" class="empty-hint">暂无可用场景</div>
+            <div v-if="!scenes.length" class="empty-hint">{{ t('home.noScenes') }}</div>
             <div v-else class="scene-grid" style="grid-template-columns: repeat(2, 1fr)">
               <div
                 v-for="(s, idx) in scenes"
@@ -317,50 +339,54 @@ onMounted(refresh)
 
           <div class="card card-pad">
             <div class="card-title">
-              最近任务
-              <span class="more" @click="go('/tasks')">任务中心 →</span>
+              {{ t('home.recentTitle') }}
+              <span class="more" @click="go('/tasks')">{{ t('home.taskCenter') }}</span>
             </div>
             <table v-if="recentTasks.length">
               <tr>
-                <th>任务</th>
-                <th>场景</th>
-                <th>状态</th>
+                <th>{{ t('home.thTask') }}</th>
+                <th>{{ t('home.thScene') }}</th>
+                <th>{{ t('home.thStatus') }}</th>
               </tr>
-              <tr v-for="(t, idx) in recentTasks" :key="`${t.name}-${idx}`">
-                <td>{{ t.name }}</td>
-                <td><span class="tag" :class="t.sceneClass">{{ t.scene }}</span></td>
-                <td><span class="tag" :class="t.statusClass">{{ t.status }}</span></td>
+              <tr v-for="(task, idx) in recentTasks" :key="`${task.name}-${idx}`">
+                <td>{{ task.name || t('home.unnamedTask') }}</td>
+                <td><span class="tag" :class="task.sceneClass">{{ task.scene || t('home.defaultScene') }}</span></td>
+                <td><span class="tag" :class="task.statusClass">{{ task.status || t('home.inProgress') }}</span></td>
               </tr>
             </table>
-            <div v-else class="empty-hint">暂无最近任务</div>
+            <div v-else class="empty-hint">{{ t('home.noRecent') }}</div>
           </div>
         </div>
       </div>
 
       <div>
         <div class="card card-pad" style="margin-bottom: 16px">
-          <div class="card-title">今日日程</div>
-          <div v-if="!todaySchedule.length" class="empty-hint">今日暂无日程</div>
+          <div class="card-title">{{ t('home.todayTitle') }}</div>
+          <div v-if="!todaySchedule.length" class="empty-hint">{{ t('home.noToday') }}</div>
           <div v-for="(s, idx) in todaySchedule" :key="`${s.time}-${idx}`" class="todo-item">
             <div class="todo-time">{{ s.time }}</div>
             <div>
-              <div class="todo-title">{{ s.title }}</div>
-              <div class="todo-meta">{{ s.meta }}</div>
+              <div class="todo-title">{{ s.title || t('home.defaultSchedule') }}</div>
+              <div class="todo-meta">
+                {{ t('home.scheduleMeta', { count: s.count, location: s.location || t('home.unspecified') }) }}
+              </div>
             </div>
           </div>
         </div>
 
         <div class="card card-pad">
           <div class="card-title">
-            我的待办
-            <span class="more" @click="go('/calendar')">日程管理 →</span>
+            {{ t('home.todoTitle') }}
+            <span class="more" @click="go('/calendar')">{{ t('home.calendarLink') }}</span>
           </div>
-          <div v-if="!homeTodos.length" class="empty-hint">暂无待办</div>
-          <div v-for="(t, idx) in homeTodos" :key="`${t.title}-${idx}`" class="todo-item">
+          <div v-if="!homeTodos.length" class="empty-hint">{{ t('home.noTodos') }}</div>
+          <div v-for="(todo, idx) in homeTodos" :key="`${todo.title}-${idx}`" class="todo-item">
             <div class="todo-check"></div>
             <div style="flex: 1">
-              <div class="todo-title">{{ t.title }}</div>
-              <div class="todo-meta">{{ t.meta }}</div>
+              <div class="todo-title">{{ todo.title }}</div>
+              <div class="todo-meta">
+                {{ t('home.todoMeta', { due: todo.due || t('home.noDue'), status: todo.status || t('home.inProgress') }) }}
+              </div>
             </div>
           </div>
         </div>

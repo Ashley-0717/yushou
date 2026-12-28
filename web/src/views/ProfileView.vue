@@ -1,34 +1,75 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import AvatarUploader from '../components/AvatarUploader.vue'
 import UserAvatar from '../components/UserAvatar.vue'
 import { toast } from '../composables/useToast'
 import { useReauth } from '../composables/useReauth'
 import { useUser } from '../composables/useUser'
+import { useI18n, LOCALES, type Locale } from '../composables/useI18n'
+import {
+  FONT_OPTIONS,
+  FONT_SIZE_OPTIONS,
+  LINE_HEIGHT_OPTIONS,
+  THEME_PRESETS,
+  useAppearance,
+} from '../composables/useAppearance'
 import { api } from '../api/http'
 import { formatGmtLocal } from '../utils/date'
 
+const route = useRoute()
 const router = useRouter()
 const { user, tenant, session, loadMe, setUser, logout } = useUser()
 const { verified, remainingText, verifying, verify, reset: resetReauth } = useReauth()
+const { t, locale, setLocale } = useI18n()
+const { appearance, resetAppearance } = useAppearance()
 
-type TabKey = 'profile' | 'preferences' | 'security'
-const tabs: Array<{ key: TabKey; label: string }> = [
-  { key: 'profile', label: '基本资料' },
-  { key: 'preferences', label: '偏好设置' },
-  { key: 'security', label: '账号与安全' },
-]
-const activeTab = ref<TabKey>('profile')
+type TabKey = 'profile' | 'preferences' | 'appearance' | 'security'
 
-const roleLabels: Record<string, string> = {
-  EMPLOYEE: '员工',
-  DEPT_MANAGER: '部门主管',
-  EXECUTIVE: '高管',
-  PLATFORM_ADMIN: '平台管理员',
-  KB_ADMIN: '知识库管理员',
-  SECURITY_AUDITOR: '安全审计员',
+const tabs = computed<Array<{ key: TabKey; ico: string; label: string }>>(() => [
+  { key: 'profile', ico: '👤', label: t('profile.tabProfile') },
+  { key: 'preferences', ico: '⚙️', label: t('profile.tabPreferences') },
+  { key: 'appearance', ico: '🎨', label: t('profile.appearanceTab') },
+  { key: 'security', ico: '🛡️', label: t('profile.tabSecurity') },
+])
+
+function tabFromQuery(): TabKey {
+  const q = route.query.tab
+  return q === 'preferences' || q === 'appearance' || q === 'security' ? q : 'profile'
 }
+
+const activeTab = ref<TabKey>(tabFromQuery())
+
+function setTab(key: TabKey) {
+  if (activeTab.value === key) return
+  activeTab.value = key
+  const query: Record<string, any> = { ...route.query }
+  if (key === 'profile') delete query.tab
+  else query.tab = key
+  void router.replace({ query })
+}
+
+watch(
+  () => route.query.tab,
+  () => {
+    activeTab.value = tabFromQuery()
+  },
+)
+
+const roleKeyByCode: Record<string, string> = {
+  EMPLOYEE: 'profile.roleEmployee',
+  DEPT_MANAGER: 'profile.roleDeptManager',
+  EXECUTIVE: 'profile.roleExecutive',
+  PLATFORM_ADMIN: 'profile.rolePlatformAdmin',
+  KB_ADMIN: 'profile.roleKbAdmin',
+  SECURITY_AUDITOR: 'profile.roleSecurityAuditor',
+}
+
+const roleText = computed(() =>
+  (user.value?.roles || []).map((r) => (roleKeyByCode[r] ? t(roleKeyByCode[r]) : r)),
+)
+
+const tenantName = computed(() => tenant.value?.name || user.value?.tenantName || '')
 
 /* ===== 基本资料 ===== */
 const nameInput = ref('')
@@ -38,9 +79,21 @@ const uploadingAvatar = ref(false)
 const pendingAvatarFileId = ref<string | null>(null)
 const pendingAvatarPreview = ref('')
 
+/** 顶部头像即实时预览：选择新头像后立即更新，头像更换区不再重复显示头像 */
 const displayAvatarUrl = computed(() => {
   if (pendingAvatarFileId.value === '') return ''
   return pendingAvatarPreview.value || user.value?.avatarUrl || ''
+})
+
+const avatarNoteKey = computed(() => {
+  if (pendingAvatarFileId.value === '') return 'profile.avatarPendingClear'
+  if (pendingAvatarFileId.value) return 'profile.avatarPendingUpload'
+  return ''
+})
+
+const dirty = computed(() => {
+  if (pendingAvatarFileId.value !== null) return true
+  return nameInput.value.trim() !== (user.value?.name || '')
 })
 
 function revokePendingPreview() {
@@ -59,13 +112,13 @@ async function onAvatarCropped(blob: Blob, previewUrl: string) {
     const meta = await api.upload('/files', form, true)
     if (!meta?.fileId) {
       URL.revokeObjectURL(previewUrl)
-      toast('头像上传失败：未返回文件 ID')
+      toast(t('profile.avatarUploadNoId'))
       return
     }
     revokePendingPreview()
     pendingAvatarPreview.value = previewUrl
     pendingAvatarFileId.value = String(meta.fileId)
-    toast('头像已上传，点击「保存资料」后生效')
+    toast(t('profile.avatarUploaded'))
   } catch {
     URL.revokeObjectURL(previewUrl)
     /* 错误提示由请求拦截器统一给出 */
@@ -79,18 +132,24 @@ function onClearAvatar() {
   pendingAvatarFileId.value = ''
 }
 
+function resetProfileForm() {
+  nameInput.value = user.value?.name || ''
+  pendingAvatarFileId.value = null
+  revokePendingPreview()
+}
+
 async function saveProfile() {
   if (savingProfile.value) return
   const name = nameInput.value.trim()
-  if (!name) return toast('显示名称不能为空')
-  if (name.length > 64) return toast('显示名称不能超过 64 个字符')
+  if (!name) return toast(t('profile.nameRequired'))
+  if (name.length > 64) return toast(t('profile.nameTooLong'))
   // eslint-disable-next-line no-control-regex
-  if (/[\u0000-\u001f\u007f]/.test(name)) return toast('显示名称不能包含控制字符')
+  if (/[\u0000-\u001f\u007f]/.test(name)) return toast(t('profile.nameInvalid'))
 
   const payload: Record<string, any> = {}
   if (name !== (user.value?.name || '')) payload.name = name
   if (pendingAvatarFileId.value !== null) payload.avatarFileId = pendingAvatarFileId.value
-  if (!Object.keys(payload).length) return toast('没有需要保存的修改')
+  if (!Object.keys(payload).length) return toast(t('profile.noChanges'))
 
   savingProfile.value = true
   try {
@@ -99,7 +158,7 @@ async function saveProfile() {
     if (updated?.name) nameInput.value = updated.name
     pendingAvatarFileId.value = null
     revokePendingPreview()
-    toast('资料已保存')
+    toast(t('profile.saved'))
   } catch {
     /* 错误提示由请求拦截器统一给出 */
   } finally {
@@ -109,7 +168,6 @@ async function saveProfile() {
 
 /* ===== 偏好设置 ===== */
 interface PrefForm {
-  language: string
   timeZone: string
   inApp: boolean
   feishuIm: boolean
@@ -120,7 +178,6 @@ interface PrefForm {
 }
 
 const pref = reactive<PrefForm>({
-  language: 'zh-CN',
   timeZone: 'Asia/Shanghai',
   inApp: true,
   feishuIm: true,
@@ -132,25 +189,30 @@ const pref = reactive<PrefForm>({
 const prefLoaded = ref(false)
 const loadingPref = ref(false)
 const savingPref = ref(false)
+const switchingLang = ref(false)
 
-const commonTimeZones: Array<{ value: string; label: string }> = [
-  { value: 'Asia/Shanghai', label: 'Asia/Shanghai（北京 / 上海，UTC+8）' },
-  { value: 'Asia/Hong_Kong', label: 'Asia/Hong_Kong（香港）' },
-  { value: 'Asia/Tokyo', label: 'Asia/Tokyo（东京，UTC+9）' },
-  { value: 'Asia/Singapore', label: 'Asia/Singapore（新加坡）' },
-  { value: 'Asia/Seoul', label: 'Asia/Seoul（首尔）' },
-  { value: 'Asia/Dubai', label: 'Asia/Dubai（迪拜，UTC+4）' },
-  { value: 'Europe/London', label: 'Europe/London（伦敦）' },
-  { value: 'Europe/Paris', label: 'Europe/Paris（巴黎）' },
-  { value: 'Europe/Berlin', label: 'Europe/Berlin（柏林）' },
-  { value: 'America/New_York', label: 'America/New_York（纽约）' },
-  { value: 'America/Chicago', label: 'America/Chicago（芝加哥）' },
-  { value: 'America/Los_Angeles', label: 'America/Los_Angeles（洛杉矶）' },
-  { value: 'Australia/Sydney', label: 'Australia/Sydney（悉尼）' },
-  { value: 'UTC', label: 'UTC（协调世界时）' },
+const commonTimeZones: Array<{ value: string; zh: string; en: string }> = [
+  { value: 'Asia/Shanghai', zh: 'Asia/Shanghai（北京 / 上海，UTC+8）', en: 'Asia/Shanghai (Beijing / Shanghai, UTC+8)' },
+  { value: 'Asia/Hong_Kong', zh: 'Asia/Hong_Kong（香港）', en: 'Asia/Hong_Kong (Hong Kong, UTC+8)' },
+  { value: 'Asia/Tokyo', zh: 'Asia/Tokyo（东京，UTC+9）', en: 'Asia/Tokyo (Tokyo, UTC+9)' },
+  { value: 'Asia/Singapore', zh: 'Asia/Singapore（新加坡）', en: 'Asia/Singapore (Singapore, UTC+8)' },
+  { value: 'Asia/Seoul', zh: 'Asia/Seoul（首尔）', en: 'Asia/Seoul (Seoul, UTC+9)' },
+  { value: 'Asia/Dubai', zh: 'Asia/Dubai（迪拜，UTC+4）', en: 'Asia/Dubai (Dubai, UTC+4)' },
+  { value: 'Europe/London', zh: 'Europe/London（伦敦）', en: 'Europe/London (London)' },
+  { value: 'Europe/Paris', zh: 'Europe/Paris（巴黎）', en: 'Europe/Paris (Paris)' },
+  { value: 'Europe/Berlin', zh: 'Europe/Berlin（柏林）', en: 'Europe/Berlin (Berlin)' },
+  { value: 'America/New_York', zh: 'America/New_York（纽约）', en: 'America/New_York (New York)' },
+  { value: 'America/Chicago', zh: 'America/Chicago（芝加哥）', en: 'America/Chicago (Chicago)' },
+  { value: 'America/Los_Angeles', zh: 'America/Los_Angeles（洛杉矶）', en: 'America/Los_Angeles (Los Angeles)' },
+  { value: 'Australia/Sydney', zh: 'Australia/Sydney（悉尼）', en: 'Australia/Sydney (Sydney)' },
+  { value: 'UTC', zh: 'UTC（协调世界时）', en: 'UTC (Coordinated Universal Time)' },
 ]
+
 const timeZoneOptions = computed(() => {
-  const list = [...commonTimeZones]
+  const list = commonTimeZones.map((z) => ({
+    value: z.value,
+    label: locale.value === 'en-US' ? z.en : z.zh,
+  }))
   const current = pref.timeZone
   if (current && !list.some((z) => z.value === current)) list.unshift({ value: current, label: current })
   return list
@@ -159,7 +221,7 @@ const timeZoneOptions = computed(() => {
 function applyPreferences(d: any) {
   const ch = d?.notificationChannels || {}
   const qh = d?.quietHours || {}
-  pref.language = typeof d?.language === 'string' && d.language ? d.language : 'zh-CN'
+  // 界面语言由 useI18n 统一管理（登录后 syncLocaleFromServer 同步本机/服务端选择），此处不回写 locale，避免竞态
   pref.timeZone = typeof d?.timeZone === 'string' && d.timeZone ? d.timeZone : 'Asia/Shanghai'
   pref.inApp = ch.inApp !== false
   pref.feishuIm = ch.feishuIm !== false
@@ -182,17 +244,29 @@ async function loadPreferences() {
   }
 }
 
+/** 选择界面语言：立即生效 + 静默同步 5.7 偏好（仅传 language，不影响其他未保存项） */
+async function chooseLanguage(next: Locale) {
+  if (switchingLang.value || locale.value === next) return
+  switchingLang.value = true
+  try {
+    const synced = await setLocale(next, { syncRemote: true })
+    toast(t(synced ? 'profile.langSwitched' : 'profile.langSaveFailed'))
+  } finally {
+    switchingLang.value = false
+  }
+}
+
 async function savePreferences() {
   if (savingPref.value) return
   if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(pref.quietStart) || !/^([01]\d|2[0-3]):[0-5]\d$/.test(pref.quietEnd)) {
-    return toast('免打扰时段格式应为 HH:mm')
+    return toast(t('profile.quietFormatErr'))
   }
   savingPref.value = true
   try {
     const d = await api.put(
       '/users/me/preferences',
       {
-        language: pref.language,
+        language: locale.value,
         timeZone: pref.timeZone,
         notificationChannels: { inApp: pref.inApp, feishuIm: pref.feishuIm, email: pref.email },
         quietHours: { enabled: pref.quietEnabled, start: pref.quietStart, end: pref.quietEnd },
@@ -200,7 +274,7 @@ async function savePreferences() {
       true,
     )
     applyPreferences(d)
-    toast('偏好设置已保存')
+    toast(t('profile.prefSaved'))
   } catch {
     /* 错误提示由请求拦截器统一给出 */
   } finally {
@@ -208,13 +282,28 @@ async function savePreferences() {
   }
 }
 
+/* ===== 外观设置 ===== */
+const isCustomTheme = computed(
+  () => !THEME_PRESETS.some((p) => p.color.toLowerCase() === appearance.themeColor.toLowerCase()),
+)
+
+function onThemeColorInput(e: Event) {
+  const value = (e.target as HTMLInputElement).value
+  if (/^#[0-9a-fA-F]{6}$/.test(value)) appearance.themeColor = value.toLowerCase()
+}
+
+function onResetAppearance() {
+  resetAppearance()
+  toast(t('profile.appearanceResetDone'))
+}
+
 /* ===== 账号与安全 ===== */
 async function onVerify() {
   try {
     await verify()
-    toast('二次验证已通过，当前标签页内有效')
+    toast(t('profile.verifyPassed'))
   } catch (e: any) {
-    toast(e?.message || '二次验证未完成')
+    toast(e?.message || t('profile.verifyFailed'))
   }
 }
 
@@ -229,11 +318,6 @@ async function onLogout() {
     loggingOut.value = false
   }
 }
-
-const roleText = computed(() => {
-  const roles = user.value?.roles || []
-  return roles.map((r) => roleLabels[r] || r)
-})
 
 onMounted(async () => {
   try {
@@ -252,188 +336,550 @@ onBeforeUnmount(() => {
 
 <template>
   <section class="page active profile-page">
-    <div class="card profile-head">
-      <UserAvatar :name="user?.name" :url="displayAvatarUrl" :size="68" />
-      <div class="profile-head-main">
-        <div class="profile-name">{{ user?.name || '未加载' }}</div>
-        <div class="profile-sub">
-          <span>{{ user?.email || '—' }}</span>
-          <span v-if="user?.deptName">· {{ user.deptName }}</span>
-          <span v-if="tenant?.name || user?.tenantName">· {{ tenant?.name || user?.tenantName }}</span>
+    <!-- 顶部个人名片 -->
+    <div class="profile-hero">
+      <div class="ph-glow ph-glow-a"></div>
+      <div class="ph-glow ph-glow-b"></div>
+      <div class="ph-main">
+        <div class="ph-avatar">
+          <UserAvatar :name="user?.name" :url="displayAvatarUrl" :size="76" />
+          <span v-if="pendingAvatarFileId !== null" class="ph-avatar-dot" :title="t('profile.pendingSave')"></span>
         </div>
-        <div class="profile-roles">
-          <span v-for="r in roleText" :key="r" class="tag tag-blue">{{ r }}</span>
-          <span v-if="!roleText.length" class="tag tag-gray">暂无角色</span>
+        <div class="ph-info">
+          <div class="ph-name-row">
+            <h2 class="ph-name">{{ user?.name || t('profile.notLoaded') }}</h2>
+            <span v-if="pendingAvatarFileId !== null" class="ph-pending">● {{ t('profile.pendingSave') }}</span>
+          </div>
+          <div class="ph-meta">
+            <span class="ph-meta-item">
+              <span class="ph-meta-ico">✉</span>{{ user?.email || '—' }}
+            </span>
+            <span v-if="user?.deptName" class="ph-meta-item">
+              <span class="ph-meta-ico">🏢</span>{{ user.deptName }}
+            </span>
+            <span v-if="tenantName" class="ph-meta-item">
+              <span class="ph-meta-ico">🏛</span>{{ tenantName }}
+            </span>
+          </div>
+          <div class="ph-roles">
+            <span v-for="r in roleText" :key="r" class="ph-role">{{ r }}</span>
+            <span v-if="!roleText.length" class="ph-role ph-role-empty">{{ t('profile.noRole') }}</span>
+          </div>
         </div>
       </div>
-      <div class="profile-tabs">
-        <button
-          v-for="t in tabs"
-          :key="t.key"
-          type="button"
-          class="profile-tab"
-          :class="{ active: activeTab === t.key }"
-          @click="activeTab = t.key"
-        >
-          {{ t.label }}
-        </button>
+      <div class="ph-foot">
+        <span class="ph-foot-label">{{ t('profile.userId') }}</span>
+        <span class="ph-foot-id">{{ user?.userId || '—' }}</span>
       </div>
     </div>
 
+    <!-- 标签切换 -->
+    <div class="profile-tabs" role="tablist">
+      <button
+        v-for="tab in tabs"
+        :key="tab.key"
+        type="button"
+        role="tab"
+        :aria-selected="activeTab === tab.key"
+        class="profile-tab"
+        :class="{ active: activeTab === tab.key }"
+        @click="setTab(tab.key)"
+      >
+        <span class="pt-ico">{{ tab.ico }}</span>{{ tab.label }}
+      </button>
+    </div>
+
     <!-- 基本资料 -->
-    <div v-if="activeTab === 'profile'" class="card card-pad profile-body">
-      <div class="card-title">头像</div>
-      <AvatarUploader
-        :name="user?.name"
-        :url="displayAvatarUrl"
-        :uploading="uploadingAvatar"
-        :can-clear="!!displayAvatarUrl"
-        @cropped="onAvatarCropped"
-        @clear="onClearAvatar"
-      />
-      <div v-if="pendingAvatarFileId === ''" class="profile-tip">已标记清除头像，点击「保存资料」后生效。</div>
-      <div v-else-if="pendingAvatarFileId" class="profile-tip">新头像已上传，点击「保存资料」后生效。</div>
-
-      <div class="profile-divider"></div>
-
-      <div class="card-title">资料</div>
-      <div class="form-row">
-        <div class="form-item">
-          <label>显示名称 <span class="form-hint-inline">（1～64 字符）</span></label>
-          <input v-model="nameInput" maxlength="64" placeholder="请输入显示名称" />
+    <div v-if="activeTab === 'profile'" class="profile-panel">
+      <div class="p-card">
+        <div class="p-card-head">
+          <div class="p-card-ico p-ico-blue">🖼️</div>
+          <div class="p-card-head-text">
+            <div class="p-card-title">{{ t('profile.avatarTitle') }}</div>
+            <div class="p-card-sub">{{ t('profile.avatarDesc') }}</div>
+          </div>
         </div>
-        <div class="form-item">
-          <label>邮箱</label>
-          <input :value="user?.email || ''" disabled />
+        <div class="p-card-body">
+          <!-- 头像本身在顶部名片实时预览，此处仅提供更换/清除操作 -->
+          <AvatarUploader
+            :has-avatar="!!displayAvatarUrl"
+            :uploading="uploadingAvatar"
+            :can-clear="!!displayAvatarUrl"
+            @cropped="onAvatarCropped"
+            @clear="onClearAvatar"
+          />
+          <div v-if="avatarNoteKey" class="p-banner p-banner-info">
+            <span class="p-banner-dot"></span>{{ t(avatarNoteKey) }}
+          </div>
         </div>
       </div>
-      <div class="form-row">
-        <div class="form-item">
-          <label>部门</label>
-          <input :value="user?.deptName || ''" disabled />
-        </div>
-        <div class="form-item">
-          <label>租户</label>
-          <input :value="tenant?.name || user?.tenantName || ''" disabled />
-        </div>
-      </div>
-      <div class="form-item">
-        <label>角色</label>
-        <div class="profile-roles">
-          <span v-for="r in roleText" :key="r" class="tag tag-gray">{{ r }}</span>
-          <span v-if="!roleText.length" class="empty-inline">—</span>
-        </div>
-      </div>
-      <div class="profile-readonly-note">邮箱、部门、租户与角色来自飞书组织目录，不支持自助修改。</div>
 
-      <div class="profile-actions">
-        <button class="btn btn-primary" :disabled="savingProfile || uploadingAvatar" @click="saveProfile">
-          {{ savingProfile ? '保存中…' : '保存资料' }}
-        </button>
+      <div class="p-card">
+        <div class="p-card-head">
+          <div class="p-card-ico p-ico-violet">👤</div>
+          <div class="p-card-head-text">
+            <div class="p-card-title">{{ t('profile.basicTitle') }}</div>
+            <div class="p-card-sub">{{ t('profile.basicDesc') }}</div>
+          </div>
+        </div>
+        <div class="p-card-body">
+          <div class="p-form-grid">
+            <div class="p-field">
+              <label class="p-label" for="profile-name">
+                {{ t('profile.displayName') }}
+                <span class="p-label-hint">{{ t('profile.displayNameHint') }}</span>
+              </label>
+              <input
+                id="profile-name"
+                v-model="nameInput"
+                class="p-input"
+                maxlength="64"
+                :placeholder="t('profile.displayNamePh')"
+                @keyup.enter="saveProfile"
+              />
+              <div class="p-field-note">{{ t('profile.displayNameNote') }}</div>
+            </div>
+            <div class="p-field">
+              <label class="p-label">{{ t('profile.email') }}</label>
+              <div class="p-readonly">
+                <span class="p-readonly-val">{{ user?.email || '—' }}</span>
+                <span class="p-readonly-ico" aria-hidden="true">🔒</span>
+              </div>
+            </div>
+            <div class="p-field">
+              <label class="p-label">{{ t('profile.dept') }}</label>
+              <div class="p-readonly">
+                <span class="p-readonly-val">{{ user?.deptName || '—' }}</span>
+                <span class="p-readonly-ico" aria-hidden="true">🔒</span>
+              </div>
+            </div>
+            <div class="p-field">
+              <label class="p-label">{{ t('profile.tenant') }}</label>
+              <div class="p-readonly">
+                <span class="p-readonly-val">{{ tenantName || '—' }}</span>
+                <span class="p-readonly-ico" aria-hidden="true">🔒</span>
+              </div>
+            </div>
+            <div class="p-field p-field-wide">
+              <label class="p-label">{{ t('profile.roles') }}</label>
+              <div class="p-roles-line">
+                <span v-for="r in roleText" :key="r" class="p-role-tag">{{ r }}</span>
+                <span v-if="!roleText.length" class="empty-inline">—</span>
+              </div>
+            </div>
+          </div>
+          <div class="p-note">
+            <span class="p-note-ico" aria-hidden="true">ℹ</span>{{ t('profile.readonlyNote') }}
+          </div>
+        </div>
+        <div class="p-card-foot">
+          <button class="btn btn-ghost btn-sm" :disabled="savingProfile || uploadingAvatar || !dirty" @click="resetProfileForm">
+            {{ t('profile.reset') }}
+          </button>
+          <button class="btn btn-primary" :disabled="savingProfile || uploadingAvatar" @click="saveProfile">
+            {{ savingProfile ? t('profile.saving') : t('profile.saveProfile') }}
+          </button>
+        </div>
       </div>
     </div>
 
     <!-- 偏好设置 -->
-    <div v-else-if="activeTab === 'preferences'" class="card card-pad profile-body">
-      <div class="card-title">
-        偏好设置
-        <span class="more" @click="loadPreferences">{{ loadingPref ? '加载中…' : '↻ 重新加载' }}</span>
-      </div>
-      <div class="form-row">
-        <div class="form-item">
-          <label>界面语言</label>
-          <select v-model="pref.language">
-            <option value="zh-CN">简体中文（zh-CN）</option>
-            <option value="en-US">English（en-US）</option>
-          </select>
+    <div v-else-if="activeTab === 'preferences'" class="profile-panel">
+      <div class="p-panel-head">
+        <div>
+          <div class="p-panel-title">{{ t('profile.prefTitle') }}</div>
+          <div class="p-panel-sub">{{ t('profile.prefDesc') }}</div>
         </div>
-        <div class="form-item">
-          <label>时区（用于自然语言时间解析与展示）</label>
-          <select v-model="pref.timeZone">
-            <option v-for="z in timeZoneOptions" :key="z.value" :value="z.value">{{ z.label }}</option>
-          </select>
-        </div>
-      </div>
-
-      <div class="profile-section-title">通知渠道</div>
-      <div class="pref-checks">
-        <label class="pref-check"><input v-model="pref.inApp" type="checkbox" /> 站内信</label>
-        <label class="pref-check"><input v-model="pref.feishuIm" type="checkbox" /> 飞书消息</label>
-        <label class="pref-check"><input v-model="pref.email" type="checkbox" /> 邮件</label>
-      </div>
-
-      <div class="profile-section-title">免打扰时段</div>
-      <label class="pref-check" style="margin-bottom: 10px">
-        <input v-model="pref.quietEnabled" type="checkbox" /> 开启免打扰
-      </label>
-      <div class="form-row" :class="{ disabled: !pref.quietEnabled }">
-        <div class="form-item">
-          <label>开始时间</label>
-          <input v-model="pref.quietStart" type="time" :disabled="!pref.quietEnabled" />
-        </div>
-        <div class="form-item">
-          <label>结束时间</label>
-          <input v-model="pref.quietEnd" type="time" :disabled="!pref.quietEnabled" />
-        </div>
-      </div>
-      <div class="profile-readonly-note">免打扰时段内仅保留站内信提醒，不发送飞书消息与邮件（以服务端策略为准）。</div>
-
-      <div class="profile-actions">
-        <button class="btn btn-primary" :disabled="savingPref || loadingPref" @click="savePreferences">
-          {{ savingPref ? '保存中…' : '保存偏好' }}
+        <button class="btn btn-ghost btn-sm" :disabled="loadingPref" @click="loadPreferences">
+          {{ loadingPref ? t('profile.loading') : t('profile.reload') }}
         </button>
-        <button class="btn btn-ghost" :disabled="loadingPref" @click="loadPreferences">恢复已保存值</button>
+      </div>
+
+      <div class="p-card">
+        <div class="p-card-head">
+          <div class="p-card-ico p-ico-blue">🌐</div>
+          <div class="p-card-head-text">
+            <div class="p-card-title">{{ t('profile.langTitle') }}</div>
+            <div class="p-card-sub">{{ t('profile.langDesc') }}</div>
+          </div>
+        </div>
+        <div class="p-card-body">
+          <div class="lang-cards" role="radiogroup" :aria-label="t('profile.langTitle')">
+            <button
+              v-for="l in LOCALES"
+              :key="l.value"
+              type="button"
+              role="radio"
+              :aria-checked="locale === l.value"
+              class="lang-card"
+              :class="{ active: locale === l.value }"
+              :disabled="switchingLang"
+              @click="chooseLanguage(l.value)"
+            >
+              <span class="lang-card-badge" :class="{ en: l.value === 'en-US' }">{{ l.short }}</span>
+              <span class="lang-card-text">
+                <span class="lang-card-name">{{ l.nativeName }}</span>
+                <span class="lang-card-sub">{{ l.nativeSub }}</span>
+              </span>
+              <span v-if="locale === l.value" class="lang-card-check" aria-hidden="true">✓</span>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div class="p-card">
+        <div class="p-card-head">
+          <div class="p-card-ico p-ico-amber">🕒</div>
+          <div class="p-card-head-text">
+            <div class="p-card-title">{{ t('profile.timeZoneTitle') }}</div>
+            <div class="p-card-sub">{{ t('profile.timeZoneDesc') }}</div>
+          </div>
+        </div>
+        <div class="p-card-body">
+          <div class="p-field">
+            <select v-model="pref.timeZone" class="p-input p-select">
+              <option v-for="z in timeZoneOptions" :key="z.value" :value="z.value">{{ z.label }}</option>
+            </select>
+          </div>
+        </div>
+      </div>
+
+      <div class="p-card">
+        <div class="p-card-head">
+          <div class="p-card-ico p-ico-green">🔔</div>
+          <div class="p-card-head-text">
+            <div class="p-card-title">{{ t('profile.notifyTitle') }}</div>
+            <div class="p-card-sub">{{ t('profile.notifyDesc') }}</div>
+          </div>
+        </div>
+        <div class="p-card-body">
+          <div class="channel-grid">
+            <label class="channel-card" :class="{ on: pref.inApp }">
+              <span class="channel-ico">🔔</span>
+              <span class="channel-text">
+                <b>{{ t('profile.channelInApp') }}</b>
+                <small>{{ t('profile.channelInAppDesc') }}</small>
+              </span>
+              <span class="p-switch">
+                <input v-model="pref.inApp" type="checkbox" />
+                <span class="p-switch-track"><span class="p-switch-thumb"></span></span>
+              </span>
+            </label>
+            <label class="channel-card" :class="{ on: pref.feishuIm }">
+              <span class="channel-ico">💬</span>
+              <span class="channel-text">
+                <b>{{ t('profile.channelFeishu') }}</b>
+                <small>{{ t('profile.channelFeishuDesc') }}</small>
+              </span>
+              <span class="p-switch">
+                <input v-model="pref.feishuIm" type="checkbox" />
+                <span class="p-switch-track"><span class="p-switch-thumb"></span></span>
+              </span>
+            </label>
+            <label class="channel-card" :class="{ on: pref.email }">
+              <span class="channel-ico">✉️</span>
+              <span class="channel-text">
+                <b>{{ t('profile.channelEmail') }}</b>
+                <small>{{ t('profile.channelEmailDesc') }}</small>
+              </span>
+              <span class="p-switch">
+                <input v-model="pref.email" type="checkbox" />
+                <span class="p-switch-track"><span class="p-switch-thumb"></span></span>
+              </span>
+            </label>
+          </div>
+
+          <div class="p-divider"></div>
+
+          <div class="quiet-head">
+            <div class="quiet-text">
+              <div class="p-section-title">{{ t('profile.quietTitle') }}</div>
+              <div class="p-section-desc">{{ t('profile.quietDesc') }}</div>
+            </div>
+            <label class="p-switch" :title="t('profile.quietEnable')">
+              <input v-model="pref.quietEnabled" type="checkbox" :aria-label="t('profile.quietEnable')" />
+              <span class="p-switch-track"><span class="p-switch-thumb"></span></span>
+            </label>
+          </div>
+          <div class="quiet-row" :class="{ disabled: !pref.quietEnabled }">
+            <div class="p-field">
+              <label class="p-label">{{ t('profile.quietStart') }}</label>
+              <input v-model="pref.quietStart" type="time" class="p-input" :disabled="!pref.quietEnabled" />
+            </div>
+            <span class="quiet-sep" aria-hidden="true">→</span>
+            <div class="p-field">
+              <label class="p-label">{{ t('profile.quietEnd') }}</label>
+              <input v-model="pref.quietEnd" type="time" class="p-input" :disabled="!pref.quietEnabled" />
+            </div>
+          </div>
+        </div>
+        <div class="p-card-foot">
+          <button class="btn btn-ghost btn-sm" :disabled="loadingPref || savingPref" @click="loadPreferences">
+            {{ t('profile.restorePref') }}
+          </button>
+          <button class="btn btn-primary" :disabled="savingPref || loadingPref" @click="savePreferences">
+            {{ savingPref ? t('profile.saving') : t('profile.savePref') }}
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 外观设置 -->
+    <div v-else-if="activeTab === 'appearance'" class="profile-panel">
+      <div class="p-panel-head">
+        <div>
+          <div class="p-panel-title">{{ t('profile.appearanceTab') }}</div>
+          <div class="p-panel-sub">{{ t('profile.appearanceIntro') }}</div>
+        </div>
+        <button class="btn btn-ghost btn-sm" @click="onResetAppearance">
+          {{ t('profile.appearanceReset') }}
+        </button>
+      </div>
+
+      <!-- 实时预览 -->
+      <div class="p-card">
+        <div class="p-card-head">
+          <div class="p-card-ico p-ico-blue">👀</div>
+          <div class="p-card-head-text">
+            <div class="p-card-title">{{ t('profile.previewTitle') }}</div>
+            <div class="p-card-sub">{{ t('profile.previewSub') }}</div>
+          </div>
+        </div>
+        <div class="p-card-body">
+          <div class="ap-preview">
+            <div class="ap-preview-text">{{ t('profile.previewDesc') }}</div>
+            <div class="ap-preview-row">
+              <span class="tag tag-blue">{{ t('profile.previewTag') }}</span>
+              <button type="button" class="btn btn-primary btn-sm">{{ t('profile.previewBtn') }}</button>
+              <button type="button" class="btn btn-ghost btn-sm">{{ t('profile.previewGhost') }}</button>
+              <span class="p-switch">
+                <input type="checkbox" checked disabled />
+                <span class="p-switch-track"><span class="p-switch-thumb"></span></span>
+              </span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 主题色 -->
+      <div class="p-card">
+        <div class="p-card-head">
+          <div class="p-card-ico p-ico-violet">🎨</div>
+          <div class="p-card-head-text">
+            <div class="p-card-title">{{ t('profile.themeTitle') }}</div>
+            <div class="p-card-sub">{{ t('profile.themeDesc') }}</div>
+          </div>
+        </div>
+        <div class="p-card-body">
+          <div class="theme-swatches" role="radiogroup" :aria-label="t('profile.themeTitle')">
+            <button
+              v-for="p in THEME_PRESETS"
+              :key="p.key"
+              type="button"
+              role="radio"
+              :aria-checked="appearance.themeColor.toLowerCase() === p.color"
+              class="theme-swatch"
+              :class="{ active: appearance.themeColor.toLowerCase() === p.color }"
+              @click="appearance.themeColor = p.color"
+            >
+              <span class="theme-dot" :style="{ background: p.color }">
+                <span v-if="appearance.themeColor.toLowerCase() === p.color" class="theme-check">✓</span>
+              </span>
+              <span class="theme-name">{{ t(p.labelKey) }}</span>
+            </button>
+            <label class="theme-swatch theme-custom" :class="{ active: isCustomTheme }" :title="t('profile.themeCustomHint')">
+              <input
+                type="color"
+                class="theme-color-input"
+                :value="appearance.themeColor"
+                :aria-label="t('profile.themeCustomHint')"
+                @input="onThemeColorInput"
+              />
+              <span
+                class="theme-dot theme-dot-custom"
+                :style="{
+                  background: isCustomTheme
+                    ? appearance.themeColor
+                    : 'conic-gradient(#ef4444,#f59e0b,#10b981,#3b82f6,#8b5cf6,#ef4444)',
+                }"
+              >
+                <span v-if="isCustomTheme" class="theme-check">✓</span>
+              </span>
+              <span class="theme-name">{{ t('profile.themeCustom') }}</span>
+            </label>
+          </div>
+        </div>
+      </div>
+
+      <!-- 界面字体 -->
+      <div class="p-card">
+        <div class="p-card-head">
+          <div class="p-card-ico p-ico-amber">🔤</div>
+          <div class="p-card-head-text">
+            <div class="p-card-title">{{ t('profile.fontTitle') }}</div>
+            <div class="p-card-sub">{{ t('profile.fontDesc') }}</div>
+          </div>
+        </div>
+        <div class="p-card-body">
+          <div class="font-grid" role="radiogroup" :aria-label="t('profile.fontTitle')">
+            <button
+              v-for="f in FONT_OPTIONS"
+              :key="f.key"
+              type="button"
+              role="radio"
+              :aria-checked="appearance.fontFamily === f.key"
+              class="font-card"
+              :class="{ active: appearance.fontFamily === f.key }"
+              @click="appearance.fontFamily = f.key"
+            >
+              <span class="font-sample" :style="{ fontFamily: f.stack }">{{ t('profile.fontPreview') }}</span>
+              <span class="font-card-text">
+                <b>{{ t(f.labelKey) }}</b>
+                <small>{{ t(f.subKey) }}</small>
+              </span>
+              <span v-if="appearance.fontFamily === f.key" class="option-check">✓</span>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 字体大小与行距 -->
+      <div class="p-card">
+        <div class="p-card-head">
+          <div class="p-card-ico p-ico-green">📏</div>
+          <div class="p-card-head-text">
+            <div class="p-card-title">{{ t('profile.sizeTitle') }}</div>
+            <div class="p-card-sub">{{ t('profile.sizeDesc') }}</div>
+          </div>
+        </div>
+        <div class="p-card-body">
+          <div class="seg-row" role="radiogroup" :aria-label="t('profile.sizeTitle')">
+            <button
+              v-for="s in FONT_SIZE_OPTIONS"
+              :key="s.key"
+              type="button"
+              role="radio"
+              :aria-checked="appearance.fontSize === s.key"
+              class="seg-btn"
+              :class="{ active: appearance.fontSize === s.key }"
+              @click="appearance.fontSize = s.key"
+            >
+              <span class="seg-aa" :style="{ fontSize: `${Math.round(14 * s.scale)}px` }">Aa</span>
+              <span>{{ t(s.labelKey) }}</span>
+            </button>
+          </div>
+
+          <div class="p-divider"></div>
+
+          <div class="p-section-title">{{ t('profile.lhTitle') }}</div>
+          <div class="p-section-desc">{{ t('profile.lhDesc') }}</div>
+          <div class="seg-row" style="margin-top: 10px" role="radiogroup" :aria-label="t('profile.lhTitle')">
+            <button
+              v-for="l in LINE_HEIGHT_OPTIONS"
+              :key="l.key"
+              type="button"
+              role="radio"
+              :aria-checked="appearance.lineHeight === l.key"
+              class="seg-btn"
+              :class="{ active: appearance.lineHeight === l.key }"
+              @click="appearance.lineHeight = l.key"
+            >
+              <span class="seg-lines" :style="{ gap: `${Math.max(1, Math.round(3 * l.scale))}px` }">
+                <i></i><i></i><i></i>
+              </span>
+              <span>{{ t(l.labelKey) }}</span>
+            </button>
+          </div>
+
+          <div class="p-note" style="margin-top: 16px">
+            <span class="p-note-ico" aria-hidden="true">ℹ</span>{{ t('profile.appearanceLocalNote') }}
+          </div>
+        </div>
       </div>
     </div>
 
     <!-- 账号与安全 -->
-    <div v-else class="card card-pad profile-body">
-      <div class="card-title">登录方式</div>
-      <div class="security-row">
-        <div>
-          <div class="security-label">飞书单点登录（OIDC）</div>
-          <div class="security-desc">当前账号通过企业飞书授权登录，密码由飞书管理，平台不保存登录密码。</div>
-        </div>
-        <span class="tag tag-green">已绑定</span>
-      </div>
-
-      <div class="profile-divider"></div>
-
-      <div class="card-title">二次验证</div>
-      <div class="security-row">
-        <div>
-          <div class="security-label">敏感操作二次验证（飞书授权）</div>
-          <div class="security-desc">
-            审批、成员开通等高危操作前需完成一次飞书二次验证；令牌仅当前标签页有效、一次性使用（约 5 分钟）。
+    <div v-else class="profile-panel">
+      <div class="p-card">
+        <div class="p-card-head">
+          <div class="p-card-ico p-ico-blue">🔐</div>
+          <div class="p-card-head-text">
+            <div class="p-card-title">{{ t('profile.loginMethod') }}</div>
           </div>
         </div>
-        <span v-if="verified" class="tag tag-green">已验证 · 剩余 {{ remainingText }}</span>
-        <span v-else class="tag tag-gray">未验证</span>
+        <div class="p-card-body">
+          <div class="sec-row">
+            <div class="sec-main">
+              <div class="sec-title">{{ t('profile.feishuSso') }}</div>
+              <div class="sec-desc">{{ t('profile.feishuSsoDesc') }}</div>
+            </div>
+            <span class="sec-badge sec-badge-green">✓ {{ t('profile.bound') }}</span>
+          </div>
+
+          <div class="p-divider"></div>
+
+          <div class="sec-row">
+            <div class="sec-main">
+              <div class="sec-title">{{ t('profile.reauthName') }}</div>
+              <div class="sec-desc">{{ t('profile.reauthDesc') }}</div>
+            </div>
+            <span v-if="verified" class="sec-badge sec-badge-green">
+              ✓ {{ t('profile.verified', { time: remainingText }) }}
+            </span>
+            <span v-else class="sec-badge sec-badge-gray">{{ t('profile.unverified') }}</span>
+          </div>
+          <div class="sec-actions">
+            <button class="btn btn-ghost btn-sm" :disabled="verifying" @click="onVerify">
+              {{ verifying ? t('profile.verifying') : verified ? t('profile.reverify') : t('profile.startVerify') }}
+            </button>
+            <button v-if="verified" class="btn btn-ghost btn-sm" @click="resetReauth">
+              {{ t('profile.clearVerify') }}
+            </button>
+          </div>
+        </div>
       </div>
-      <div class="profile-actions" style="margin-top: 10px">
-        <button class="btn btn-ghost btn-sm" :disabled="verifying" @click="onVerify">
-          {{ verifying ? '验证中…' : verified ? '重新验证' : '开始二次验证' }}
-        </button>
-        <button v-if="verified" class="btn btn-ghost btn-sm" @click="resetReauth">清除验证状态</button>
+
+      <div class="p-card">
+        <div class="p-card-head">
+          <div class="p-card-ico p-ico-violet">🖥️</div>
+          <div class="p-card-head-text">
+            <div class="p-card-title">{{ t('profile.currentLogin') }}</div>
+          </div>
+        </div>
+        <div class="p-card-body">
+          <div class="sec-tiles">
+            <div class="sec-tile">
+              <span class="sec-tile-label">{{ t('profile.loginAt') }}</span>
+              <span class="sec-tile-val">{{ session?.loginAt ? formatGmtLocal(session.loginAt) : '—' }}</span>
+            </div>
+            <div class="sec-tile">
+              <span class="sec-tile-label">{{ t('profile.expiresAt') }}</span>
+              <span class="sec-tile-val">{{ session?.expiresAt ? formatGmtLocal(session.expiresAt) : '—' }}</span>
+            </div>
+            <div class="sec-tile">
+              <span class="sec-tile-label">{{ t('profile.sessionVersion') }}</span>
+              <span class="sec-tile-val">{{ session?.sessionVersion ?? user?.sessionVersion ?? '—' }}</span>
+            </div>
+            <div class="sec-tile">
+              <span class="sec-tile-label">{{ t('profile.userId') }}</span>
+              <span class="sec-tile-val sec-tile-mono">{{ user?.userId || '—' }}</span>
+            </div>
+          </div>
+        </div>
       </div>
 
-      <div class="profile-divider"></div>
-
-      <div class="card-title">当前登录</div>
-      <div class="security-grid">
-        <div><span class="security-k">登录时间</span><span>{{ session?.loginAt ? formatGmtLocal(session.loginAt) : '—' }}</span></div>
-        <div><span class="security-k">登录过期时间</span><span>{{ session?.expiresAt ? formatGmtLocal(session.expiresAt) : '—' }}</span></div>
-        <div><span class="security-k">会话版本</span><span>{{ session?.sessionVersion ?? user?.sessionVersion ?? '—' }}</span></div>
-        <div><span class="security-k">用户 ID</span><span>{{ user?.userId || '—' }}</span></div>
+      <div class="p-card p-card-danger">
+        <div class="p-card-head">
+          <div class="p-card-ico p-ico-red">🚪</div>
+          <div class="p-card-head-text">
+            <div class="p-card-title">{{ t('profile.logoutTitle') }}</div>
+            <div class="p-card-sub">{{ t('profile.logoutDesc') }}</div>
+          </div>
+          <button class="btn btn-danger-ghost" :disabled="loggingOut" @click="onLogout">
+            {{ loggingOut ? t('profile.loggingOut') : t('profile.logout') }}
+          </button>
+        </div>
       </div>
-
-      <div class="profile-divider"></div>
-
-      <div class="card-title">退出登录</div>
-      <div class="security-desc" style="margin-bottom: 10px">退出后需重新通过飞书授权登录，当前标签页的二次验证令牌同时失效。</div>
-      <button class="btn btn-danger-ghost" :disabled="loggingOut" @click="onLogout">
-        {{ loggingOut ? '退出中…' : '退出登录' }}
-      </button>
     </div>
   </section>
 </template>
