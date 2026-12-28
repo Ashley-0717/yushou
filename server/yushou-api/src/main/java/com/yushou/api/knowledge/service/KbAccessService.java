@@ -9,7 +9,8 @@ import java.util.List;
  * 第七章知识库权限判定：
  *  - 功能权限（RBAC 权限码 kb:read / kb:manage）来自 role.permission_codes；
  *  - 数据权限（ACL）来自 knowledge_base_acl：ALL / DEPT / ROLE / USER，知识库 owner 始终可见可管理；
- *  - 管理操作（7.2/7.4/7.7/7.8/7.9）需 kb:manage 或 owner；删除（7.5）需 kb:manage 且为 owner/admin。
+ *  - 管理操作（7.2/7.4/7.7/7.8/7.9）需 kb:manage 或 owner；
+ *  - 删除（7.5）允许创建人本人、知识库管理员（KB_ADMIN / kb:manage）、管理者（EXECUTIVE）与平台管理员（PLATFORM_ADMIN）。
  */
 public interface KbAccessService {
 
@@ -40,7 +41,7 @@ public interface KbAccessService {
     /** 管理权限校验：kb:manage 或知识库 owner */
     void requireManage(KnowledgeBase kb, UserPrincipal user);
 
-    /** 删除权限校验：kb:manage + owner/admin */
+    /** 删除权限校验：创建人本人、知识库管理员（KB_ADMIN / kb:manage）、管理者（EXECUTIVE）、平台管理员（PLATFORM_ADMIN） */
     void requireDelete(KnowledgeBase kb, UserPrincipal user);
 
     String resolveUserName(long tenantId, long userId);
