@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { ref, watch } from 'vue'
 import { toast } from '../../composables/useToast'
 import { api } from '../../api/http'
 import { t } from '../../i18n'
-import { formatGmtLocal, gmtToLocalInput, localInputToGmt } from '../../utils/date'
+import { formatGmtDate, gmtToLocalInfo, localToGmt } from '../../utils/date'
 import {
   normalizePriority,
   priorityClass,
@@ -51,7 +51,7 @@ async function load() {
     comments.value = c?.list || []
     editTitle.value = d?.title || ''
     editPriority.value = normalizePriority(d?.priority)
-    editDue.value = gmtToLocalInput(d?.dueTime || '')
+    editDue.value = gmtToLocalInfo(d?.dueTime || '')?.date || ''
     editDesc.value = d?.description || ''
   } catch {
     /* 错误提示由请求拦截器统一给出 */
@@ -74,7 +74,7 @@ async function saveItem() {
         title,
         priority: editPriority.value,
         description: editDesc.value,
-        dueTime: editDue.value ? localInputToGmt(editDue.value) : null,
+        dueTime: editDue.value ? localToGmt(editDue.value, '23:59') : null,
       },
       true,
     )
@@ -88,24 +88,6 @@ async function saveItem() {
   }
 }
 
-/** 推进状态（TODO→DOING→DONE→TODO） */
-async function advanceStatus() {
-  const d = detail.value
-  if (!d) return
-  const next: Record<string, string> = { TODO: 'DOING', DOING: 'DONE', DONE: 'TODO', CANCELLED: 'TODO' }
-  try {
-    const r = await api.put(
-      `/work_items/${d.workItemId}/status`,
-      { status: next[d.status] || 'DOING', version: d.version },
-      true,
-    )
-    detail.value = r
-    toast(t('cal.statusUpdated', { status: workStatusLabel(r?.status) }))
-    emit('changed')
-  } catch {
-    /* 错误提示由请求拦截器统一给出 */
-  }
-}
 
 async function addComment() {
   const d = detail.value
@@ -142,24 +124,7 @@ async function deleteItem() {
   }
 }
 
-async function syncItem() {
-  const d = detail.value
-  if (!d) return
-  try {
-    const r = await api.post('/work_item_syncs', { workItemIds: [d.workItemId], target: 'FEISHU_TASK' }, true)
-    toast(t('cal.syncCreated', { suffix: r?.confirmationId ? t('common.withId', { id: r.confirmationId }) : '' }))
-    emit('changed')
-  } catch {
-    /* 错误提示由请求拦截器统一给出 */
-  }
-}
 
-const nextStatusLabel = computed(() => {
-  const s = detail.value?.status
-  if (s === 'TODO') return t('cal.startProcess')
-  if (s === 'DOING') return t('cal.markDone')
-  return t('cal.reopen')
-})
 </script>
 
 <template>
@@ -184,7 +149,7 @@ const nextStatusLabel = computed(() => {
             </div>
             <div class="wi-meta">
               <span>{{ t('cal.owner', { name: detail.ownerName || '—' }) }}</span>
-              <span>{{ t('cal.dueLabel', { time: detail.dueTime ? formatGmtLocal(detail.dueTime) : t('cal.tbd') }) }}</span>
+              <span>{{ t('cal.dueLabel', { time: detail.dueTime ? formatGmtDate(detail.dueTime) : t('cal.tbd') }) }}</span>
               <span>{{ t('cal.comments', { count: detail.commentCount ?? comments.length }) }}</span>
               <span><span class="tag" :class="sourceTypeClass(detail.sourceType)">{{ sourceTypeLabel(detail.sourceType) }}</span></span>
             </div>
@@ -205,8 +170,8 @@ const nextStatusLabel = computed(() => {
               </select>
             </div>
             <div class="form-item">
-              <label>{{ t('cal.dueTimeLabel') }}</label>
-              <input v-model="editDue" type="datetime-local" />
+              <label>{{ t('cal.dueDateLabel') }}</label>
+              <input v-model="editDue" type="date" />
             </div>
           </div>
           <div class="form-item" style="margin-bottom: 12px">
@@ -216,8 +181,6 @@ const nextStatusLabel = computed(() => {
 
           <div class="drawer-actions">
             <button class="btn btn-primary btn-sm" :disabled="saving" @click="saveItem">{{ saving ? t('common.saving') : t('common.save') }}</button>
-            <button class="btn btn-ghost btn-sm" @click="advanceStatus">{{ nextStatusLabel }}</button>
-            <button class="btn btn-ghost btn-sm" @click="syncItem">{{ t('cal.syncFeishu') }}</button>
             <button class="btn btn-danger-ghost btn-sm" @click="deleteItem">{{ t('common.delete') }}</button>
           </div>
 

@@ -1985,6 +1985,31 @@ class ScheduleServiceImplTest {
     }
 
     @Test
+    void calendar_inviteStatusReflectsCurrentUserReplyStatus() {
+        OffsetDateTime start = OffsetDateTime.of(2026, 12, 30, 6, 0, 0, 0, ZoneOffset.UTC);
+        when(scheduleMapper.selectCalendarStartTimes(any())).thenReturn(List.of(start));
+        Schedule invited = schedule();
+        invited.setAttendees("""
+                [{"userId":"1938471029384751008","name":"陈默","status":"INVITED"},
+                 {"userId":"1938471029384751009","name":"李四","status":"DECLINED"}]
+                """);
+        when(scheduleMapper.selectCalendarItems(any())).thenReturn(List.of(invited));
+
+        // 被邀请人：待确认返回 INVITED，非参会人返回空
+        AuthContext.set(new UserPrincipal(ATTENDEE, TENANT, "d-2", "陈默", "chenmo@example.com",
+                Set.of("EMPLOYEE"), Set.of("schedule:read"), 1));
+        ScheduleCalendarVO asInvitee = service.calendar("WEEK", "2026-12-28", "Asia/Shanghai");
+        assertThat(asInvitee.getItems()).hasSize(1);
+        assertThat(asInvitee.getItems().get(0).getInviteStatus()).isEqualTo("INVITED");
+
+        AuthContext.set(new UserPrincipal(OTHER, TENANT, "d-3", "王五", "wangwu@example.com",
+                Set.of("EMPLOYEE"), Set.of("schedule:read"), 1));
+        ScheduleCalendarVO asOutsider = service.calendar("WEEK", "2026-12-28", "Asia/Shanghai");
+        assertThat(asOutsider.getItems()).hasSize(1);
+        assertThat(asOutsider.getItems().get(0).getInviteStatus()).isEmpty();
+    }
+
+    @Test
     void calendar_truncatesItemsAt500WithRealTotal() {
         List<OffsetDateTime> startTimes = new ArrayList<>();
         OffsetDateTime base = OffsetDateTime.of(2026, 12, 30, 1, 0, 0, 0, ZoneOffset.UTC);

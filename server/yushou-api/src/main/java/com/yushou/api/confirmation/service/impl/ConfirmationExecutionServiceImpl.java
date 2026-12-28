@@ -23,6 +23,7 @@ import com.yushou.mapper.DocumentMapper;
 import com.yushou.mapper.KnowledgeBaseDocumentMapper;
 import com.yushou.mapper.KnowledgeBaseMapper;
 import com.yushou.mapper.MeetingMinuteMapper;
+import com.yushou.mapper.NotificationMapper;
 import com.yushou.mapper.ScheduleMapper;
 import com.yushou.mapper.TaskMapper;
 import com.yushou.mapper.TaskStepMapper;
@@ -32,6 +33,7 @@ import com.yushou.model.entity.Confirmation;
 import com.yushou.model.entity.Document;
 import com.yushou.model.entity.KnowledgeBase;
 import com.yushou.model.entity.MeetingMinute;
+import com.yushou.model.entity.Notification;
 import com.yushou.model.entity.Schedule;
 import com.yushou.model.entity.Task;
 import com.yushou.model.entity.UserIdentity;
@@ -94,6 +96,7 @@ public class ConfirmationExecutionServiceImpl implements ConfirmationExecutionSe
     private final MeetingMinuteMapper minuteMapper;
     private final UserIdentityMapper identityMapper;
     private final UserDirectoryPort userDirectoryPort;
+    private final NotificationMapper notificationMapper;
     private final FeishuCalendarPort feishuCalendarPort;
     private final FeishuTaskPort feishuTaskPort;
     private final FeishuImPort feishuImPort;
@@ -116,6 +119,7 @@ public class ConfirmationExecutionServiceImpl implements ConfirmationExecutionSe
                                             MeetingMinuteMapper minuteMapper,
                                             UserIdentityMapper identityMapper,
                                             UserDirectoryPort userDirectoryPort,
+                                            NotificationMapper notificationMapper,
                                             FeishuCalendarPort feishuCalendarPort,
                                             FeishuTaskPort feishuTaskPort,
                                             FeishuImPort feishuImPort,
@@ -137,6 +141,7 @@ public class ConfirmationExecutionServiceImpl implements ConfirmationExecutionSe
         this.minuteMapper = minuteMapper;
         this.identityMapper = identityMapper;
         this.userDirectoryPort = userDirectoryPort;
+        this.notificationMapper = notificationMapper;
         this.feishuCalendarPort = feishuCalendarPort;
         this.feishuTaskPort = feishuTaskPort;
         this.feishuImPort = feishuImPort;
@@ -1014,9 +1019,32 @@ public class ConfirmationExecutionServiceImpl implements ConfirmationExecutionSe
                 }
                 confirmationMapper.insertCalendarInvite(SnowflakeIdGenerator.nextId(), tenantId, uid,
                         inviteTitle, truncate(summary.toString(), 300), toJson(invitePayload), expiresAt);
+                insertInviteNotification(tenantId, uid, scheduleId, inviteTitle,
+                        truncate(summary + "，请及时确认。", 500), now);
             } catch (Exception e) {
                 log.warn("create calendar invitation failed, scheduleId={}, attendeeId={}", scheduleId, uid, e);
             }
+        }
+    }
+
+    /** 日程邀请同时写入站内消息通知（右上角铃铛），避免只能在日程管理「待我确认」中看到。 */
+    private void insertInviteNotification(long tenantId, long userId, long scheduleId,
+                                          String title, String content, OffsetDateTime now) {
+        try {
+            Notification notification = new Notification();
+            notification.setTenantId(tenantId);
+            notification.setUserId(userId);
+            notification.setMessageType("CONFIRM_REQUIRED");
+            notification.setTitle(truncate(title, 128));
+            notification.setContent(truncate(content, 500));
+            notification.setBizType("SCHEDULE");
+            notification.setBizId(scheduleId);
+            notification.setReadStatus("UNREAD");
+            notification.setChannels("[\"IN_APP\"]");
+            notification.setCreatedAt(now);
+            notificationMapper.insert(notification);
+        } catch (Exception e) {
+            log.warn("insert calendar invite notification failed, scheduleId={}, userId={}", scheduleId, userId, e);
         }
     }
 

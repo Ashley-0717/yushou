@@ -38,6 +38,8 @@ interface CalItem {
   source: string
   syncStatus: string
   attendeeCount: number
+  /** 当前用户作为参会人的回复状态：INVITED / ACCEPTED / DECLINED，非参会人为空 */
+  inviteStatus: string
 }
 
 interface CalendarData {
@@ -219,7 +221,8 @@ function toggleExpand(iso: string) {
 
 function evTitle(ev: CalItem): string {
   const time = `${formatGmtTime(ev.startTime)}${ev.endTime ? `–${formatGmtTime(ev.endTime)}` : ''}`
-  const extra = [ev.location || ev.roomName, t('cal.priorityText', { level: priorityLabel(ev.priority) }), ev.status === 'CANCELLED' ? t('labels.workCancelled') : '']
+  const invite = ev.inviteStatus === 'INVITED' ? t('cal.invitePending') : ev.inviteStatus === 'DECLINED' ? t('labels.attDeclined') : ''
+  const extra = [ev.location || ev.roomName, t('cal.priorityText', { level: priorityLabel(ev.priority) }), invite, ev.status === 'CANCELLED' ? t('labels.workCancelled') : '']
     .filter(Boolean)
     .join(' · ')
   return `${ev.title} · ${time}${extra ? ` · ${extra}` : ''}`
@@ -304,6 +307,7 @@ function normalizeItem(raw: any): CalItem {
     source: String(raw?.source || 'PLATFORM'),
     syncStatus: String(raw?.syncStatus || ''),
     attendeeCount: Number(raw?.attendeeCount ?? (Array.isArray(raw?.attendees) ? raw.attendees.length : 0)),
+    inviteStatus: String(raw?.inviteStatus || '').toUpperCase(),
   }
 }
 
@@ -563,12 +567,14 @@ onBeforeUnmount(() => {
                     :key="ev.scheduleId"
                     type="button"
                     class="cal-ev"
-                    :class="[priorityClass(ev.priority), { cancelled: ev.status === 'CANCELLED' }]"
+                    :class="[priorityClass(ev.priority), { cancelled: ev.status === 'CANCELLED', pending: ev.inviteStatus === 'INVITED', declined: ev.inviteStatus === 'DECLINED' }]"
                     :title="evTitle(ev)"
                     @click.stop="openPopover(ev, $event)"
                   >
                     <span class="cal-ev-time">{{ formatGmtTime(ev.startTime) }}</span>
                     <span class="cal-ev-title">{{ ev.title }}</span>
+                    <span v-if="ev.inviteStatus === 'INVITED'" class="cal-ev-pending">⏳ {{ t('cal.invitePending') }}</span>
+                    <span v-else-if="ev.inviteStatus === 'DECLINED'" class="cal-ev-declined">✕ {{ t('labels.attDeclined') }}</span>
                   </button>
                   <button
                     v-if="eventsOf(d.iso).length > 6"
@@ -618,12 +624,14 @@ onBeforeUnmount(() => {
                   :key="ev.scheduleId"
                   type="button"
                   class="cal-ev cal-ev-sm"
-                  :class="[priorityClass(ev.priority), { cancelled: ev.status === 'CANCELLED' }]"
+                  :class="[priorityClass(ev.priority), { cancelled: ev.status === 'CANCELLED', pending: ev.inviteStatus === 'INVITED', declined: ev.inviteStatus === 'DECLINED' }]"
                   :title="evTitle(ev)"
                   @click.stop="openPopover(ev, $event)"
                 >
                   <span class="cal-ev-time">{{ formatGmtTime(ev.startTime) }}</span>
                   <span class="cal-ev-title">{{ ev.title }}</span>
+                  <span v-if="ev.inviteStatus === 'INVITED'" class="cal-ev-pending">⏳ {{ t('cal.invitePending') }}</span>
+                  <span v-else-if="ev.inviteStatus === 'DECLINED'" class="cal-ev-declined">✕ {{ t('labels.attDeclined') }}</span>
                 </button>
                 <button
                   v-if="eventsOf(c.iso).length > 3"

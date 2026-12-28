@@ -23,4 +23,6 @@ public class CalendarScheduleItemVO {
     /** PENDING_CONFIRM / SYNCED / SYNC_FAILED */
     private String syncStatus = "";
     private Integer attendeeCount = 0;
+    /** 当前用户作为参会人的回复状态：INVITED（待确认）/ ACCEPTED / DECLINED；非参会人为空 */
+    private String inviteStatus = "";
 }

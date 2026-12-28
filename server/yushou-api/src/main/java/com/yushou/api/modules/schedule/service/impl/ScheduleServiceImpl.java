@@ -1107,7 +1107,7 @@ public class ScheduleServiceImpl implements ScheduleService {
             if (rows != null) {
                 for (Schedule schedule : rows) {
                     if (schedule != null) {
-                        items.add(toCalendarItemVO(schedule));
+                        items.add(toCalendarItemVO(schedule, userId));
                     }
                 }
             }
@@ -1116,7 +1116,7 @@ public class ScheduleServiceImpl implements ScheduleService {
         return vo;
     }
 
-    private CalendarScheduleItemVO toCalendarItemVO(Schedule schedule) {
+    private CalendarScheduleItemVO toCalendarItemVO(Schedule schedule, long currentUserId) {
         CalendarScheduleItemVO item = new CalendarScheduleItemVO();
         item.setScheduleId(String.valueOf(schedule.getId()));
         item.setTitle(nullToEmpty(schedule.getTitle()));
@@ -1129,7 +1129,15 @@ public class ScheduleServiceImpl implements ScheduleService {
         item.setRoomName(nullToEmpty(schedule.getRoomName()));
         item.setSource(StringUtils.hasText(schedule.getSource()) ? schedule.getSource() : "PLATFORM");
         item.setSyncStatus(StringUtils.hasText(schedule.getSyncStatus()) ? schedule.getSyncStatus() : "PENDING_CONFIRM");
-        item.setAttendeeCount(parseScheduleAttendees(schedule.getAttendees()).size());
+        List<ScheduleAttendeeVO> attendees = parseScheduleAttendees(schedule.getAttendees());
+        item.setAttendeeCount(attendees.size());
+        String currentUserIdText = String.valueOf(currentUserId);
+        for (ScheduleAttendeeVO attendee : attendees) {
+            if (attendee != null && currentUserIdText.equals(nullToEmpty(attendee.getUserId()).trim())) {
+                item.setInviteStatus(nullToEmpty(attendee.getStatus()).trim().toUpperCase(Locale.ROOT));
+                break;
+            }
+        }
         return item;
     }
 
