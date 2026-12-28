@@ -2,11 +2,9 @@ package com.yushou.api.confirmation.service.impl;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.yushou.api.audit.service.AuditService;
-import com.yushou.api.config.FeishuProperties;
 import com.yushou.api.knowledge.service.KbIndexService;
 import com.yushou.api.modules.common.port.UserDirectoryPort;
 import com.yushou.api.modules.feishu.port.FeishuCalendarPort;
-import com.yushou.api.modules.feishu.port.FeishuImPort;
 import com.yushou.api.modules.feishu.port.FeishuTaskPort;
 import com.yushou.api.task.service.TaskExecutionService;
 import com.yushou.common.api.ErrorCode;
@@ -75,7 +73,6 @@ class ConfirmationExecutionServiceImplTest {
     private NotificationMapper notificationMapper;
     private FeishuCalendarPort calendarPort;
     private FeishuTaskPort taskPort;
-    private FeishuImPort imPort;
     private ConfirmationExecutionServiceImpl service;
     private final ObjectMapper objectMapper = new ObjectMapper();
     private final AtomicReference<Runnable> submitted = new AtomicReference<>();
@@ -100,9 +97,6 @@ class ConfirmationExecutionServiceImplTest {
         notificationMapper = mock(NotificationMapper.class);
         calendarPort = mock(FeishuCalendarPort.class);
         taskPort = mock(FeishuTaskPort.class);
-        imPort = mock(FeishuImPort.class);
-        FeishuProperties properties = new FeishuProperties();
-        properties.setWebBaseUrl("https://yushou.yanlei.fun");
         ThreadPoolTaskExecutor executor = mock(ThreadPoolTaskExecutor.class);
         submitted.set(null);
         doAnswer(inv -> {
@@ -113,7 +107,7 @@ class ConfirmationExecutionServiceImplTest {
         service = new ConfirmationExecutionServiceImpl(confirmationMapper, taskMapper, stepMapper, taskExecution,
                 documentMapper, linkMapper, chunkMapper, kbMapper, indexService, audit, objectMapper, executor,
                 scheduleMapper, workItemMapper, minuteMapper, identityMapper, userDirectoryPort,
-                notificationMapper, calendarPort, taskPort, imPort, properties);
+                notificationMapper, calendarPort, taskPort);
 
         when(confirmationMapper.finishExecution(anyLong(), anyLong(), anyString(), anyString())).thenReturn(1);
         when(userDirectoryPort.findById(eq(String.valueOf(TENANT_ID)), eq(String.valueOf(REQUESTED_BY))))
@@ -439,7 +433,7 @@ class ConfirmationExecutionServiceImplTest {
     }
 
     @Test
-    void minutesDistribute_success_sendsCardsCreatesWorkItemsAndConfirmsMinute() {
+    void minutesDistribute_success_createsWorkItemsAndConfirmsMinute() {
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("meetingId", "6001");
         payload.put("meetingTitle", "季度复盘");
@@ -449,10 +443,7 @@ class ConfirmationExecutionServiceImplTest {
         payload.put("keyPoints", List.of("目标已对齐"));
         payload.put("actionItems", List.of(Map.of("title", "输出需求清单", "ownerName", "张三",
                 "priority", "HIGH", "description", "整理需求")));
-        payload.put("recipients", List.of(Map.of("recipientType", "USER", "userId", "3001", "name", "张三"),
-                Map.of("recipientType", "CHAT", "chatId", "oc_group_1")));
         payload.put("createWorkItems", true);
-        payload.put("syncFeishuTasks", true);
         payload.put("message", "请查收");
         confirmation("MINUTES_DISTRIBUTE", payload);
 
@@ -461,39 +452,20 @@ class ConfirmationExecutionServiceImplTest {
         minute.setTenantId(TENANT_ID);
         minute.setVersion(2);
         when(minuteMapper.selectMinuteById(TENANT_ID, 6101L)).thenReturn(minute);
-        UserIdentity identity = new UserIdentity();
-        identity.setUserId(3001L);
-        identity.setTenantId(TENANT_ID);
-        identity.setProvider("FEISHU");
-        identity.setOpenId("ou_3001");
-        when(identityMapper.selectOne(any())).thenReturn(identity);
-        when(imPort.sendCard(any())).thenReturn(new FeishuImPort.SentMessage("msg_1"));
         when(workItemMapper.selectList(any())).thenReturn(new ArrayList<>());
-        when(taskPort.createTask(any())).thenReturn(new FeishuTaskPort.CreatedTask("mock_task_9"));
-        when(workItemMapper.selectByIdAndTenant(anyLong(), eq(TENANT_ID))).thenAnswer(inv -> {
-            WorkItem item = new WorkItem();
-            item.setId(inv.getArgument(0));
-            item.setTenantId(TENANT_ID);
-            item.setTitle("输出需求清单");
-            item.setStatus("TODO");
-            item.setPriority("HIGH");
-            return item;
-        });
 
         service.executeAsync(CONFIRMATION_ID, TENANT_ID, null);
         String result = runAndCaptureResult("EXECUTED");
 
-        verify(imPort, org.mockito.Mockito.times(2)).sendCard(any());
         ArgumentCaptor<WorkItem> itemCaptor = ArgumentCaptor.forClass(WorkItem.class);
         verify(workItemMapper).insertWorkItem(itemCaptor.capture());
         assertThat(itemCaptor.getValue().getTitle()).isEqualTo("输出需求清单");
         assertThat(itemCaptor.getValue().getSourceType()).isEqualTo("MEETING_MINUTES");
         assertThat(itemCaptor.getValue().getSourceId()).isEqualTo(6001L);
         assertThat(itemCaptor.getValue().getPriority()).isEqualTo("HIGH");
-        verify(workItemMapper).updateSyncResult(anyLong(), eq(TENANT_ID), eq("mock_task_9"),
-                eq("SYNCED"), any());
         verify(minuteMapper).markConfirmed(eq(6101L), eq(TENANT_ID), eq(REQUESTED_BY), eq("林晓彤"), any());
-        assertThat(result).contains("CONFIRMED").contains("mock_task_9").contains("sentRecipients");
+        assertThat(result).contains("CONFIRMED").contains("workItems");
+        assertThat(result).doesNotContain("sentRecipients").doesNotContain("feishuTasksSynced");
     }
 
     // ===================== 日程邀请：飞书 open_id 映射 + 平台待确认邀请 =====================
