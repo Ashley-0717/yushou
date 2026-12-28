@@ -1,16 +1,24 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
+import { useRoute } from 'vue-router'
 import { api } from '../api/http'
 import { toast } from '../composables/useToast'
 import { useReauth } from '../composables/useReauth'
-import { t } from '../i18n'
+import { useI18n } from '../composables/useI18n'
+import { useUser } from '../composables/useUser'
+import { PERM } from '../composables/useShell'
+import { roleLabel } from '../utils/labels'
+import AdminReauthBar from '../components/AdminReauthBar.vue'
+import AdminRolesPanel from './console/AdminRolesPanel.vue'
+
+const props = withDefaults(defineProps<{ scope?: 'admin' | 'tenant' }>(), { scope: 'admin' })
 
 interface Dept { deptId: string; name: string }
 interface Role { roleId?: string; code: string; name: string }
 interface AdminUser {
   userId: string
   name: string
-  email: string
+  email?: string
   deptName?: string
   roleCodes: string[]
   status: string
@@ -39,8 +47,45 @@ interface RoleUpdateResult {
   sessionVersion: number
 }
 
-type Tab = 'requests' | 'manual' | 'directory'
+type Tab = 'requests' | 'manual' | 'directory' | 'roles'
+
+const route = useRoute()
+const { t } = useI18n()
+const { user: viewer, hasPermission } = useUser()
+const { verify, reset: resetReauth } = useReauth()
+
+const isTenantScope = computed(() => props.scope === 'tenant')
+const canRead = computed(() => hasPermission(PERM.userRead))
+const canWrite = computed(() => hasPermission(PERM.userWrite))
+const canRoleManage = computed(() => !isTenantScope.value && hasPermission(PERM.roleManage))
+/** 与后端守卫一致：仅平台管理员本人可调整平台管理员账号 / 授予 PLATFORM_ADMIN */
+const viewerIsPlatformAdmin = computed(() => (viewer.value?.roles || []).includes('PLATFORM_ADMIN'))
+const showReauth = computed(() => canWrite.value || canRoleManage.value)
+
+const tabs = computed<Array<{ key: Tab; label: string }>>(() => {
+  const list: Array<{ key: Tab; label: string }> = []
+  if (canRead.value || canWrite.value) {
+    list.push({ key: 'requests', label: t('admin.tabRequests', { count: requests.value.length }) })
+  }
+  if (canWrite.value) list.push({ key: 'manual', label: t('admin.tabManual') })
+  if (canRead.value || canWrite.value) list.push({ key: 'directory', label: t('admin.tabDirectory') })
+  if (canRoleManage.value) list.push({ key: 'roles', label: t('admin.tabRoles') })
+  return list
+})
+
 const activeTab = ref<Tab>('requests')
+const viewTab = computed<Tab>(() => {
+  const list = tabs.value
+  if (list.some((x) => x.key === activeTab.value)) return activeTab.value
+  if (list.some((x) => x.key === 'directory')) return 'directory'
+  return list[0]?.key || 'directory'
+})
+
+function switchTab(key: Tab) {
+  activeTab.value = key
+  if (key === 'requests') void loadRequests()
+  if (key === 'directory') void loadUsers()
+}
 
 const form = ref({
   name: '',
@@ -59,10 +104,28 @@ const approving = ref('')
 const lastResult = ref<AdminUser | null>(null)
 const roleDialog = ref<RoleDialogState | null>(null)
 
-const { verified, remainingText, verifying, verify, reset: resetReauth } = useReauth()
-
 function roleIdOf(role: Role): string {
   return role.roleId || ''
+}
+
+function isPlatformRole(role: Role): boolean {
+  return String(role.code || '').toUpperCase() === 'PLATFORM_ADMIN'
+}
+
+function roleOptionLocked(role: Role): boolean {
+  return !roleIdOf(role) || (isPlatformRole(role) && !viewerIsPlatformAdmin.value)
+}
+
+function canAdjustUser(u: AdminUser): boolean {
+  if (!canWrite.value) return false
+  const isPlatformAccount = (u.roleCodes || []).includes('PLATFORM_ADMIN')
+  return !isPlatformAccount || viewerIsPlatformAdmin.value
+}
+
+function adjustLockedReason(u: AdminUser): string {
+  if (!canWrite.value) return t('admin.noWritePermission')
+  if (!canAdjustUser(u)) return t('admin.platformAccountLocked')
+  return ''
 }
 
 async function loadMeta() {
@@ -109,7 +172,7 @@ function toggleRole(roleId: string) {
   else list.push(roleId)
 }
 
-/** 取得可用的二次验证令牌；取消/弹窗被拦截等失败给出中文提示并返回 null */
+/** 取得可用的二次验证令牌；取消/弹窗被拦截等失败给出提示并返回 null */
 async function ensureToken(): Promise<string | null> {
   try {
     return await verify()
@@ -119,16 +182,8 @@ async function ensureToken(): Promise<string | null> {
   }
 }
 
-async function onVerify() {
-  try {
-    await verify()
-    toast(t('admin.verifySuccess'))
-  } catch (e: any) {
-    toast(e?.message || t('reauth.incomplete'))
-  }
-}
-
 async function approve(req: ProvisionRequest) {
+  if (!canWrite.value) return
   const reauthToken = await ensureToken()
   if (!reauthToken) return
   approving.value = req.requestId
@@ -151,6 +206,7 @@ async function approve(req: ProvisionRequest) {
 }
 
 async function submit() {
+  if (!canWrite.value) return
   if (!form.value.name.trim() || !form.value.openId.trim()) {
     toast(t('admin.nameOpenIdRequired'))
     return
@@ -191,15 +247,20 @@ async function submit() {
 }
 
 function openRoleDialog(u: AdminUser) {
+  if (!canAdjustUser(u)) {
+    toast(adjustLockedReason(u) || t('admin.noWritePermission'))
+    return
+  }
   const selected = roles.value
     .filter((r) => roleIdOf(r) && (u.roleCodes || []).includes(r.code))
     .map((r) => roleIdOf(r))
   roleDialog.value = { user: u, roleIds: selected, saving: false }
 }
 
-function toggleDialogRole(roleId: string) {
+function toggleDialogRole(role: Role) {
   const dlg = roleDialog.value
-  if (!dlg) return
+  if (!dlg || roleOptionLocked(role)) return
+  const roleId = roleIdOf(role)
   const idx = dlg.roleIds.indexOf(roleId)
   if (idx >= 0) dlg.roleIds.splice(idx, 1)
   else dlg.roleIds.push(roleId)
@@ -245,101 +306,95 @@ async function submitRoles() {
 }
 
 onMounted(() => {
+  // 支持 ?tab=requests|manual|directory|roles 直达页签（无权限的页签会被忽略）
+  const wanted = String(route.query.tab || '') as Tab
+  if (wanted && tabs.value.some((x) => x.key === wanted)) activeTab.value = wanted
+  else activeTab.value = canWrite.value ? 'requests' : 'directory'
   void loadMeta()
-  void loadUsers()
-  void loadRequests()
+  if (canRead.value || canWrite.value) {
+    void loadUsers()
+    void loadRequests()
+  }
 })
 </script>
 
 <template>
-  <div class="grid" style="gap: 18px">
-    <div class="card card-pad">
-      <div class="card-title">{{ t('admin.title') }}</div>
-      <div class="empty-hint" style="margin-bottom: 14px; line-height: 1.7" v-html="t('admin.introHtml')"></div>
+  <div class="adm-page">
+    <div class="card adm-card">
+      <div class="adm-head">
+        <div>
+          <div class="adm-title">{{ isTenantScope ? t('console.teamUsers') : t('console.users') }}</div>
+          <div class="adm-sub" v-html="isTenantScope ? t('admin.tenantScopeNote') : t('admin.introHtml')"></div>
+        </div>
+      </div>
+    </div>
 
-      <!-- 二次验证：弹窗飞书授权一次性换取，高危操作自动携带 X-Reauth-Token -->
-      <div class="reauth-bar">
-        <span v-if="verified" class="tag tag-green">{{ t('admin.reauthValid', { time: remainingText }) }}</span>
-        <span v-else class="tag tag-gray">{{ t('admin.reauthNotDone') }}</span>
+    <div class="card adm-card">
+      <div class="adm-tabs">
         <button
+          v-for="tb in tabs"
+          :key="tb.key"
           type="button"
-          class="btn btn-sm"
-          :class="verified ? 'btn-ghost' : 'btn-primary'"
-          :disabled="verifying"
-          @click="onVerify"
+          class="adm-tab"
+          :class="{ active: viewTab === tb.key }"
+          @click="switchTab(tb.key)"
         >
-          {{ verifying ? t('reauth.waitingAuth') : verified ? t('admin.reverify') : t('admin.verifyBtn') }}
+          {{ tb.label }}
         </button>
-        <span class="empty-hint" style="flex: 1; min-width: 220px; line-height: 1.6">
-          {{ t('admin.reauthHint') }}
-        </span>
       </div>
 
-      <div style="display: flex; gap: 8px; border-bottom: 1px solid var(--border); margin-bottom: 16px">
-        <button
-          type="button"
-          class="btn btn-sm"
-          :class="activeTab === 'requests' ? 'btn-primary' : 'btn-ghost'"
-          @click="activeTab = 'requests'; loadRequests()"
-        >
-          {{ t('admin.tabRequests', { count: requests.length }) }}
-        </button>
-        <button
-          type="button"
-          class="btn btn-sm"
-          :class="activeTab === 'manual' ? 'btn-primary' : 'btn-ghost'"
-          @click="activeTab = 'manual'"
-        >
-          {{ t('admin.tabManual') }}
-        </button>
-        <button
-          type="button"
-          class="btn btn-sm"
-          :class="activeTab === 'directory' ? 'btn-primary' : 'btn-ghost'"
-          @click="activeTab = 'directory'; loadUsers()"
-        >
-          {{ t('admin.tabDirectory') }}
-        </button>
+      <!-- 二次验证条：高危操作自动携带 X-Reauth-Token -->
+      <AdminReauthBar v-if="showReauth" />
+      <div v-if="!canWrite && viewTab !== 'roles'" class="adm-banner" style="margin-bottom: 12px">
+        {{ t('admin.noWritePermission') }}
       </div>
 
       <!-- 待开通申请：扫码认领 + 一键批准 -->
-      <div v-if="activeTab === 'requests'">
-        <div class="flex-row" style="justify-content: flex-end; margin-bottom: 12px">
-          <button class="btn btn-ghost btn-sm" @click="loadRequests">{{ t('admin.refreshRequests') }}</button>
+      <div v-if="viewTab === 'requests'">
+        <div class="adm-toolbar">
+          <div class="adm-toolbar-spacer"></div>
+          <button type="button" class="btn btn-ghost btn-sm" @click="loadRequests">{{ t('admin.refreshRequests') }}</button>
         </div>
-        <table v-if="requests.length" style="width: 100%; border-collapse: collapse; font-size:calc(13px * var(--fs, 1))">
-          <thead>
-            <tr style="text-align: left; color: var(--text-3); border-bottom: 1px solid var(--border)">
-              <th style="padding: 8px 6px">{{ t('admin.thName') }}</th>
-              <th style="padding: 8px 6px">{{ t('admin.thOpenId') }}</th>
-              <th style="padding: 8px 6px">{{ t('admin.thEmail') }}</th>
-              <th style="padding: 8px 6px">{{ t('admin.thScanCount') }}</th>
-              <th style="padding: 8px 6px">{{ t('admin.thLastRequest') }}</th>
-              <th style="padding: 8px 6px">{{ t('admin.thActions') }}</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="r in requests" :key="r.requestId" style="border-bottom: 1px solid #f3f4f6">
-              <td style="padding: 9px 6px">{{ r.name || t('admin.nameMissing') }}</td>
-              <td style="padding: 9px 6px; font-family: monospace">{{ r.openIdMasked }}</td>
-              <td style="padding: 9px 6px">{{ r.emailMasked || '—' }}</td>
-              <td style="padding: 9px 6px">{{ r.requestCount }}</td>
-              <td style="padding: 9px 6px">{{ r.requestedAt }}</td>
-              <td style="padding: 9px 6px">
-                <button class="btn btn-primary btn-sm" :disabled="!!approving || verifying" @click="approve(r)">
-                  {{ approving === r.requestId ? t('admin.approving') : t('admin.approveBtn') }}
-                </button>
-              </td>
-            </tr>
-          </tbody>
-        </table>
-        <div v-else class="empty-hint" style="line-height: 1.7">
-          {{ t('admin.emptyRequests') }}
+        <div v-if="requests.length" class="adm-table-wrap">
+          <table style="width: 100%; border-collapse: collapse">
+            <thead>
+              <tr style="text-align: left; color: var(--text-3); border-bottom: 1px solid var(--border)">
+                <th>{{ t('admin.thName') }}</th>
+                <th>{{ t('admin.thOpenId') }}</th>
+                <th>{{ t('admin.thEmail') }}</th>
+                <th>{{ t('admin.thScanCount') }}</th>
+                <th>{{ t('admin.thLastRequest') }}</th>
+                <th>{{ t('admin.thActions') }}</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="r in requests" :key="r.requestId" style="border-bottom: 1px solid #f3f4f6">
+                <td>{{ r.name || t('admin.nameMissing') }}</td>
+                <td class="cell-mono">{{ r.openIdMasked }}</td>
+                <td>{{ r.emailMasked || '—' }}</td>
+                <td>{{ r.requestCount }}</td>
+                <td class="cell-nowrap">{{ r.requestedAt }}</td>
+                <td class="cell-nowrap">
+                  <button
+                    v-if="canWrite"
+                    type="button"
+                    class="btn btn-primary btn-sm"
+                    :disabled="!!approving"
+                    @click="approve(r)"
+                  >
+                    {{ approving === r.requestId ? t('admin.approving') : t('admin.approveBtn') }}
+                  </button>
+                  <span v-else class="adm-hint">—</span>
+                </td>
+              </tr>
+            </tbody>
+          </table>
         </div>
+        <div v-else class="adm-empty" style="line-height: 1.7">{{ t('admin.emptyRequests') }}</div>
       </div>
 
       <!-- 手工开通（兜底） -->
-      <div v-else-if="activeTab === 'manual'">
+      <div v-else-if="viewTab === 'manual' && canWrite">
         <div class="form-row">
           <div class="form-item">
             <label>{{ t('admin.thName') }} *</label>
@@ -370,23 +425,27 @@ onMounted(() => {
         <div class="form-row">
           <div class="form-item">
             <label>{{ t('admin.roleLabel') }}</label>
-            <div class="role-grid">
-              <label v-for="r in roles" :key="r.code" class="role-option">
+            <div class="adm-check-grid">
+              <label
+                v-for="r in roles"
+                :key="r.code"
+                class="adm-check"
+                :title="roleOptionLocked(r) && r.code === 'PLATFORM_ADMIN' ? t('admin.rolePlatformLocked') : ''"
+              >
                 <input
                   type="checkbox"
                   :checked="!!roleIdOf(r) && form.roleIds.includes(roleIdOf(r))"
-                  :disabled="!roleIdOf(r)"
-                  style="width: auto; height: auto"
+                  :disabled="roleOptionLocked(r)"
                   @change="toggleRole(roleIdOf(r))"
                 />
                 {{ r.name || r.code }}
               </label>
-              <span v-if="!roles.length" class="empty-hint">{{ t('admin.rolesNotLoaded') }}</span>
+              <span v-if="!roles.length" class="adm-hint">{{ t('admin.rolesNotLoaded') }}</span>
             </div>
           </div>
         </div>
-        <div style="display: flex; align-items: center; gap: 12px">
-          <button class="btn btn-primary" :disabled="submitting || verifying" @click="submit">
+        <div class="adm-actions">
+          <button type="button" class="btn btn-primary" :disabled="submitting" @click="submit">
             {{ submitting ? t('admin.submitting') : t('admin.submitBtn') }}
           </button>
           <span v-if="lastResult" class="tag tag-green">
@@ -396,64 +455,88 @@ onMounted(() => {
       </div>
 
       <!-- 本租户成员目录 -->
-      <div v-else>
-        <div class="flex-row" style="justify-content: space-between; align-items: center; margin-bottom: 12px">
-          <div class="card-title" style="margin: 0">{{ t('admin.tabDirectory') }}</div>
-          <button class="btn btn-ghost btn-sm" @click="loadUsers">{{ t('admin.refresh') }}</button>
+      <div v-else-if="viewTab === 'directory'">
+        <div class="adm-toolbar">
+          <div class="adm-toolbar-spacer"></div>
+          <button type="button" class="btn btn-ghost btn-sm" @click="loadUsers">{{ t('admin.refresh') }}</button>
         </div>
-        <table v-if="users.length" style="width: 100%; border-collapse: collapse; font-size:calc(13px * var(--fs, 1))">
-          <thead>
-            <tr style="text-align: left; color: var(--text-3); border-bottom: 1px solid var(--border)">
-              <th style="padding: 8px 6px">{{ t('admin.thName') }}</th>
-              <th style="padding: 8px 6px">userId</th>
-              <th style="padding: 8px 6px">{{ t('admin.thDept') }}</th>
-              <th style="padding: 8px 6px">{{ t('admin.thRoles') }}</th>
-              <th style="padding: 8px 6px">{{ t('admin.thStatus') }}</th>
-              <th style="padding: 8px 6px">{{ t('admin.thActions') }}</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="u in users" :key="u.userId" style="border-bottom: 1px solid #f3f4f6">
-              <td style="padding: 9px 6px">{{ u.name }}</td>
-              <td style="padding: 9px 6px; font-family: monospace">{{ u.userId }}</td>
-              <td style="padding: 9px 6px">{{ u.deptName || '—' }}</td>
-              <td style="padding: 9px 6px">
-                <span v-for="c in u.roleCodes" :key="c" class="tag tag-blue" style="margin-right: 4px">{{ c }}</span>
-              </td>
-              <td style="padding: 9px 6px">
-                <span class="tag" :class="u.status === 'ACTIVE' ? 'tag-green' : 'tag-gray'">{{ u.status }}</span>
-              </td>
-              <td style="padding: 9px 6px">
-                <button class="btn btn-ghost btn-sm" :disabled="verifying" @click="openRoleDialog(u)">{{ t('admin.adjustRole') }}</button>
-              </td>
-            </tr>
-          </tbody>
-        </table>
-        <div v-else class="empty-hint">{{ t('admin.emptyUsers') }}</div>
+        <div v-if="users.length" class="adm-table-wrap">
+          <table style="width: 100%; border-collapse: collapse">
+            <thead>
+              <tr style="text-align: left; color: var(--text-3); border-bottom: 1px solid var(--border)">
+                <th>{{ t('admin.thName') }}</th>
+                <th>userId</th>
+                <th>{{ t('admin.thEmailCol') }}</th>
+                <th>{{ t('admin.thDept') }}</th>
+                <th>{{ t('admin.thRoles') }}</th>
+                <th>{{ t('admin.thStatus') }}</th>
+                <th>{{ t('admin.thActions') }}</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="u in users" :key="u.userId" style="border-bottom: 1px solid #f3f4f6">
+                <td class="cell-nowrap">{{ u.name }}</td>
+                <td class="cell-mono">{{ u.userId }}</td>
+                <td>{{ u.email || '—' }}</td>
+                <td class="cell-nowrap">{{ u.deptName || '—' }}</td>
+                <td>
+                  <span v-for="c in u.roleCodes" :key="c" class="tag tag-blue" style="margin: 1px 4px 1px 0" :title="c">
+                    {{ roleLabel(c) }}
+                  </span>
+                </td>
+                <td class="cell-nowrap">
+                  <span class="tag" :class="u.status === 'ACTIVE' ? 'tag-green' : 'tag-gray'">{{ u.status }}</span>
+                </td>
+                <td class="cell-nowrap">
+                  <button
+                    type="button"
+                    class="btn btn-ghost btn-sm"
+                    :disabled="!canAdjustUser(u)"
+                    :title="adjustLockedReason(u)"
+                    @click="openRoleDialog(u)"
+                  >{{ t('admin.adjustRole') }}</button>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <div v-else class="adm-empty">{{ t('admin.emptyUsers') }}</div>
       </div>
+
+      <!-- 角色管理（仅平台管理后台 + admin:role:manage） -->
+      <AdminRolesPanel v-else-if="viewTab === 'roles'" />
     </div>
 
     <!-- 调整角色弹窗：PUT /api/admin/users/{userId}/roles（⚠二次验证 + 幂等 + sessionVersion 乐观锁） -->
     <div v-if="roleDialog" class="modal-mask" @click.self="roleDialog = null">
-      <div class="card card-pad modal-card">
-        <div class="card-title" style="margin-bottom: 6px">{{ t('admin.adjustRole') }} · {{ roleDialog.user.name }}</div>
-        <div class="empty-hint" style="margin-bottom: 14px; line-height: 1.7" v-html="t('admin.roleDialogHintHtml', { userId: roleDialog.user.userId, version: roleDialog.user.sessionVersion ?? '—' })"></div>
-        <div class="role-grid" style="margin-bottom: 18px">
-          <label v-for="r in roles" :key="r.code" class="role-option">
-            <input
-              type="checkbox"
-              :checked="!!roleIdOf(r) && roleDialog.roleIds.includes(roleIdOf(r))"
-              :disabled="!roleIdOf(r)"
-              style="width: auto; height: auto"
-              @change="toggleDialogRole(roleIdOf(r))"
-            />
-            {{ r.name || r.code }} <span class="empty-hint">{{ t('admin.roleCodeWrap', { code: r.code }) }}</span>
-          </label>
-          <span v-if="!roles.length" class="empty-hint">{{ t('admin.rolesNotLoaded') }}</span>
+      <div class="modal-card" role="dialog" aria-modal="true">
+        <div class="modal-head">
+          <div class="modal-title">{{ t('admin.adjustRole') }} · {{ roleDialog.user.name }}</div>
+          <button type="button" class="modal-close" :aria-label="t('common.close')" @click="roleDialog = null">×</button>
         </div>
-        <div style="display: flex; gap: 10px; justify-content: flex-end">
-          <button class="btn btn-ghost" :disabled="roleDialog.saving" @click="roleDialog = null">{{ t('common.cancel') }}</button>
-          <button class="btn btn-primary" :disabled="roleDialog.saving || verifying" @click="submitRoles">
+        <div class="modal-body">
+          <div class="adm-hint" style="line-height: 1.7" v-html="t('admin.roleDialogHintHtml', { userId: roleDialog.user.userId, version: roleDialog.user.sessionVersion ?? '—' })"></div>
+          <div class="adm-check-grid">
+            <label
+              v-for="r in roles"
+              :key="r.code"
+              class="adm-check"
+              :title="roleOptionLocked(r) && r.code === 'PLATFORM_ADMIN' ? t('admin.rolePlatformLocked') : ''"
+            >
+              <input
+                type="checkbox"
+                :checked="!!roleIdOf(r) && roleDialog.roleIds.includes(roleIdOf(r))"
+                :disabled="roleOptionLocked(r)"
+                @change="toggleDialogRole(r)"
+              />
+              {{ r.name || r.code }} <span class="adm-hint">{{ t('admin.roleCodeWrap', { code: r.code }) }}</span>
+            </label>
+            <span v-if="!roles.length" class="adm-hint">{{ t('admin.rolesNotLoaded') }}</span>
+          </div>
+        </div>
+        <div class="modal-foot">
+          <button type="button" class="btn btn-ghost" :disabled="roleDialog.saving" @click="roleDialog = null">{{ t('common.cancel') }}</button>
+          <button type="button" class="btn btn-primary" :disabled="roleDialog.saving" @click="submitRoles">
             {{ roleDialog.saving ? t('common.saving') : t('admin.saveRoles') }}
           </button>
         </div>
@@ -461,46 +544,3 @@ onMounted(() => {
     </div>
   </div>
 </template>
-
-<style scoped>
-.reauth-bar {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 10px;
-  padding: 10px 12px;
-  margin-bottom: 16px;
-  border: 1px dashed var(--border);
-  border-radius: 8px;
-  background: #fafafa;
-}
-.role-grid {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
-  padding-top: 6px;
-}
-.role-option {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  margin: 0;
-  font-size:calc(13px * var(--fs, 1));
-}
-.modal-mask {
-  position: fixed;
-  inset: 0;
-  background: rgba(15, 23, 42, 0.45);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  z-index: 2000;
-  padding: 20px;
-}
-.modal-card {
-  width: 520px;
-  max-width: 100%;
-  max-height: 85vh;
-  overflow: auto;
-}
-</style>

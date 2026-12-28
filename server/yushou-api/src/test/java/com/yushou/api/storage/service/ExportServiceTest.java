@@ -1,6 +1,7 @@
 package com.yushou.api.storage.service;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.yushou.api.audit.service.AuditService;
 import com.yushou.api.framework.auth.AuthContext;
 import com.yushou.api.framework.auth.PermissionProvider;
 import com.yushou.api.framework.auth.UserPrincipal;
@@ -52,6 +53,7 @@ class ExportServiceTest {
     private ObjectMapper objectMapper;
     @SuppressWarnings("unchecked")
     private ObjectProvider<PermissionProvider> permissionProvider;
+    private AuditService auditService;
     private ExportService service;
 
     @BeforeEach
@@ -65,8 +67,9 @@ class ExportServiceTest {
         properties = new StorageProperties();
         properties.setDownloadUrlTtlSeconds(600);
         objectMapper = new ObjectMapper();
+        auditService = mock(AuditService.class);
         service = new ExportServiceImpl(taskMapper, fileMapper, storage, processor, properties, objectMapper,
-                permissionProvider);
+                permissionProvider, auditService);
         login(Set.of("meeting:read", "task:read", "document:read", "work_item:read", "export:create", "audit:export"));
     }
 
@@ -177,6 +180,8 @@ class ExportServiceTest {
         assertThat(audit.status()).isEqualTo("PENDING");
         verify(taskMapper).insert(any(ExportTask.class));
         verify(processor).processAsync(anyLong(), isNull());
+        verify(auditService).record(any(), eq(TENANT), eq(USER), eq("AUDIT_EXPORT"), eq("audit_log"),
+                any(), any(), anyLong());
     }
 
     @Test
