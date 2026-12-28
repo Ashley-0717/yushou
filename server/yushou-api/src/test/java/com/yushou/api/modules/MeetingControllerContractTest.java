@@ -115,6 +115,16 @@ class MeetingControllerContractTest {
     }
 
     @Test
+    void createMeeting_isoTTimeAcceptedForCompatibility() throws Exception {
+        mockMvc.perform(post("/api/meetings")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"title\":\"评审\",\"startTime\":\"2026-12-30T06:00:00\",\"agenda\":\"\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.errorCode").value("00000"))
+                .andExpect(jsonPath("$.data.meetingId").value("1980000000000000001"));
+    }
+
+    @Test
     void listMeetings_pageSizeOver100ReturnsA0403() throws Exception {
         mockMvc.perform(get("/api/meetings").param("pageSize", "101"))
                 .andExpect(status().isBadRequest())
