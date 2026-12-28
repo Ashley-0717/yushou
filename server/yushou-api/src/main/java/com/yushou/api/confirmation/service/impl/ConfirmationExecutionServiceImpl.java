@@ -267,6 +267,8 @@ public class ConfirmationExecutionServiceImpl implements ConfirmationExecutionSe
         String roomId = stringValue(payload.get("roomId"));
         List<String> attendeeIds = stringList(payload.get("attendeeUserIds"));
         List<Integer> reminderMinutes = intList(payload.get("reminderMinutes"));
+        String priority = normalizeSchedulePriority(payload.get("priority"));
+        String description = truncate(stringValue(payload.get("description")), 1000);
 
         FeishuCalendarPort.CreatedEvent created = feishuCalendarPort.createEvent(
                 new FeishuCalendarPort.CreateEventCommand(title, start, end, attendeeIds, location, roomId,
@@ -280,7 +282,8 @@ public class ConfirmationExecutionServiceImpl implements ConfirmationExecutionSe
         Schedule existing = draftId == null ? null : scheduleMapper.selectBySourceDraftId(tenantId, draftId);
         long scheduleId;
         if (existing != null) {
-            scheduleMapper.markCreatedSynced(existing.getId(), tenantId, created.eventId(), now);
+            scheduleMapper.markCreatedSynced(existing.getId(), tenantId, created.eventId(),
+                    priority, description, now);
             scheduleId = existing.getId();
         } else {
             Schedule schedule = new Schedule();
@@ -289,6 +292,8 @@ public class ConfirmationExecutionServiceImpl implements ConfirmationExecutionSe
             schedule.setOrganizerId(organizerId);
             schedule.setOrganizerName(resolveUserName(tenantId, organizerId));
             schedule.setTitle(truncate(title, 100));
+            schedule.setPriority(priority);
+            schedule.setDescription(description);
             schedule.setStartTime(start);
             schedule.setEndTime(end);
             schedule.setLocation(truncate(location, 200));
@@ -360,6 +365,12 @@ public class ConfirmationExecutionServiceImpl implements ConfirmationExecutionSe
                 ? intList(payload.get("reminderMinutes")) : new ArrayList<>();
         String attendeesJson = payload.containsKey("attendees")
                 ? toJson(payload.get("attendees")) : buildAttendeesJson(tenantId, attendeeIds);
+        String priority = payload.containsKey("priority")
+                ? normalizeSchedulePriority(payload.get("priority"))
+                : normalizeSchedulePriority(schedule.getPriority());
+        String description = payload.containsKey("description")
+                ? truncate(stringValue(payload.get("description")), 1000)
+                : nullToEmpty(schedule.getDescription());
 
         FeishuCalendarPort.UpdatedEvent updated;
         try {
@@ -381,6 +392,8 @@ public class ConfirmationExecutionServiceImpl implements ConfirmationExecutionSe
         toSave.setId(scheduleId);
         toSave.setTenantId(tenantId);
         toSave.setTitle(truncate(title, 100));
+        toSave.setPriority(priority);
+        toSave.setDescription(description);
         toSave.setStartTime(start);
         toSave.setEndTime(end);
         toSave.setLocation(truncate(location, 200));
@@ -1032,6 +1045,15 @@ public class ConfirmationExecutionServiceImpl implements ConfirmationExecutionSe
         } catch (Exception e) {
             throw new IllegalStateException("json serialize failed", e);
         }
+    }
+
+    /** 日程优先级归一：仅接受 LOW/MEDIUM/HIGH/URGENT，缺省、空或非法值回落 MEDIUM。 */
+    private static String normalizeSchedulePriority(Object value) {
+        String raw = value == null ? "" : String.valueOf(value).trim().toUpperCase(Locale.ROOT);
+        if ("LOW".equals(raw) || "MEDIUM".equals(raw) || "HIGH".equals(raw) || "URGENT".equals(raw)) {
+            return raw;
+        }
+        return "MEDIUM";
     }
 
     private static String stringValue(Object value) {

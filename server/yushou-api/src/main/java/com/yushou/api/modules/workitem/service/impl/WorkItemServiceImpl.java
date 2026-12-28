@@ -149,6 +149,7 @@ public class WorkItemServiceImpl implements WorkItemService {
             throw BizException.of(ErrorCode.PARAM_INVALID, "priority must be LOW, MEDIUM, HIGH or URGENT");
         }
         Long ownerId = StringUtils.hasText(query.getOwnerId()) ? parseId(query.getOwnerId(), "ownerId") : null;
+        OffsetDateTime dueAfter = toUtc(query.getDueAfter());
         OffsetDateTime dueBefore = toUtc(query.getDueBefore());
         String keyword = likePattern(query.getKeyword());
 
@@ -161,7 +162,7 @@ public class WorkItemServiceImpl implements WorkItemService {
         int pageSize = query.resolvedPageSize();
 
         WorkItemListCondition condition = new WorkItemListCondition(tenantId, view, userId, deptId, statuses,
-                priority, ownerId, dueBefore, keyword, sortBy, sortOrder, 0, 0L);
+                priority, ownerId, dueAfter, dueBefore, keyword, sortBy, sortOrder, 0, 0L);
         long total = workItemMapper.countList(condition);
         if (total <= 0) {
             return PageResult.of(List.of(), 0, query);

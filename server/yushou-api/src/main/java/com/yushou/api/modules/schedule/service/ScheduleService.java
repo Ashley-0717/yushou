@@ -10,6 +10,7 @@ import com.yushou.api.modules.schedule.dto.UpdateScheduleDraftRequest;
 import com.yushou.api.modules.schedule.dto.UpdateScheduleRequest;
 import com.yushou.api.modules.schedule.vo.FreeBusyVO;
 import com.yushou.api.modules.schedule.vo.RoomAvailabilityVO;
+import com.yushou.api.modules.schedule.vo.ScheduleCalendarVO;
 import com.yushou.api.modules.schedule.vo.ScheduleDraftVO;
 import com.yushou.api.modules.schedule.vo.ScheduleVO;
 import com.yushou.common.api.PageResult;
@@ -45,4 +46,7 @@ public interface ScheduleService {
 
     /** 11.9 会议室可用性（V1.0 未接入数据源时 sourceStatus=UNAVAILABLE、rooms=[]） */
     RoomAvailabilityVO roomAvailability(RoomAvailabilityQuery query);
+
+    /** 11.10 日历聚合（周/月/年视图）：WEEK/MONTH 返回轻量日程与 dailyCounts，YEAR 仅返回 counts */
+    ScheduleCalendarVO calendar(String view, String anchorDate, String timeZone);
 }

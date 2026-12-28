@@ -4,6 +4,7 @@ import com.yushou.mapper.MeetingMapper;
 import com.yushou.mapper.ScheduleMapper;
 import com.yushou.mapper.WorkItemMapper;
 import com.yushou.mapper.condition.MeetingListCondition;
+import com.yushou.mapper.condition.ScheduleCalendarCondition;
 import com.yushou.mapper.condition.ScheduleListCondition;
 import com.yushou.mapper.condition.ScheduleOverlapQuery;
 import com.yushou.mapper.condition.WorkItemListCondition;
@@ -69,7 +70,7 @@ class MapperConditionSqlTest {
         configuration.addMapper(WorkItemMapper.class);
 
         WorkItemListCondition mine = new WorkItemListCondition(7L, "mine", 1001L, null,
-                List.of("TODO", "DOING"), "HIGH", 2002L, END, "%周报%",
+                List.of("TODO", "DOING"), "HIGH", 2002L, START, END, "%周报%",
                 "dueTime", "ASC", 20, 0L);
         BoundSql listSql = boundSql(configuration, WorkItemMapper.class, "selectWorkItemList", mine);
 
@@ -78,6 +79,7 @@ class MapperConditionSqlTest {
                 .containsPattern("w\\.status IN\\s+\\(\\s*\\?\\s*,\\s*\\?\\s*\\)")
                 .contains("w.priority = ?")
                 .contains("w.owner_id = ?")
+                .contains("w.due_time IS NOT NULL AND w.due_time >= ?")
                 .contains("w.due_time < ?")
                 .contains("ILIKE ? ESCAPE '!'")
                 .containsPattern("ORDER BY\\s+w\\.due_time\\s+ASC\\s+NULLS LAST")
@@ -86,7 +88,7 @@ class MapperConditionSqlTest {
 
         // dept 范围：走部门子查询，且没有 mine 的 owner_id 等值条件
         WorkItemListCondition dept = new WorkItemListCondition(7L, "dept", 1001L, 9001L,
-                null, null, null, null, null, "updatedAt", "DESC", 10, 0L);
+                null, null, null, null, null, null, "updatedAt", "DESC", 10, 0L);
         BoundSql deptSql = boundSql(configuration, WorkItemMapper.class, "countList", dept);
         assertThat(deptSql.getSql())
                 .contains("u.dept_id = ?")
@@ -125,6 +127,33 @@ class MapperConditionSqlTest {
                 .contains("a->>'userId' IN");
         // q.* 参数：tenantId / excludeScheduleId / startTime / endTime；userIds 走 foreach 展开
         assertThat(countQParameters(configuration, overlapSql, overlap)).isEqualTo(4);
+
+        // 11.10 日历聚合：仅按 start_time 区间 + 可见性过滤，不过滤 status（CANCELLED 也返回）
+        ScheduleCalendarCondition calendar = new ScheduleCalendarCondition(7L, 1001L, "1001", START, END, 500);
+        BoundSql startSql = boundSql(configuration, ScheduleMapper.class, "selectCalendarStartTimes", calendar);
+        assertThat(startSql.getSql())
+                .contains("s.tenant_id = ?")
+                .contains("s.start_time >= ?")
+                .contains("s.start_time < ?")
+                .contains("s.organizer_id = ?")
+                .contains("a->>'userId' = ?")
+                .doesNotContain("CANCELLED")
+                .doesNotContain("s.status =")
+                .doesNotContain("LIMIT");
+        assertAllConditionParametersResolve(configuration, startSql, calendar);
+
+        BoundSql itemsSql = boundSql(configuration, ScheduleMapper.class, "selectCalendarItems", calendar);
+        assertThat(itemsSql.getSql())
+                .contains("s.tenant_id = ?")
+                .contains("s.start_time >= ?")
+                .contains("s.start_time < ?")
+                .contains("s.organizer_id = ?")
+                .doesNotContain("s.status =")
+                .contains("priority")
+                .contains("description")
+                .contains("ORDER BY s.start_time ASC, s.id ASC")
+                .contains("LIMIT ?");
+        assertAllConditionParametersResolve(configuration, itemsSql, calendar);
     }
 
     private static BoundSql boundSql(Configuration configuration, Class<?> mapper, String method,

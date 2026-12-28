@@ -51,6 +51,7 @@ public interface WorkItemMapper extends BaseMapper<WorkItem> {
             </if>
             <if test="q.priority != null and q.priority != ''"> AND w.priority = #{q.priority}</if>
             <if test="q.ownerId != null"> AND w.owner_id = #{q.ownerId}</if>
+            <if test="q.dueAfter != null"> AND w.due_time IS NOT NULL AND w.due_time &gt;= #{q.dueAfter}</if>
             <if test="q.dueBefore != null"> AND w.due_time IS NOT NULL AND w.due_time &lt; #{q.dueBefore}</if>
             <if test="q.keyword != null and q.keyword != ''">
               AND (w.title ILIKE #{q.keyword} ESCAPE '!' OR w.description ILIKE #{q.keyword} ESCAPE '!')

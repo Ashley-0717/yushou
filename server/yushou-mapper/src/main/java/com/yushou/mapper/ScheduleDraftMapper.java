@@ -18,7 +18,7 @@ import org.apache.ibatis.annotations.Update;
 public interface ScheduleDraftMapper extends BaseMapper<ScheduleDraft> {
 
     String COLUMNS = """
-            id, tenant_id, user_id, source, raw_text, time_zone, title, start_time, end_time,
+            id, tenant_id, user_id, source, raw_text, time_zone, title, priority, description, start_time, end_time,
             location, room_id, room_name,
             attendees::text AS attendees, reminder_minutes::text AS reminder_minutes,
             conflicts::text AS conflicts, alternatives::text AS alternatives,
@@ -38,11 +38,12 @@ public interface ScheduleDraftMapper extends BaseMapper<ScheduleDraft> {
 
     @Insert("""
             INSERT INTO schedule_draft
-              (id, tenant_id, user_id, source, raw_text, time_zone, title, start_time, end_time,
+              (id, tenant_id, user_id, source, raw_text, time_zone, title, priority, description, start_time, end_time,
                location, room_id, room_name, attendees, reminder_minutes, conflicts, alternatives,
                missing_fields, status, version, created_at, updated_at)
             VALUES
               (#{id}, #{tenantId}, #{userId}, #{source}, #{rawText}, #{timeZone}, #{title},
+               #{priority}, #{description},
                #{startTime,jdbcType=TIMESTAMP}, #{endTime,jdbcType=TIMESTAMP},
                #{location}, #{roomId}, #{roomName},
                CAST(#{attendees} AS jsonb), CAST(#{reminderMinutes} AS jsonb),
@@ -61,6 +62,8 @@ public interface ScheduleDraftMapper extends BaseMapper<ScheduleDraft> {
                    raw_text = #{d.rawText},
                    time_zone = #{d.timeZone},
                    title = #{d.title},
+                   priority = #{d.priority},
+                   description = #{d.description},
                    start_time = #{d.startTime,jdbcType=TIMESTAMP},
                    end_time = #{d.endTime,jdbcType=TIMESTAMP},
                    location = #{d.location},

@@ -20,5 +20,7 @@ public record ConfirmationSummaryView(
         Map<String, Object> decision,
         Map<String, Object> executionResult,
         String createdAt,
-        String updatedAt) {
+        String updatedAt,
+        /** 业务关联 ID：依次取 payload 的 scheduleId → draftId → workItemId → fileId，无则 "" */
+        String relatedId) {
 }

@@ -1,6 +1,8 @@
 package com.yushou.api.modules.schedule.service.impl;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.yushou.api.auth.dto.PreferencesResponse;
+import com.yushou.api.auth.service.PreferenceService;
 import com.yushou.api.framework.auth.AuthContext;
 import com.yushou.api.framework.auth.UserPrincipal;
 import com.yushou.api.modules.common.port.AuditPort;
@@ -16,11 +18,13 @@ import com.yushou.api.modules.schedule.dto.ScheduleListQuery;
 import com.yushou.api.modules.schedule.dto.UpdateScheduleDraftRequest;
 import com.yushou.api.modules.schedule.dto.UpdateScheduleRequest;
 import com.yushou.api.modules.schedule.support.ScheduleTextParser;
+import com.yushou.api.modules.schedule.vo.CalendarScheduleItemVO;
 import com.yushou.api.modules.schedule.vo.FreeBusyUserVO;
 import com.yushou.api.modules.schedule.vo.FreeBusyVO;
 import com.yushou.api.modules.schedule.vo.RoomAvailabilityVO;
 import com.yushou.api.modules.schedule.vo.ScheduleAlternativeVO;
 import com.yushou.api.modules.schedule.vo.ScheduleAttendeeVO;
+import com.yushou.api.modules.schedule.vo.ScheduleCalendarVO;
 import com.yushou.api.modules.schedule.vo.ScheduleConflictVO;
 import com.yushou.api.modules.schedule.vo.ScheduleDraftAttendeeVO;
 import com.yushou.api.modules.schedule.vo.ScheduleDraftVO;
@@ -28,8 +32,10 @@ import com.yushou.api.modules.schedule.vo.ScheduleVO;
 import com.yushou.api.modules.support.ContractTestSupport;
 import com.yushou.common.api.PageResult;
 import com.yushou.common.exception.BizException;
+import com.yushou.mapper.MeetingMapper;
 import com.yushou.mapper.ScheduleDraftMapper;
 import com.yushou.mapper.ScheduleMapper;
+import com.yushou.mapper.condition.ScheduleCalendarCondition;
 import com.yushou.mapper.condition.ScheduleListCondition;
 import com.yushou.mapper.condition.ScheduleOverlapQuery;
 import com.yushou.model.entity.Schedule;
@@ -111,6 +117,8 @@ class ScheduleServiceImplTest {
     private AuditPort auditPort;
     private ScheduleTextParser textParser;
     private ObjectMapper objectMapper;
+    private MeetingMapper meetingMapper;
+    private PreferenceService preferenceService;
     private ScheduleServiceImpl service;
 
     @BeforeEach
@@ -123,8 +131,14 @@ class ScheduleServiceImplTest {
         auditPort = mock(AuditPort.class);
         textParser = mock(ScheduleTextParser.class);
         objectMapper = ContractTestSupport.objectMapper();
+        meetingMapper = mock(MeetingMapper.class);
+        preferenceService = mock(PreferenceService.class);
         service = spy(new ScheduleServiceImpl(scheduleMapper, draftMapper, feishuCalendarPort,
-                userDirectoryPort, confirmationPort, auditPort, textParser, objectMapper));
+                userDirectoryPort, confirmationPort, auditPort, textParser, objectMapper,
+                meetingMapper, preferenceService));
+        when(preferenceService.get()).thenReturn(new PreferencesResponse("zh-CN", "Asia/Shanghai",
+                new PreferencesResponse.NotificationChannels(true, false, false),
+                new PreferencesResponse.QuietHours(false, "22:00", "08:00"), Map.of()));
         doReturn(NOW).when(service).currentTime();
         AuthContext.set(new UserPrincipal(USER, TENANT, "d-1", "张三", "zhangsan@example.com",
                 Set.of("EMPLOYEE"), Set.of("schedule:read", "schedule:manage"), 1));
@@ -788,7 +802,7 @@ class ScheduleServiceImplTest {
         assertThat(command.summary()).contains("产品评审").contains("1 位参会人");
         assertThat(command.riskLevel()).isEqualTo(ConfirmationRiskLevel.MEDIUM);
         assertThat(command.editableFields()).containsExactlyInAnyOrder(
-                "title", "startTime", "endTime", "location", "reminderMinutes");
+                "title", "startTime", "endTime", "location", "reminderMinutes", "priority", "description");
         assertThat(command.editableFields()).doesNotContain("attendeeUserIds");
         assertThat(command.expiresAt()).isEqualTo(NOW.plusHours(24));
         assertThat(command.taskId()).isNull();
@@ -1225,7 +1239,7 @@ class ScheduleServiceImplTest {
         assertThat(command.summary()).contains("改期评审").doesNotContain("冲突");
         assertThat(command.riskLevel()).isEqualTo(ConfirmationRiskLevel.MEDIUM);
         assertThat(command.editableFields()).containsExactlyInAnyOrder(
-                "title", "startTime", "endTime", "location", "reminderMinutes");
+                "title", "startTime", "endTime", "location", "reminderMinutes", "priority", "description");
         assertThat(command.editableFields()).doesNotContain("attendeeUserIds");
 
         Map<String, Object> payload = command.payload();
@@ -1625,6 +1639,384 @@ class ScheduleServiceImplTest {
         ArgumentCaptor<AuditPort.AuditEvent> auditCaptor = ArgumentCaptor.forClass(AuditPort.AuditEvent.class);
         verify(auditPort).record(auditCaptor.capture());
         assertThat(auditCaptor.getValue().detail()).contains("attendees=1/1,unmatched=0,ambiguous=0");
+    }
+
+    // =====================================================================
+    // 需求二 B2-1/B2-2：日程优先级 priority 与描述 description 全链路
+    // =====================================================================
+
+    @Test
+    void createDraft_defaultsPriorityMediumAndEmptyDescription() {
+        CreateScheduleDraftRequest request = structuredRequest();
+
+        ScheduleDraftVO vo = service.createDraft(request);
+
+        assertThat(vo.getPriority()).isEqualTo("MEDIUM");
+        assertThat(vo.getDescription()).isEmpty();
+        ArgumentCaptor<ScheduleDraft> captor = ArgumentCaptor.forClass(ScheduleDraft.class);
+        verify(draftMapper).insertDraft(captor.capture());
+        assertThat(captor.getValue().getPriority()).isEqualTo("MEDIUM");
+        assertThat(captor.getValue().getDescription()).isEmpty();
+    }
+
+    @Test
+    void createDraft_invalidPriorityReturnsA0402() {
+        CreateScheduleDraftRequest request = structuredRequest();
+        request.setPriority("HIGHEST");
+
+        assertBiz(() -> service.createDraft(request), "A0402");
+        verify(draftMapper, never()).insertDraft(any());
+    }
+
+    @Test
+    void createDraft_validPriorityPersistedAndDescriptionTruncatedTo1000() {
+        CreateScheduleDraftRequest request = structuredRequest();
+        request.setPriority("HIGH");
+        request.setDescription("x".repeat(1200));
+
+        ScheduleDraftVO vo = service.createDraft(request);
+
+        assertThat(vo.getPriority()).isEqualTo("HIGH");
+        assertThat(vo.getDescription()).hasSize(1000);
+        ArgumentCaptor<ScheduleDraft> captor = ArgumentCaptor.forClass(ScheduleDraft.class);
+        verify(draftMapper).insertDraft(captor.capture());
+        assertThat(captor.getValue().getPriority()).isEqualTo("HIGH");
+        assertThat(captor.getValue().getDescription()).hasSize(1000);
+    }
+
+    @Test
+    void updateDraft_updatesPriorityAndDescriptionPresence() {
+        ScheduleDraft draft = draft();
+        draft.setPriority("LOW");
+        draft.setDescription("旧描述");
+        when(draftMapper.selectActive(TENANT_ID, 5001L)).thenReturn(draft);
+        UpdateScheduleDraftRequest request = new UpdateScheduleDraftRequest();
+        request.setVersion(0);
+        request.setPriority("URGENT");
+        request.setDescription("新描述");
+
+        ScheduleDraftVO vo = service.updateDraft("5001", request);
+
+        assertThat(vo.getPriority()).isEqualTo("URGENT");
+        assertThat(vo.getDescription()).isEqualTo("新描述");
+        ArgumentCaptor<ScheduleDraft> captor = ArgumentCaptor.forClass(ScheduleDraft.class);
+        verify(draftMapper).updateWithVersion(captor.capture(), eq(0));
+        assertThat(captor.getValue().getPriority()).isEqualTo("URGENT");
+        assertThat(captor.getValue().getDescription()).isEqualTo("新描述");
+    }
+
+    @Test
+    void updateDraft_priorityNotProvidedKeepsExistingValue() {
+        ScheduleDraft draft = draft();
+        draft.setPriority("HIGH");
+        draft.setDescription("原描述");
+        when(draftMapper.selectActive(TENANT_ID, 5001L)).thenReturn(draft);
+        UpdateScheduleDraftRequest request = new UpdateScheduleDraftRequest();
+        request.setVersion(0);
+        request.setDescription("只改描述");
+
+        ScheduleDraftVO vo = service.updateDraft("5001", request);
+
+        assertThat(vo.getPriority()).isEqualTo("HIGH");
+        assertThat(vo.getDescription()).isEqualTo("只改描述");
+    }
+
+    @Test
+    void updateDraft_invalidPriorityReturnsA0402() {
+        when(draftMapper.selectActive(TENANT_ID, 5001L)).thenReturn(draft());
+        UpdateScheduleDraftRequest request = new UpdateScheduleDraftRequest();
+        request.setVersion(0);
+        request.setPriority("CRITICAL");
+
+        assertBiz(() -> service.updateDraft("5001", request), "A0402");
+        verify(draftMapper, never()).updateWithVersion(any(), anyInt());
+    }
+
+    @Test
+    void submitCreate_payloadIncludesPriorityAndDescription() {
+        ScheduleDraft draft = draft();
+        draft.setPriority("HIGH");
+        draft.setDescription("携带评审材料");
+        when(draftMapper.selectActive(TENANT_ID, 5001L)).thenReturn(draft);
+        CreateScheduleRequest request = new CreateScheduleRequest();
+        request.setDraftId("5001");
+
+        service.submitCreate(request);
+
+        ArgumentCaptor<ConfirmationPort.CreateConfirmationCommand> captor =
+                ArgumentCaptor.forClass(ConfirmationPort.CreateConfirmationCommand.class);
+        verify(confirmationPort).create(captor.capture());
+        assertThat(captor.getValue().payload())
+                .containsEntry("priority", "HIGH")
+                .containsEntry("description", "携带评审材料");
+        assertThat(captor.getValue().editableFields()).contains("priority", "description");
+    }
+
+    @Test
+    void update_payloadIncludesPriorityAndDescriptionAndRejectsInvalidPriority() {
+        Schedule schedule = schedule();
+        schedule.setPriority("MEDIUM");
+        schedule.setDescription("原描述");
+        when(scheduleMapper.selectByIdAndTenant(7001L, TENANT_ID)).thenReturn(schedule);
+        UpdateScheduleRequest request = new UpdateScheduleRequest();
+        request.setVersion(1);
+        request.setPriority("URGENT");
+        request.setDescription("新增议程说明");
+
+        service.update("7001", request);
+
+        ArgumentCaptor<ConfirmationPort.CreateConfirmationCommand> captor =
+                ArgumentCaptor.forClass(ConfirmationPort.CreateConfirmationCommand.class);
+        verify(confirmationPort).create(captor.capture());
+        assertThat(captor.getValue().payload())
+                .containsEntry("priority", "URGENT")
+                .containsEntry("description", "新增议程说明");
+        assertThat(captor.getValue().editableFields()).contains("priority", "description");
+
+        UpdateScheduleRequest invalid = new UpdateScheduleRequest();
+        invalid.setVersion(1);
+        invalid.setPriority("BAD");
+        assertBiz(() -> service.update("7001", invalid), "A0402");
+    }
+
+    // =====================================================================
+    // 需求二 B2-3：详情返回 relatedMeetingId
+    // =====================================================================
+
+    @Test
+    void detail_returnsRelatedMeetingIdAndPriorityDescription() {
+        Schedule schedule = schedule();
+        schedule.setPriority("HIGH");
+        schedule.setDescription("季度评审");
+        when(scheduleMapper.selectByIdAndTenant(7001L, TENANT_ID)).thenReturn(schedule);
+        when(meetingMapper.selectLatestIdByRelatedScheduleId(TENANT_ID, 7001L)).thenReturn(6601L);
+
+        ScheduleVO vo = service.detail("7001");
+
+        assertThat(vo.getRelatedMeetingId()).isEqualTo("6601");
+        assertThat(vo.getPriority()).isEqualTo("HIGH");
+        assertThat(vo.getDescription()).isEqualTo("季度评审");
+    }
+
+    @Test
+    void detail_withoutRelatedMeetingReturnsEmptyString() {
+        when(scheduleMapper.selectByIdAndTenant(7001L, TENANT_ID)).thenReturn(schedule());
+        when(meetingMapper.selectLatestIdByRelatedScheduleId(TENANT_ID, 7001L)).thenReturn(null);
+
+        ScheduleVO vo = service.detail("7001");
+
+        assertThat(vo.getRelatedMeetingId()).isEmpty();
+        assertThat(vo.getPriority()).isEqualTo("MEDIUM");
+        assertThat(vo.getDescription()).isEmpty();
+    }
+
+    // =====================================================================
+    // 需求三 B3-1：GET /api/schedules/calendar 周/月/年聚合
+    // =====================================================================
+
+    @Test
+    void calendar_defaultWeekCrossYearUsesPreferenceTimeZone() {
+        List<OffsetDateTime> startTimes = List.of();
+        when(scheduleMapper.selectCalendarStartTimes(any())).thenReturn(startTimes);
+
+        ScheduleCalendarVO vo = service.calendar(null, "2026-12-31", null);
+
+        assertThat(vo.getView()).isEqualTo("WEEK");
+        assertThat(vo.getTimeZone()).isEqualTo("Asia/Shanghai");
+        assertThat(vo.getAnchorDate()).isEqualTo("2026-12-31");
+        // 本地 2026-12-28 00:00 ~ 2027-01-04 00:00（Asia/Shanghai）= GMT 2026-12-27 16:00 ~ 2027-01-03 16:00
+        assertThat(vo.getRangeStart()).isEqualTo("2026-12-27 16:00:00");
+        assertThat(vo.getRangeEnd()).isEqualTo("2027-01-03 16:00:00");
+        assertThat(vo.getTotal()).isZero();
+        assertThat(vo.getTruncated()).isFalse();
+        assertThat(vo.getMonthlyCounts()).isEmpty();
+        assertThat(vo.getDailyCounts()).isEmpty();
+        assertThat(vo.getItems()).isEmpty();
+
+        ArgumentCaptor<ScheduleCalendarCondition> captor = ArgumentCaptor.forClass(ScheduleCalendarCondition.class);
+        verify(scheduleMapper).selectCalendarStartTimes(captor.capture());
+        ScheduleCalendarCondition condition = captor.getValue();
+        assertThat(condition.tenantId()).isEqualTo(TENANT_ID);
+        assertThat(condition.userId()).isEqualTo(USER_ID);
+        assertThat(condition.userIdText()).isEqualTo(USER);
+        assertThat(condition.rangeStart()).isEqualTo(OffsetDateTime.of(2026, 12, 27, 16, 0, 0, 0, ZoneOffset.UTC));
+        assertThat(condition.rangeEnd()).isEqualTo(OffsetDateTime.of(2027, 1, 3, 16, 0, 0, 0, ZoneOffset.UTC));
+        verify(scheduleMapper, never()).selectCalendarItems(any());
+    }
+
+    @Test
+    void calendar_defaultsAnchorTodayInUserTimeZone() {
+        when(preferenceService.get()).thenReturn(new PreferencesResponse("zh-CN", "America/Los_Angeles",
+                new PreferencesResponse.NotificationChannels(true, false, false),
+                new PreferencesResponse.QuietHours(false, "22:00", "08:00"), Map.of()));
+        when(scheduleMapper.selectCalendarStartTimes(any())).thenReturn(List.of());
+
+        ScheduleCalendarVO vo = service.calendar(null, null, null);
+
+        // NOW = 2026-12-25 06:00 UTC，洛杉矶（PST, UTC-8）仍是 2026-12-24
+        assertThat(vo.getTimeZone()).isEqualTo("America/Los_Angeles");
+        assertThat(vo.getAnchorDate()).isEqualTo("2026-12-24");
+        assertThat(vo.getRangeStart()).isEqualTo("2026-12-21 08:00:00");
+        assertThat(vo.getRangeEnd()).isEqualTo("2026-12-28 08:00:00");
+    }
+
+    @Test
+    void calendar_explicitTimeZoneOverridesPreference() {
+        when(scheduleMapper.selectCalendarStartTimes(any())).thenReturn(List.of());
+
+        ScheduleCalendarVO vo = service.calendar("WEEK", "2026-12-31", "UTC");
+
+        assertThat(vo.getTimeZone()).isEqualTo("UTC");
+        assertThat(vo.getRangeStart()).isEqualTo("2026-12-28 00:00:00");
+        assertThat(vo.getRangeEnd()).isEqualTo("2027-01-04 00:00:00");
+    }
+
+    @Test
+    void calendar_monthReturnsFullWeekGridIncludingMax42Days() {
+        when(scheduleMapper.selectCalendarStartTimes(any())).thenReturn(List.of());
+
+        ScheduleCalendarVO dec = service.calendar("MONTH", "2026-12-28", "Asia/Shanghai");
+        assertThat(dec.getView()).isEqualTo("MONTH");
+        assertThat(dec.getAnchorDate()).isEqualTo("2026-12-28");
+        // 本地 2026-11-30（周一）~ 2027-01-04（周一）
+        assertThat(dec.getRangeStart()).isEqualTo("2026-11-29 16:00:00");
+        assertThat(dec.getRangeEnd()).isEqualTo("2027-01-03 16:00:00");
+
+        // 2026-08：8/1 周六所在周周一为 7/27，8/31 周一所在周周日为 9/6，共 42 天
+        ScheduleCalendarVO aug = service.calendar("MONTH", "2026-08-15", "Asia/Shanghai");
+        assertThat(aug.getRangeStart()).isEqualTo("2026-07-26 16:00:00");
+        assertThat(aug.getRangeEnd()).isEqualTo("2026-09-06 16:00:00");
+    }
+
+    @Test
+    void calendar_yearReturnsTwelveMonthlyCountsAndEmptyItems() {
+        List<OffsetDateTime> startTimes = List.of(
+                OffsetDateTime.of(2026, 1, 5, 2, 0, 0, 0, ZoneOffset.UTC),   // 本地 2026-01-05 10:00
+                OffsetDateTime.of(2026, 1, 31, 17, 0, 0, 0, ZoneOffset.UTC), // 本地 2026-02-01 01:00（跨月）
+                OffsetDateTime.of(2026, 12, 27, 17, 0, 0, 0, ZoneOffset.UTC) // 本地 2026-12-28 01:00
+        );
+        when(scheduleMapper.selectCalendarStartTimes(any())).thenReturn(startTimes);
+
+        ScheduleCalendarVO vo = service.calendar("YEAR", "2026-12-28", "Asia/Shanghai");
+
+        assertThat(vo.getView()).isEqualTo("YEAR");
+        assertThat(vo.getRangeStart()).isEqualTo("2025-12-31 16:00:00");
+        assertThat(vo.getRangeEnd()).isEqualTo("2026-12-31 16:00:00");
+        assertThat(vo.getTotal()).isEqualTo(3);
+        assertThat(vo.getTruncated()).isFalse();
+        assertThat(vo.getItems()).isEmpty();
+        assertThat(vo.getMonthlyCounts()).hasSize(12);
+        assertThat(vo.getMonthlyCounts().keySet())
+                .containsExactly("01", "02", "03", "04", "05", "06", "07", "08", "09", "10", "11", "12");
+        assertThat(vo.getMonthlyCounts())
+                .containsEntry("01", 1).containsEntry("02", 1).containsEntry("12", 1)
+                .containsEntry("03", 0).containsEntry("11", 0);
+        assertThat(vo.getDailyCounts())
+                .containsOnlyKeys("2026-01-05", "2026-02-01", "2026-12-28")
+                .containsEntry("2026-01-05", 1)
+                .containsEntry("2026-02-01", 1)
+                .containsEntry("2026-12-28", 1);
+        verify(scheduleMapper, never()).selectCalendarItems(any());
+    }
+
+    @Test
+    void calendar_weekItemsMappedAndCancelledIncludedInItemsAndDailyCounts() {
+        OffsetDateTime activeStart = OffsetDateTime.of(2026, 12, 30, 6, 0, 0, 0, ZoneOffset.UTC);
+        OffsetDateTime cancelledStart = OffsetDateTime.of(2026, 12, 30, 8, 0, 0, 0, ZoneOffset.UTC);
+        when(scheduleMapper.selectCalendarStartTimes(any())).thenReturn(List.of(activeStart, cancelledStart));
+
+        Schedule active = schedule();
+        active.setPriority("HIGH");
+        active.setLocation("会议室 A");
+        active.setAttendees(SCHEDULE_ATTENDEES_JSON);
+
+        Schedule cancelled = schedule();
+        cancelled.setId(7002L);
+        cancelled.setTitle("已取消评审");
+        cancelled.setStartTime(cancelledStart);
+        cancelled.setEndTime(cancelledStart.plusHours(1));
+        cancelled.setPriority("URGENT");
+        cancelled.setStatus("CANCELLED");
+        cancelled.setSource("FEISHU");
+        cancelled.setSyncStatus("SYNC_FAILED");
+        cancelled.setAttendees("[]");
+        when(scheduleMapper.selectCalendarItems(any())).thenReturn(List.of(active, cancelled));
+
+        ScheduleCalendarVO vo = service.calendar("WEEK", "2026-12-28", "Asia/Shanghai");
+
+        assertThat(vo.getTotal()).isEqualTo(2);
+        assertThat(vo.getTruncated()).isFalse();
+        // 两条日程均在本地 2026-12-30 14:00/16:00，CANCELLED 同时计入 items 与 dailyCounts
+        assertThat(vo.getDailyCounts()).containsOnlyKeys("2026-12-30").containsEntry("2026-12-30", 2);
+        assertThat(vo.getItems()).hasSize(2);
+
+        CalendarScheduleItemVO first = vo.getItems().get(0);
+        assertThat(first.getScheduleId()).isEqualTo("7001");
+        assertThat(first.getTitle()).isEqualTo("产品评审");
+        assertThat(first.getStartTime()).isEqualTo("2026-12-30 06:00:00");
+        assertThat(first.getEndTime()).isEqualTo("2026-12-30 07:00:00");
+        assertThat(first.getPriority()).isEqualTo("HIGH");
+        assertThat(first.getStatus()).isEqualTo("ACTIVE");
+        assertThat(first.getOrganizerName()).isEqualTo("张三");
+        assertThat(first.getLocation()).isEqualTo("会议室 A");
+        assertThat(first.getRoomName()).isEmpty();
+        assertThat(first.getSource()).isEqualTo("PLATFORM");
+        assertThat(first.getSyncStatus()).isEqualTo("SYNCED");
+        assertThat(first.getAttendeeCount()).isEqualTo(1);
+
+        CalendarScheduleItemVO second = vo.getItems().get(1);
+        assertThat(second.getScheduleId()).isEqualTo("7002");
+        assertThat(second.getTitle()).isEqualTo("已取消评审");
+        assertThat(second.getPriority()).isEqualTo("URGENT");
+        assertThat(second.getStatus()).isEqualTo("CANCELLED");
+        assertThat(second.getSource()).isEqualTo("FEISHU");
+        assertThat(second.getSyncStatus()).isEqualTo("SYNC_FAILED");
+        assertThat(second.getAttendeeCount()).isZero();
+
+        ArgumentCaptor<ScheduleCalendarCondition> captor = ArgumentCaptor.forClass(ScheduleCalendarCondition.class);
+        verify(scheduleMapper).selectCalendarItems(captor.capture());
+        assertThat(captor.getValue().limit()).isEqualTo(500);
+        assertThat(captor.getValue().tenantId()).isEqualTo(TENANT_ID);
+        assertThat(captor.getValue().userId()).isEqualTo(USER_ID);
+    }
+
+    @Test
+    void calendar_truncatesItemsAt500WithRealTotal() {
+        List<OffsetDateTime> startTimes = new ArrayList<>();
+        OffsetDateTime base = OffsetDateTime.of(2026, 12, 30, 1, 0, 0, 0, ZoneOffset.UTC);
+        for (int i = 0; i < 502; i++) {
+            startTimes.add(base.plusMinutes(i));
+        }
+        when(scheduleMapper.selectCalendarStartTimes(any())).thenReturn(startTimes);
+        List<Schedule> rows = new ArrayList<>();
+        for (int i = 0; i < 500; i++) {
+            Schedule row = schedule();
+            row.setId(8000L + i);
+            row.setStartTime(base.plusMinutes(i));
+            row.setEndTime(base.plusMinutes(i + 1));
+            rows.add(row);
+        }
+        when(scheduleMapper.selectCalendarItems(any())).thenReturn(rows);
+
+        ScheduleCalendarVO vo = service.calendar("WEEK", "2026-12-28", "Asia/Shanghai");
+
+        assertThat(vo.getTotal()).isEqualTo(502);
+        assertThat(vo.getTruncated()).isTrue();
+        assertThat(vo.getItems()).hasSize(500);
+        ArgumentCaptor<ScheduleCalendarCondition> captor = ArgumentCaptor.forClass(ScheduleCalendarCondition.class);
+        verify(scheduleMapper).selectCalendarItems(captor.capture());
+        assertThat(captor.getValue().limit()).isEqualTo(500);
+    }
+
+    @Test
+    void calendar_invalidParametersReturnA0402() {
+        assertBiz(() -> service.calendar("DAY", "2026-12-28", "Asia/Shanghai"), "A0402");
+        assertBiz(() -> service.calendar("WEEK", "2026/12/28", "Asia/Shanghai"), "A0402");
+        assertBiz(() -> service.calendar("WEEK", "2026-13-01", "Asia/Shanghai"), "A0402");
+        assertBiz(() -> service.calendar("WEEK", "2026-12-28", "Mars/Olympus"), "A0402");
+        assertBiz(() -> service.calendar("WEEK", "2026-12-28", "A".repeat(65)), "A0402");
+        verify(scheduleMapper, never()).selectCalendarStartTimes(any());
+        verify(scheduleMapper, never()).selectCalendarItems(any());
     }
 
 }

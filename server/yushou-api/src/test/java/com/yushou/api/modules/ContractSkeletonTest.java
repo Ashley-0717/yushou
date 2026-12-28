@@ -21,7 +21,7 @@ import java.util.Set;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * Step 1 契约骨架守卫：31 个路由与文档逐一对齐；写接口必带 @Idempotent 与 manage 权限；
+ * Step 1 契约骨架守卫：32 个路由与文档逐一对齐；写接口必带 @Idempotent 与 manage 权限；
  * 读接口只有 read 权限；8 个异步/确认接口标注 202。
  *
  * <p>Step 3 会议纪要、Step 4 日程管理、Step 5 任务协同均已落地为真实实现（不再有 B0201 占位方法），
@@ -47,6 +47,7 @@ class ContractSkeletonTest {
             "PUT /api/schedule_drafts/{draftId}",
             "POST /api/schedules",
             "GET /api/schedules",
+            "GET /api/schedules/calendar",
             "GET /api/schedules/{scheduleId}",
             "PUT /api/schedules/{scheduleId}",
             "DELETE /api/schedules/{scheduleId}",
@@ -77,7 +78,7 @@ class ContractSkeletonTest {
             "POST /api/work_item_syncs");
 
     @Test
-    void all31RoutesMatchDesignDocWithPermissionAndIdempotencyRules() {
+    void all32RoutesMatchDesignDocWithPermissionAndIdempotencyRules() {
         Map<Class<?>, String> readPermissions = new LinkedHashMap<>();
         readPermissions.put(MeetingController.class, "meeting:read");
         readPermissions.put(ScheduleController.class, "schedule:read");
@@ -127,7 +128,7 @@ class ContractSkeletonTest {
             }
         }
 
-        assertThat(all).hasSize(31);
+        assertThat(all).hasSize(32);
         Set<String> expected = new LinkedHashSet<>();
         expected.addAll(MEETING_ENDPOINTS);
         expected.addAll(SCHEDULE_ENDPOINTS);

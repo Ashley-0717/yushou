@@ -2,6 +2,7 @@ package com.yushou.api.modules.schedule.service.impl;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.yushou.api.auth.service.PreferenceService;
 import com.yushou.api.framework.auth.AuthContext;
 import com.yushou.api.framework.auth.UserPrincipal;
 import com.yushou.api.modules.common.port.AuditPort;
@@ -20,12 +21,14 @@ import com.yushou.api.modules.schedule.dto.UpdateScheduleRequest;
 import com.yushou.api.modules.schedule.service.ScheduleService;
 import com.yushou.api.modules.schedule.support.ScheduleTextParser;
 import com.yushou.api.modules.schedule.vo.BusySlotVO;
+import com.yushou.api.modules.schedule.vo.CalendarScheduleItemVO;
 import com.yushou.api.modules.schedule.vo.FreeBusyUserVO;
 import com.yushou.api.modules.schedule.vo.FreeBusyVO;
 import com.yushou.api.modules.schedule.vo.MeetingRoomVO;
 import com.yushou.api.modules.schedule.vo.RoomAvailabilityVO;
 import com.yushou.api.modules.schedule.vo.ScheduleAlternativeVO;
 import com.yushou.api.modules.schedule.vo.ScheduleAttendeeVO;
+import com.yushou.api.modules.schedule.vo.ScheduleCalendarVO;
 import com.yushou.api.modules.schedule.vo.ScheduleConflictVO;
 import com.yushou.api.modules.schedule.vo.ScheduleDraftAttendeeVO;
 import com.yushou.api.modules.schedule.vo.ScheduleDraftVO;
@@ -36,8 +39,10 @@ import com.yushou.common.api.ErrorCode;
 import com.yushou.common.api.PageQuery;
 import com.yushou.common.api.PageResult;
 import com.yushou.common.exception.BizException;
+import com.yushou.mapper.MeetingMapper;
 import com.yushou.mapper.ScheduleDraftMapper;
 import com.yushou.mapper.ScheduleMapper;
+import com.yushou.mapper.condition.ScheduleCalendarCondition;
 import com.yushou.mapper.condition.ScheduleListCondition;
 import com.yushou.mapper.condition.ScheduleOverlapQuery;
 import com.yushou.model.entity.Schedule;
@@ -51,6 +56,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
 import java.time.DateTimeException;
+import java.time.DayOfWeek;
 import java.time.Duration;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -58,6 +64,9 @@ import java.time.LocalTime;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeParseException;
+import java.time.temporal.TemporalAdjusters;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -65,8 +74,10 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
@@ -94,15 +105,21 @@ public class ScheduleServiceImpl implements ScheduleService {
     private static final Set<String> SCHEDULE_SORT_FIELDS = PageQuery.allow("startTime");
     /** 11.3 确认单允许用户在确认阶段修改的字段（attendeeUserIds 变更须改草稿重检，不可在确认单改） */
     private static final Set<String> CALENDAR_CREATE_EDITABLE_FIELDS =
-            Set.of("title", "startTime", "endTime", "location", "reminderMinutes");
+            Set.of("title", "startTime", "endTime", "location", "reminderMinutes", "priority", "description");
     /** 11.6 确认单允许用户在确认阶段修改的字段（不含 attendeeUserIds） */
     private static final Set<String> CALENDAR_UPDATE_EDITABLE_FIELDS =
-            Set.of("title", "startTime", "endTime", "location", "reminderMinutes");
+            Set.of("title", "startTime", "endTime", "location", "reminderMinutes", "priority", "description");
     /** 11.7 取消确认单无确认阶段可改字段 */
     private static final Set<String> CALENDAR_DELETE_EDITABLE_FIELDS = Set.of();
 
     private static final String DEFAULT_TIME_ZONE = "Asia/Shanghai";
     private static final ZoneId DEFAULT_ZONE = ZoneId.of(DEFAULT_TIME_ZONE);
+    private static final Set<String> PRIORITIES = Set.of("LOW", "MEDIUM", "HIGH", "URGENT");
+    private static final String DEFAULT_PRIORITY = "MEDIUM";
+    private static final int MAX_DESCRIPTION_LENGTH = 1000;
+    /** 11.10 日历聚合 items 安全上限，超出截断并置 truncated=true */
+    private static final int MAX_CALENDAR_ITEMS = 500;
+    private static final DateTimeFormatter ANCHOR_DATE_FORMAT = DateTimeFormatter.ofPattern("yyyy-MM-dd");
     private static final int DEFAULT_DURATION_MINUTES = 60;
     private static final int MAX_DRAFT_ATTENDEES = 50;
     private static final int MAX_FREE_BUSY_USERS = 20;
@@ -130,6 +147,8 @@ public class ScheduleServiceImpl implements ScheduleService {
     private final AuditPort auditPort;
     private final ScheduleTextParser textParser;
     private final ObjectMapper objectMapper;
+    private final MeetingMapper meetingMapper;
+    private final PreferenceService preferenceService;
 
     /** 11.8 忙闲结果短期缓存（按租户 + 用户列表 + 时间范围），失败结果不缓存 */
     private final Map<String, CachedBusy> freeBusyCache = new ConcurrentHashMap<>();
@@ -209,6 +228,8 @@ public class ScheduleServiceImpl implements ScheduleService {
         if (startTime != null && endTime != null && !endTime.isAfter(startTime)) {
             throw BizException.of(ErrorCode.PARAM_INVALID, "endTime must be later than startTime");
         }
+        String priority = normalizeRequestPriority(request.getPriority());
+        String description = truncate(nullToEmpty(request.getDescription()), MAX_DESCRIPTION_LENGTH);
 
         List<ScheduleDraftAttendeeVO> attendees = buildDraftAttendees(tenantIdText, attendeeIds);
         // 自然语言解析出的参与人（姓名/邮箱/userId）解析为目录用户并追加；结构化 attendeeUserIds 优先、去重
@@ -238,6 +259,8 @@ public class ScheduleServiceImpl implements ScheduleService {
         draft.setRawText(truncate(rawText, 500));
         draft.setTimeZone(timeZoneName);
         draft.setTitle(nullToEmpty(title));
+        draft.setPriority(priority);
+        draft.setDescription(description);
         draft.setStartTime(startTime);
         draft.setEndTime(endTime);
         draft.setLocation(nullToEmpty(location));
@@ -302,6 +325,8 @@ public class ScheduleServiceImpl implements ScheduleService {
         ZoneId zone = parseZone(timeZoneName);
 
         String title = draft.getTitle();
+        String priority = normalizePriority(draft.getPriority());
+        String description = nullToEmpty(draft.getDescription());
         OffsetDateTime startTime = draft.getStartTime();
         OffsetDateTime endTime = draft.getEndTime();
         String location = draft.getLocation();
@@ -312,6 +337,12 @@ public class ScheduleServiceImpl implements ScheduleService {
 
         if (request.isTitleSet()) {
             title = blankToNull(request.getTitle());
+        }
+        if (request.isPrioritySet()) {
+            priority = normalizeRequestPriority(request.getPriority());
+        }
+        if (request.isDescriptionSet()) {
+            description = truncate(nullToEmpty(request.getDescription()), MAX_DESCRIPTION_LENGTH);
         }
         if (request.isStartTimeSet()) {
             startTime = toUtc(request.getStartTime());
@@ -354,6 +385,8 @@ public class ScheduleServiceImpl implements ScheduleService {
         String status = resolveDraftStatus(missingFields, conflicts);
 
         draft.setTitle(nullToEmpty(title));
+        draft.setPriority(priority);
+        draft.setDescription(description);
         draft.setStartTime(startTime);
         draft.setEndTime(endTime);
         draft.setLocation(nullToEmpty(location));
@@ -446,6 +479,8 @@ public class ScheduleServiceImpl implements ScheduleService {
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("draftId", String.valueOf(draft.getId()));
         payload.put("title", nullToEmpty(draft.getTitle()));
+        payload.put("priority", normalizePriority(draft.getPriority()));
+        payload.put("description", truncate(nullToEmpty(draft.getDescription()), MAX_DESCRIPTION_LENGTH));
         payload.put("startTime", TimeFormat.gmt(draft.getStartTime()));
         payload.put("endTime", TimeFormat.gmt(draft.getEndTime()));
         payload.put("location", nullToEmpty(draft.getLocation()));
@@ -535,7 +570,11 @@ public class ScheduleServiceImpl implements ScheduleService {
         if (!canView(schedule, userId)) {
             throw BizException.of(ErrorCode.DATA_FORBIDDEN, "no access to schedule: " + scheduleId);
         }
-        return toScheduleVO(schedule);
+        ScheduleVO vo = toScheduleVO(schedule);
+        // 11.5 详情反查关联会议（列表/日历不额外查询，保持 ""）
+        Long relatedMeetingId = meetingMapper.selectLatestIdByRelatedScheduleId(tenantId, schedule.getId());
+        vo.setRelatedMeetingId(relatedMeetingId == null ? "" : String.valueOf(relatedMeetingId));
+        return vo;
     }
 
     // =====================================================================
@@ -572,6 +611,8 @@ public class ScheduleServiceImpl implements ScheduleService {
         OffsetDateTime now = currentTime();
 
         String title = nullToEmpty(schedule.getTitle());
+        String priority = normalizePriority(schedule.getPriority());
+        String description = nullToEmpty(schedule.getDescription());
         OffsetDateTime startTime = schedule.getStartTime();
         OffsetDateTime endTime = schedule.getEndTime();
         String location = nullToEmpty(schedule.getLocation());
@@ -583,6 +624,12 @@ public class ScheduleServiceImpl implements ScheduleService {
 
         if (request.isTitleSet()) {
             title = nullToEmpty(request.getTitle()).trim();
+        }
+        if (request.isPrioritySet()) {
+            priority = normalizeRequestPriority(request.getPriority());
+        }
+        if (request.isDescriptionSet()) {
+            description = truncate(nullToEmpty(request.getDescription()), MAX_DESCRIPTION_LENGTH);
         }
         if (request.isStartTimeSet()) {
             if (request.getStartTime() == null) {
@@ -621,6 +668,8 @@ public class ScheduleServiceImpl implements ScheduleService {
         payload.put("scheduleId", String.valueOf(schedule.getId()));
         payload.put("version", currentVersion);
         payload.put("title", title);
+        payload.put("priority", priority);
+        payload.put("description", description);
         payload.put("startTime", TimeFormat.gmt(startTime));
         payload.put("endTime", TimeFormat.gmt(endTime));
         payload.put("location", location);
@@ -838,6 +887,150 @@ public class ScheduleServiceImpl implements ScheduleService {
         vo.setSourceStatus("UNAVAILABLE");
         vo.setRooms(new ArrayList<MeetingRoomVO>());
         return vo;
+    }
+
+    // =====================================================================
+    // 11.10 日历聚合（周 / 月 / 年）
+    // =====================================================================
+
+    @Override
+    public ScheduleCalendarVO calendar(String viewRaw, String anchorDateRaw, String timeZoneRaw) {
+        UserPrincipal principal = AuthContext.require();
+        long tenantId = principalTenantId(principal);
+        long userId = principalUserId(principal);
+        String userIdText = String.valueOf(userId);
+
+        String view = StringUtils.hasText(viewRaw) ? viewRaw.trim().toUpperCase(Locale.ROOT) : "WEEK";
+        if (!"WEEK".equals(view) && !"MONTH".equals(view) && !"YEAR".equals(view)) {
+            throw BizException.of(ErrorCode.PARAM_INVALID, "view must be WEEK, MONTH or YEAR");
+        }
+        String timeZoneName = StringUtils.hasText(timeZoneRaw) ? timeZoneRaw.trim() : resolveUserTimeZone();
+        if (timeZoneName.length() > 64) {
+            throw BizException.of(ErrorCode.PARAM_INVALID, "invalid timeZone: " + timeZoneName);
+        }
+        ZoneId zone = parseZone(timeZoneName);
+
+        LocalDate anchor;
+        if (StringUtils.hasText(anchorDateRaw)) {
+            try {
+                anchor = LocalDate.parse(anchorDateRaw.trim(), ANCHOR_DATE_FORMAT);
+            } catch (DateTimeParseException e) {
+                throw BizException.of(ErrorCode.PARAM_INVALID, "anchorDate must match yyyy-MM-dd: " + anchorDateRaw);
+            }
+        } else {
+            anchor = currentTime().atZoneSameInstant(zone).toLocalDate();
+        }
+
+        LocalDate localStart;
+        LocalDate localEndExclusive;
+        if ("WEEK".equals(view)) {
+            localStart = anchor.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY));
+            localEndExclusive = localStart.plusWeeks(1);
+        } else if ("MONTH".equals(view)) {
+            LocalDate firstDay = anchor.withDayOfMonth(1);
+            LocalDate lastDay = anchor.with(TemporalAdjusters.lastDayOfMonth());
+            localStart = firstDay.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY));
+            localEndExclusive = lastDay.with(TemporalAdjusters.nextOrSame(DayOfWeek.SUNDAY)).plusDays(1);
+        } else {
+            localStart = LocalDate.of(anchor.getYear(), 1, 1);
+            localEndExclusive = localStart.plusYears(1);
+        }
+        OffsetDateTime rangeStart = localStart.atStartOfDay(zone).toOffsetDateTime()
+                .withOffsetSameInstant(ZoneOffset.UTC);
+        OffsetDateTime rangeEnd = localEndExclusive.atStartOfDay(zone).toOffsetDateTime()
+                .withOffsetSameInstant(ZoneOffset.UTC);
+
+        ScheduleCalendarCondition countQuery = new ScheduleCalendarCondition(tenantId, userId, userIdText,
+                rangeStart, rangeEnd, 0);
+        List<OffsetDateTime> startTimes = scheduleMapper.selectCalendarStartTimes(countQuery);
+        if (startTimes == null) {
+            startTimes = List.of();
+        }
+        int total = startTimes.size();
+
+        ScheduleCalendarVO vo = new ScheduleCalendarVO();
+        vo.setView(view);
+        vo.setTimeZone(timeZoneName);
+        vo.setAnchorDate(anchor.format(ANCHOR_DATE_FORMAT));
+        vo.setRangeStart(TimeFormat.gmt(rangeStart));
+        vo.setRangeEnd(TimeFormat.gmt(rangeEnd));
+        vo.setTotal(total);
+
+        Map<String, Integer> dailyCounts = new TreeMap<>();
+        Map<String, Integer> monthlyCounts = new LinkedHashMap<>();
+        if ("YEAR".equals(view)) {
+            for (int month = 1; month <= 12; month++) {
+                monthlyCounts.put(String.format("%02d", month), 0);
+            }
+        }
+        for (OffsetDateTime startTime : startTimes) {
+            if (startTime == null) {
+                continue;
+            }
+            LocalDate localDate = startTime.atZoneSameInstant(zone).toLocalDate();
+            dailyCounts.merge(localDate.format(ANCHOR_DATE_FORMAT), 1, Integer::sum);
+            if ("YEAR".equals(view)) {
+                monthlyCounts.merge(String.format("%02d", localDate.getMonthValue()), 1, Integer::sum);
+            }
+        }
+        vo.setDailyCounts(dailyCounts);
+        if ("YEAR".equals(view)) {
+            // 年视图仅返回统计下钻，不加载日程明细
+            vo.setMonthlyCounts(monthlyCounts);
+            vo.setTruncated(false);
+            vo.setItems(new ArrayList<>());
+            return vo;
+        }
+
+        boolean truncated = total > MAX_CALENDAR_ITEMS;
+        vo.setTruncated(truncated);
+        List<CalendarScheduleItemVO> items = new ArrayList<>();
+        if (total > 0) {
+            ScheduleCalendarCondition itemQuery = new ScheduleCalendarCondition(tenantId, userId, userIdText,
+                    rangeStart, rangeEnd, MAX_CALENDAR_ITEMS);
+            List<Schedule> rows = scheduleMapper.selectCalendarItems(itemQuery);
+            if (rows != null) {
+                for (Schedule schedule : rows) {
+                    if (schedule != null) {
+                        items.add(toCalendarItemVO(schedule));
+                    }
+                }
+            }
+        }
+        vo.setItems(items);
+        return vo;
+    }
+
+    private CalendarScheduleItemVO toCalendarItemVO(Schedule schedule) {
+        CalendarScheduleItemVO item = new CalendarScheduleItemVO();
+        item.setScheduleId(String.valueOf(schedule.getId()));
+        item.setTitle(nullToEmpty(schedule.getTitle()));
+        item.setStartTime(TimeFormat.gmt(schedule.getStartTime()));
+        item.setEndTime(TimeFormat.gmt(schedule.getEndTime()));
+        item.setPriority(normalizePriority(schedule.getPriority()));
+        item.setStatus(StringUtils.hasText(schedule.getStatus()) ? schedule.getStatus() : "ACTIVE");
+        item.setOrganizerName(nullToEmpty(schedule.getOrganizerName()));
+        item.setLocation(nullToEmpty(schedule.getLocation()));
+        item.setRoomName(nullToEmpty(schedule.getRoomName()));
+        item.setSource(StringUtils.hasText(schedule.getSource()) ? schedule.getSource() : "PLATFORM");
+        item.setSyncStatus(StringUtils.hasText(schedule.getSyncStatus()) ? schedule.getSyncStatus() : "PENDING_CONFIRM");
+        item.setAttendeeCount(parseScheduleAttendees(schedule.getAttendees()).size());
+        return item;
+    }
+
+    /** 未指定 timeZone 时取用户偏好时区，读取失败回落 Asia/Shanghai。 */
+    private String resolveUserTimeZone() {
+        try {
+            if (preferenceService != null) {
+                var preferences = preferenceService.get();
+                if (preferences != null && StringUtils.hasText(preferences.timeZone())) {
+                    return preferences.timeZone().trim();
+                }
+            }
+        } catch (Exception e) {
+            log.warn("failed to resolve user time zone preference, fallback to {}", DEFAULT_TIME_ZONE);
+        }
+        return DEFAULT_TIME_ZONE;
     }
 
     // =====================================================================
@@ -1381,6 +1574,8 @@ public class ScheduleServiceImpl implements ScheduleService {
 
     private static boolean hasAnyStructuredField(CreateScheduleDraftRequest request) {
         return request.getTitle() != null
+                || request.getPriority() != null
+                || request.getDescription() != null
                 || request.getStartTime() != null
                 || request.getEndTime() != null
                 || request.getAttendeeUserIds() != null
@@ -1431,6 +1626,8 @@ public class ScheduleServiceImpl implements ScheduleService {
         vo.setRawText(nullToEmpty(draft.getRawText()));
         vo.setTimeZone(StringUtils.hasText(draft.getTimeZone()) ? draft.getTimeZone() : DEFAULT_TIME_ZONE);
         vo.setTitle(nullToEmpty(draft.getTitle()));
+        vo.setPriority(normalizePriority(draft.getPriority()));
+        vo.setDescription(nullToEmpty(draft.getDescription()));
         vo.setStartTime(TimeFormat.gmt(draft.getStartTime()));
         vo.setEndTime(TimeFormat.gmt(draft.getEndTime()));
         vo.setLocation(nullToEmpty(draft.getLocation()));
@@ -1454,6 +1651,8 @@ public class ScheduleServiceImpl implements ScheduleService {
         ScheduleVO vo = new ScheduleVO();
         vo.setScheduleId(String.valueOf(schedule.getId()));
         vo.setTitle(nullToEmpty(schedule.getTitle()));
+        vo.setPriority(normalizePriority(schedule.getPriority()));
+        vo.setDescription(nullToEmpty(schedule.getDescription()));
         vo.setStartTime(TimeFormat.gmt(schedule.getStartTime()));
         vo.setEndTime(TimeFormat.gmt(schedule.getEndTime()));
         vo.setLocation(nullToEmpty(schedule.getLocation()));
@@ -1548,6 +1747,28 @@ public class ScheduleServiceImpl implements ScheduleService {
         } catch (DateTimeException | NullPointerException e) {
             throw BizException.of(ErrorCode.PARAM_INVALID, "invalid timeZone: " + raw);
         }
+    }
+
+    /** 请求优先级校验：缺省/空按 MEDIUM，非法枚举 A0402。 */
+    private static String normalizeRequestPriority(String raw) {
+        if (!StringUtils.hasText(raw)) {
+            return DEFAULT_PRIORITY;
+        }
+        String value = raw.trim().toUpperCase(Locale.ROOT);
+        if (!PRIORITIES.contains(value)) {
+            throw BizException.of(ErrorCode.PARAM_INVALID,
+                    "priority must be LOW, MEDIUM, HIGH or URGENT: " + raw);
+        }
+        return value;
+    }
+
+    /** 存量/确认单 payload 优先级归一：缺省、空或非法值回落 MEDIUM。 */
+    private static String normalizePriority(String raw) {
+        if (!StringUtils.hasText(raw)) {
+            return DEFAULT_PRIORITY;
+        }
+        String value = raw.trim().toUpperCase(Locale.ROOT);
+        return PRIORITIES.contains(value) ? value : DEFAULT_PRIORITY;
     }
 
     private static List<Integer> validateReminderMinutes(List<Integer> values) {

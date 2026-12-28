@@ -199,7 +199,8 @@ class ConfirmationExecutionServiceImplTest {
         runAndCaptureResult("EXECUTED");
 
         verify(scheduleMapper, never()).insertSchedule(any());
-        verify(scheduleMapper).markCreatedSynced(eq(7001L), eq(TENANT_ID), eq("evt_1"), any());
+        verify(scheduleMapper).markCreatedSynced(eq(7001L), eq(TENANT_ID), eq("evt_1"),
+                eq("MEDIUM"), eq(""), any());
     }
 
     @Test
@@ -230,6 +231,129 @@ class ConfirmationExecutionServiceImplTest {
         assertThat(captor.getValue().getTitle()).isEqualTo("周会（改）");
         assertThat(captor.getValue().getExternalEventId()).isEqualTo("evt_1");
         assertThat(result).contains("updated").contains("true");
+    }
+
+    @Test
+    void calendarCreate_persistsPriorityAndDescriptionFromPayload() {
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("draftId", "5001");
+        payload.put("title", "周会");
+        payload.put("startTime", "2026-12-26 07:00:00");
+        payload.put("endTime", "2026-12-26 08:00:00");
+        payload.put("priority", "HIGH");
+        payload.put("description", "请提前准备周报");
+        confirmation("CALENDAR_CREATE", payload);
+        when(calendarPort.createEvent(any())).thenReturn(new FeishuCalendarPort.CreatedEvent("evt_1", ""));
+        when(scheduleMapper.selectBySourceDraftId(TENANT_ID, 5001L)).thenReturn(null);
+
+        service.executeAsync(CONFIRMATION_ID, TENANT_ID, "trace-1");
+        runAndCaptureResult("EXECUTED");
+
+        ArgumentCaptor<Schedule> scheduleCaptor = ArgumentCaptor.forClass(Schedule.class);
+        verify(scheduleMapper).insertSchedule(scheduleCaptor.capture());
+        assertThat(scheduleCaptor.getValue().getPriority()).isEqualTo("HIGH");
+        assertThat(scheduleCaptor.getValue().getDescription()).isEqualTo("请提前准备周报");
+    }
+
+    @Test
+    void calendarCreate_invalidPriorityFallsBackToMedium() {
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("draftId", "5001");
+        payload.put("title", "周会");
+        payload.put("startTime", "2026-12-26 07:00:00");
+        payload.put("endTime", "2026-12-26 08:00:00");
+        payload.put("priority", "UNKNOWN");
+        confirmation("CALENDAR_CREATE", payload);
+        when(calendarPort.createEvent(any())).thenReturn(new FeishuCalendarPort.CreatedEvent("evt_1", ""));
+        when(scheduleMapper.selectBySourceDraftId(TENANT_ID, 5001L)).thenReturn(null);
+
+        service.executeAsync(CONFIRMATION_ID, TENANT_ID, null);
+        runAndCaptureResult("EXECUTED");
+
+        ArgumentCaptor<Schedule> scheduleCaptor = ArgumentCaptor.forClass(Schedule.class);
+        verify(scheduleMapper).insertSchedule(scheduleCaptor.capture());
+        assertThat(scheduleCaptor.getValue().getPriority()).isEqualTo("MEDIUM");
+        assertThat(scheduleCaptor.getValue().getDescription()).isEmpty();
+    }
+
+    @Test
+    void calendarCreate_idempotentReplayWritesPriorityAndDescription() {
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("draftId", "5001");
+        payload.put("title", "周会");
+        payload.put("startTime", "2026-12-26 07:00:00");
+        payload.put("endTime", "2026-12-26 08:00:00");
+        payload.put("priority", "URGENT");
+        payload.put("description", "重放描述");
+        confirmation("CALENDAR_CREATE", payload);
+        when(calendarPort.createEvent(any())).thenReturn(new FeishuCalendarPort.CreatedEvent("evt_1", ""));
+        Schedule existing = new Schedule();
+        existing.setId(7001L);
+        when(scheduleMapper.selectBySourceDraftId(TENANT_ID, 5001L)).thenReturn(existing);
+
+        service.executeAsync(CONFIRMATION_ID, TENANT_ID, null);
+        runAndCaptureResult("EXECUTED");
+
+        verify(scheduleMapper).markCreatedSynced(eq(7001L), eq(TENANT_ID), eq("evt_1"),
+                eq("URGENT"), eq("重放描述"), any());
+    }
+
+    @Test
+    void calendarUpdate_writesBackPriorityAndDescription() {
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("scheduleId", "7001");
+        payload.put("title", "周会（改）");
+        payload.put("startTime", "2026-12-26 09:00:00");
+        payload.put("endTime", "2026-12-26 10:00:00");
+        payload.put("priority", "LOW");
+        payload.put("description", "更新后的描述");
+        payload.put("externalEventId", "evt_1");
+        confirmation("CALENDAR_UPDATE", payload);
+        Schedule existing = new Schedule();
+        existing.setId(7001L);
+        existing.setExternalEventId("evt_1");
+        existing.setStatus("ACTIVE");
+        existing.setPriority("HIGH");
+        existing.setDescription("原描述");
+        when(scheduleMapper.selectByIdAndTenant(7001L, TENANT_ID)).thenReturn(existing);
+        when(calendarPort.updateEvent(any())).thenReturn(new FeishuCalendarPort.UpdatedEvent("evt_1", true));
+        when(scheduleMapper.updateFromConfirmation(any(), any())).thenReturn(1);
+
+        service.executeAsync(CONFIRMATION_ID, TENANT_ID, null);
+        runAndCaptureResult("EXECUTED");
+
+        ArgumentCaptor<Schedule> captor = ArgumentCaptor.forClass(Schedule.class);
+        verify(scheduleMapper).updateFromConfirmation(captor.capture(), any());
+        assertThat(captor.getValue().getPriority()).isEqualTo("LOW");
+        assertThat(captor.getValue().getDescription()).isEqualTo("更新后的描述");
+    }
+
+    @Test
+    void calendarUpdate_withoutPriorityOrDescriptionKeepsExistingValues() {
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("scheduleId", "7001");
+        payload.put("title", "周会（只改标题）");
+        payload.put("startTime", "2026-12-26 09:00:00");
+        payload.put("endTime", "2026-12-26 10:00:00");
+        payload.put("externalEventId", "evt_1");
+        confirmation("CALENDAR_UPDATE", payload);
+        Schedule existing = new Schedule();
+        existing.setId(7001L);
+        existing.setExternalEventId("evt_1");
+        existing.setStatus("ACTIVE");
+        existing.setPriority("HIGH");
+        existing.setDescription("原描述");
+        when(scheduleMapper.selectByIdAndTenant(7001L, TENANT_ID)).thenReturn(existing);
+        when(calendarPort.updateEvent(any())).thenReturn(new FeishuCalendarPort.UpdatedEvent("evt_1", true));
+        when(scheduleMapper.updateFromConfirmation(any(), any())).thenReturn(1);
+
+        service.executeAsync(CONFIRMATION_ID, TENANT_ID, null);
+        runAndCaptureResult("EXECUTED");
+
+        ArgumentCaptor<Schedule> captor = ArgumentCaptor.forClass(Schedule.class);
+        verify(scheduleMapper).updateFromConfirmation(captor.capture(), any());
+        assertThat(captor.getValue().getPriority()).isEqualTo("HIGH");
+        assertThat(captor.getValue().getDescription()).isEqualTo("原描述");
     }
 
     @Test
