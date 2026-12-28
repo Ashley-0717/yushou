@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import { onMounted, reactive, ref } from 'vue'
+import { onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import WorkItemDrawer from './WorkItemDrawer.vue'
 import { toast } from '../../composables/useToast'
 import { api } from '../../api/http'
 import { t } from '../../i18n'
-import { formatGmtLocal, localInputToGmt } from '../../utils/date'
+import { formatGmtDate, formatGmtLocal, localToGmt } from '../../utils/date'
 import {
   confirmationTypeLabel,
   priorityClass,
@@ -40,17 +40,38 @@ const showExtract = ref(false)
 const newItem = reactive({ title: '', priority: 'MEDIUM', dueTime: '' })
 const extractText = ref('')
 
-async function loadConfirmations() {
-  confirmLoading.value = true
-  confirmError.value = false
+/** 待确认列表签名（用于轮询时检测新增/变更，联动刷新日历） */
+let confirmSig = ''
+let pollTimer: number | undefined
+
+function confirmListSignature(list: any[]): string {
+  return list
+    .map((c) => `${c?.confirmationId || ''}:${c?.status || ''}:${c?.version ?? ''}`)
+    .join('|')
+}
+
+async function loadConfirmations(silent = false) {
+  if (!silent) {
+    confirmLoading.value = true
+    confirmError.value = false
+  }
   try {
-    const d = await api.get('/confirmations', { status: 'PENDING', pageSize: 100 })
-    confirmations.value = d?.list || []
+    const d = await api.get('/confirmations', { status: 'PENDING', pageSize: 100 }, silent ? { silent: true } : undefined)
+    const list = d?.list || []
+    const sig = confirmListSignature(list)
+    const changed = confirmSig !== '' && sig !== confirmSig
+    confirmations.value = list
+    confirmError.value = false
+    confirmSig = sig
+    // 轮询发现新邀请/状态变化时，通知日历刷新邀请的「未确认」标识
+    if (changed && silent) emit('calendar-changed')
   } catch {
-    confirmError.value = true
-    confirmations.value = []
+    if (!silent) {
+      confirmError.value = true
+      confirmations.value = []
+    }
   } finally {
-    confirmLoading.value = false
+    if (!silent) confirmLoading.value = false
   }
 }
 
@@ -94,10 +115,8 @@ async function decide(c: any, decision: 'APPROVE' | 'REJECT') {
     await api.post(`/confirmations/${encodeURIComponent(id)}/decisions`, { decision, version: Number(c?.version ?? 0) }, true)
     toast(decision === 'APPROVE' ? t('cal.approvedRunning') : t('cal.rejected'))
     await loadConfirmations()
-    if (decision === 'APPROVE') {
-      emit('calendar-changed')
-      void loadWork()
-    }
+    emit('calendar-changed')
+    if (decision === 'APPROVE') void loadWork()
   } catch {
     /* 版本冲突 A0430 / 已过期等由拦截器提示 */
   } finally {
@@ -126,7 +145,7 @@ async function createItem() {
   if (!title) return toast(t('cal.titleRequired'))
   try {
     const payload: Record<string, any> = { title, priority: newItem.priority }
-    if (newItem.dueTime) payload.dueTime = localInputToGmt(newItem.dueTime)
+    if (newItem.dueTime) payload.dueTime = localToGmt(newItem.dueTime, '23:59')
     const d = await api.post('/work_items', payload, true)
     toast(t('cal.itemCreated', { suffix: d?.workItemId ? t('common.withId', { id: d.workItemId }) : '' }))
     newItem.title = ''
@@ -156,8 +175,23 @@ async function onWorkItemChanged() {
 
 defineExpose({ refresh: loadAll, openTab })
 
+function onVisibilityChange() {
+  if (!document.hidden) void loadConfirmations(true)
+}
+
 onMounted(() => {
   void loadAll()
+  // 每 5 秒静默拉取一次待确认，被邀请人无需手动刷新即可收到日程邀请
+  pollTimer = window.setInterval(() => {
+    if (document.hidden) return
+    void loadConfirmations(true)
+  }, 5000)
+  document.addEventListener('visibilitychange', onVisibilityChange)
+})
+
+onBeforeUnmount(() => {
+  if (pollTimer) window.clearInterval(pollTimer)
+  document.removeEventListener('visibilitychange', onVisibilityChange)
 })
 </script>
 
@@ -182,7 +216,7 @@ onMounted(() => {
       <div v-if="confirmLoading && !confirmations.length" class="empty-hint" style="padding: 20px 0">{{ t('common.loading') }}</div>
       <div v-else-if="confirmError" class="rem-error">
         {{ t('cal.confirmLoadFailed') }}
-        <button class="btn btn-ghost btn-sm" @click="loadConfirmations">{{ t('common.retry') }}</button>
+        <button class="btn btn-ghost btn-sm" @click="loadConfirmations()">{{ t('common.retry') }}</button>
       </div>
       <div v-else-if="!confirmations.length" class="empty-hint" style="padding: 20px 0">{{ t('cal.noConfirmations') }}</div>
       <template v-else>
@@ -232,8 +266,8 @@ onMounted(() => {
             </select>
           </div>
           <div class="form-item">
-            <label>{{ t('cal.dueTimeLabel') }}</label>
-            <input v-model="newItem.dueTime" type="datetime-local" />
+            <label>{{ t('cal.dueDateLabel') }}</label>
+            <input v-model="newItem.dueTime" type="date" />
           </div>
         </div>
         <div class="mini-form-actions">
@@ -277,7 +311,7 @@ onMounted(() => {
               <span class="tag" :class="workStatusClass(w.status)">{{ workStatusLabel(w.status) }}</span>
             </div>
             <div class="rem-work-meta">
-              <span>{{ t('cal.duePrefix', { time: w.dueTime ? formatGmtLocal(w.dueTime) : t('cal.tbd') }) }}</span>
+              <span>{{ t('cal.duePrefix', { time: w.dueTime ? formatGmtDate(w.dueTime) : t('cal.tbd') }) }}</span>
               <span>{{ workSyncLabel(w.syncStatus) }}</span>
             </div>
           </div>

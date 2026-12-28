@@ -17,6 +17,7 @@ import com.yushou.mapper.DocumentMapper;
 import com.yushou.mapper.KnowledgeBaseDocumentMapper;
 import com.yushou.mapper.KnowledgeBaseMapper;
 import com.yushou.mapper.MeetingMinuteMapper;
+import com.yushou.mapper.NotificationMapper;
 import com.yushou.mapper.ScheduleMapper;
 import com.yushou.mapper.TaskMapper;
 import com.yushou.mapper.TaskStepMapper;
@@ -24,6 +25,7 @@ import com.yushou.mapper.UserIdentityMapper;
 import com.yushou.mapper.WorkItemMapper;
 import com.yushou.model.entity.Confirmation;
 import com.yushou.model.entity.MeetingMinute;
+import com.yushou.model.entity.Notification;
 import com.yushou.model.entity.Schedule;
 import com.yushou.model.entity.UserIdentity;
 import com.yushou.model.entity.WorkItem;
@@ -70,6 +72,7 @@ class ConfirmationExecutionServiceImplTest {
     private MeetingMinuteMapper minuteMapper;
     private UserIdentityMapper identityMapper;
     private UserDirectoryPort userDirectoryPort;
+    private NotificationMapper notificationMapper;
     private FeishuCalendarPort calendarPort;
     private FeishuTaskPort taskPort;
     private FeishuImPort imPort;
@@ -94,6 +97,7 @@ class ConfirmationExecutionServiceImplTest {
         minuteMapper = mock(MeetingMinuteMapper.class);
         identityMapper = mock(UserIdentityMapper.class);
         userDirectoryPort = mock(UserDirectoryPort.class);
+        notificationMapper = mock(NotificationMapper.class);
         calendarPort = mock(FeishuCalendarPort.class);
         taskPort = mock(FeishuTaskPort.class);
         imPort = mock(FeishuImPort.class);
@@ -109,7 +113,7 @@ class ConfirmationExecutionServiceImplTest {
         service = new ConfirmationExecutionServiceImpl(confirmationMapper, taskMapper, stepMapper, taskExecution,
                 documentMapper, linkMapper, chunkMapper, kbMapper, indexService, audit, objectMapper, executor,
                 scheduleMapper, workItemMapper, minuteMapper, identityMapper, userDirectoryPort,
-                calendarPort, taskPort, imPort, properties);
+                notificationMapper, calendarPort, taskPort, imPort, properties);
 
         when(confirmationMapper.finishExecution(anyLong(), anyLong(), anyString(), anyString())).thenReturn(1);
         when(userDirectoryPort.findById(eq(String.valueOf(TENANT_ID)), eq(String.valueOf(REQUESTED_BY))))
@@ -553,6 +557,20 @@ class ConfirmationExecutionServiceImplTest {
                 requestedByCaptor.capture(), anyString(), anyString(), payloadCaptor.capture(), any());
         assertThat(requestedByCaptor.getAllValues()).containsExactlyInAnyOrder(3001L, 3002L);
         assertThat(payloadCaptor.getAllValues()).allMatch(p -> p.contains(String.valueOf(saved.getId())));
+
+        // 邀请同时写入站内通知（右上角消息通知）
+        ArgumentCaptor<Notification> notificationCaptor = ArgumentCaptor.forClass(Notification.class);
+        verify(notificationMapper, org.mockito.Mockito.times(2)).insert(notificationCaptor.capture());
+        List<Notification> notifications = notificationCaptor.getAllValues();
+        assertThat(notifications).extracting(Notification::getUserId).containsExactlyInAnyOrder(3001L, 3002L);
+        assertThat(notifications).allSatisfy(n -> {
+            assertThat(n.getMessageType()).isEqualTo("CONFIRM_REQUIRED");
+            assertThat(n.getBizType()).isEqualTo("SCHEDULE");
+            assertThat(n.getBizId()).isEqualTo(saved.getId());
+            assertThat(n.getTitle()).startsWith("日程邀请：");
+            assertThat(n.getContent()).contains("请及时确认");
+            assertThat(n.getReadStatus()).isEqualTo("UNREAD");
+        });
     }
 
     @Test
