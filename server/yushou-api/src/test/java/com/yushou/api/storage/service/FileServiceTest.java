@@ -22,7 +22,6 @@ import org.springframework.web.multipart.MultipartFile;
 
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
-import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.Set;
@@ -197,13 +196,21 @@ class FileServiceTest {
     void downloadUrlReturnsSignedLinkAndChecksAccess() {
         FileObject file = storedFile(USER, TENANT);
         when(mapper.selectById(file.getId())).thenReturn(file);
-        when(storage.createDownloadUrl(eq(file.getId()), eq(file.getObjectKey()), eq(file.getName()),
-                eq(Duration.ofSeconds(600)))).thenReturn("https://example.com/signed");
 
         DownloadUrlResponse response = service.getDownloadUrl(file.getId());
         assertThat(response.fileId()).isEqualTo(String.valueOf(file.getId()));
-        assertThat(response.downloadUrl()).isEqualTo("https://example.com/signed");
+        // 所有存储适配器统一走后端签名下载端点，避免浏览器直连内网 MinIO
+        assertThat(response.downloadUrl())
+                .startsWith("/api/files/" + file.getId() + "/content?expires=");
+        assertThat(response.downloadUrl()).contains("&signature=");
         assertThat(response.expiresIn()).isEqualTo(600);
+        verify(storage, never()).createDownloadUrl(anyLong(), anyString(), anyString(), any());
+
+        String query = response.downloadUrl().substring(response.downloadUrl().indexOf('?') + 1);
+        String[] params = query.split("&");
+        long expires = Long.parseLong(params[0].substring("expires=".length()));
+        String signature = params[1].substring("signature=".length());
+        assertThat(service.verifySignedAccess(file.getId(), expires, signature).getId()).isEqualTo(file.getId());
 
         when(storage.verifyDownloadUrl(file.getId(), file.getObjectKey(), 123L, "sig")).thenReturn(false);
         assertThatThrownBy(() -> service.verifySignedAccess(file.getId(), 123L, "sig"))

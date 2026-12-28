@@ -27,8 +27,9 @@ import java.nio.charset.StandardCharsets;
 /**
  * 文件接口（接口设计文档 14.1~14.3）。
  *
- * <p>额外提供本地存储适配器使用的签名下载端点 {@code GET /api/files/{fileId}/content}，
- * 对应 14.3 返回的 downloadUrl；MinIO 模式下直接返回对象存储预签名 URL。</p>
+ * <p>额外提供签名下载端点 {@code GET /api/files/{fileId}/content}，对应 14.3 返回的 downloadUrl；
+ * 所有存储适配器（本地文件 / MinIO）统一经后端签名校验后流式输出，
+ * 避免浏览器直接访问仅内网可达的 MinIO 端点。</p>
  */
 @RestController
 @RequestMapping("/api/files")
@@ -58,7 +59,7 @@ public class FileController {
         return ApiResponse.ok(fileService.getDownloadUrl(fileId));
     }
 
-    /** 本地存储适配器的签名下载入口（downloadUrl 指向这里）。 */
+    /** 14.3 签名下载入口（downloadUrl 指向这里，local / minio 统一经后端流式输出）。 */
     @GetMapping("/{fileId}/content")
     public ResponseEntity<InputStreamResource> content(@PathVariable Long fileId,
                                                        @RequestParam long expires,
@@ -73,7 +74,8 @@ public class FileController {
         } catch (Exception ignored) {
             // 非法 MIME 回落为二进制流
         }
-        ContentDisposition disposition = ContentDisposition.inline()
+        // 下载接口固定以附件形式返回，避免 pdf/txt/md 被浏览器内联预览导致「点了没下载」
+        ContentDisposition disposition = ContentDisposition.attachment()
                 .filename(file.getName() == null ? "file" : file.getName(), StandardCharsets.UTF_8)
                 .build();
         return ResponseEntity.ok()

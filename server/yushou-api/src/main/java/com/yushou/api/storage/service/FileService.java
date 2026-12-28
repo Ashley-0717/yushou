@@ -21,10 +21,16 @@ public interface FileService {
     /** 14.3 获取短时下载链接；不记录链接本身到日志。 */
     DownloadUrlResponse getDownloadUrl(Long fileId);
 
+    /**
+     * 为文件签发走后端签名下载端点（{@code GET /api/files/{fileId}/content}）的短时链接。
+     * 所有存储适配器（local / minio）统一由后端流式输出，避免浏览器直接访问内网对象存储。
+     */
+    String createSignedDownloadUrl(FileObject file, String fileName);
+
     /** 供后台任务（无登录态，如语音识别拉取录音）生成可访问的下载链接，有效期至少 1 小时。 */
     String createTaskDownloadUrl(long tenantId, long fileId);
 
-    /** 本地存储适配器的签名链接校验；通过后交给 Controller 流式输出。 */
+    /** 签名下载链接校验（后端内容签名/任务签名/旧本地存储签名）；通过后交给 Controller 流式输出。 */
     FileObject verifySignedAccess(Long fileId, long expires, String signature);
 
     InputStream openContent(FileObject file);

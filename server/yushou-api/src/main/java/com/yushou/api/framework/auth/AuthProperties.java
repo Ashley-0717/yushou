@@ -35,8 +35,10 @@ public class AuthProperties {
             "/api/health/**",
             // 5.9 头像读取：<img> 无法携带 Authorization，以签名 URL 作为凭证（签名校验在接口内完成）
             "/api/users/*/avatar",
-            // 14.3 文件签名下载：外部系统（如百炼语音识别）拉取文件无法带 JWT，由过期时间 + HMAC 签名校验
-            "/api/files/*/content"
+            // 14.3 文件签名下载：外部系统（如百炼语音识别）及浏览器新标签页拉取文件无法带 JWT，由过期时间 + HMAC 签名校验
+            "/api/files/*/content",
+            // 14.3 L3 敏感文档脱敏副本：同样由短时 HMAC 签名鉴权，浏览器直接打开无需 JWT
+            "/api/files/*/masked_content"
     ));
 
     /** accessToken 有效期（秒），接口文档 2.8：2 小时 */
