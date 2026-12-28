@@ -768,10 +768,12 @@ public class MeetingServiceImpl implements MeetingService {
         payload.put("createWorkItems", createWorkItems);
         payload.put("syncFeishuTasks", syncFeishuTasks);
         payload.put("message", message);
+        String senderName = resolveUserName(principal, tenantIdText);
+        payload.put("senderName", senderName);
 
         OffsetDateTime expiresAt = OffsetDateTime.now(ZoneOffset.UTC).plusHours(24);
         String title = truncate("分发会议纪要：" + nullToEmpty(meeting.getTitle()), 128);
-        String summaryText = truncate("向 " + recipients.size() + " 个接收人分发《"
+        String summaryText = truncate("发送人：" + senderName + "；接收人 " + recipients.size() + " 位；分发《"
                 + nullToEmpty(meeting.getTitle()) + "》纪要 v" + currentVersion, 300);
 
         ConfirmationPort.CreatedConfirmation created = confirmationPort.create(
@@ -1014,6 +1016,9 @@ public class MeetingServiceImpl implements MeetingService {
                         .orElseThrow(() -> BizException.of(ErrorCode.PARAM_INVALID,
                                 "unknown actionItem ownerId: " + resolvedOwnerId));
                 ownerName = truncate(nullToEmpty(owner.name()), 64);
+            } else if (StringUtils.hasText(item.getOwnerName())) {
+                // 手填纪要待办：允许只填负责人姓名（不绑定系统用户）
+                ownerName = truncate(item.getOwnerName().trim(), 64);
             }
 
             String dueTime = "";
