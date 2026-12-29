@@ -44,7 +44,7 @@ const style = computed(() => ({
   width: `${props.size}px`,
   height: `${props.size}px`,
   fontSize: `${Math.max(11, Math.round(props.size * 0.4))}px`,
-  background: showImg.value ? '#eef2f7' : bg.value,
+  background: showImg.value ? 'var(--line-soft)' : bg.value,
 }))
 </script>
 

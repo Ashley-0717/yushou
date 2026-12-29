@@ -328,7 +328,7 @@ onMounted(() => {
             </tr>
           </thead>
           <tbody>
-            <tr v-for="p in prompts" :key="p.promptId" style="border-bottom: 1px solid #f3f4f6">
+            <tr v-for="p in prompts" :key="p.promptId" style="border-bottom: 1px solid var(--line-muted)">
               <td class="cell-mono">{{ p.code }}</td>
               <td class="cell-nowrap">{{ p.name }}</td>
               <td class="cell-nowrap"><span class="tag tag-blue">{{ p.scene }}</span></td>

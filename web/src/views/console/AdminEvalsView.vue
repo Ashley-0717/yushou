@@ -364,7 +364,7 @@ onUnmounted(() => {
               </tr>
             </thead>
             <tbody>
-              <tr v-for="s in sets" :key="s.evalSetId" style="border-bottom: 1px solid #f3f4f6">
+              <tr v-for="s in sets" :key="s.evalSetId" style="border-bottom: 1px solid var(--line-muted)">
                 <td class="cell-nowrap">{{ s.name }}</td>
                 <td class="cell-nowrap"><span class="tag tag-blue">{{ s.scene }}</span></td>
                 <td>{{ s.itemCount ?? '—' }}</td>
@@ -408,7 +408,7 @@ onUnmounted(() => {
               </tr>
             </thead>
             <tbody>
-              <tr v-for="tr in trackers" :key="tr.runId" style="border-bottom: 1px solid #f3f4f6">
+              <tr v-for="tr in trackers" :key="tr.runId" style="border-bottom: 1px solid var(--line-muted)">
                 <td class="cell-nowrap">
                   <span class="mono">{{ tr.runId }}</span>
                   <button type="button" class="audit-trace-btn" :title="t('common.copy')" @click="copyText(tr.runId)">⧉</button>

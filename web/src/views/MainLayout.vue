@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { motion } from 'motion-v'
 import { useUser } from '../composables/useUser'
 import { useI18n } from '../composables/useI18n'
 import { useShell, PERM } from '../composables/useShell'
@@ -112,7 +113,13 @@ onMounted(() => {
           :class="{ active: isActive(m.path) }"
           @click="go(m.path)"
         >
-          <span class="ico">{{ m.ico }}</span>{{ m.label }}
+          <motion.span
+            v-if="isActive(m.path)"
+            class="nav-pill"
+            layout-id="office-nav-pill"
+            :transition="{ type: 'spring', stiffness: 480, damping: 36 }"
+          />
+          <span class="ico">{{ m.ico }}</span><span class="nav-label">{{ m.label }}</span>
         </div>
         <div class="nav-group">{{ t('nav.sceneGroup') }}</div>
         <div
@@ -122,7 +129,13 @@ onMounted(() => {
           :class="{ active: isActive(m.path) }"
           @click="go(m.path)"
         >
-          <span class="ico">{{ m.ico }}</span>{{ m.label }}
+          <motion.span
+            v-if="isActive(m.path)"
+            class="nav-pill"
+            layout-id="office-nav-pill"
+            :transition="{ type: 'spring', stiffness: 480, damping: 36 }"
+          />
+          <span class="ico">{{ m.ico }}</span><span class="nav-label">{{ m.label }}</span>
         </div>
         <template v-if="teamMenus.length">
           <div class="nav-group">{{ t('console.teamGroup') }}</div>
@@ -133,7 +146,13 @@ onMounted(() => {
             :class="{ active: isActive(m.path) }"
             @click="go(m.path)"
           >
-            <span class="ico">{{ m.ico }}</span>{{ m.label }}
+            <motion.span
+              v-if="isActive(m.path)"
+              class="nav-pill"
+              layout-id="office-nav-pill"
+              :transition="{ type: 'spring', stiffness: 480, damping: 36 }"
+            />
+            <span class="ico">{{ m.ico }}</span><span class="nav-label">{{ m.label }}</span>
           </div>
         </template>
       </nav>

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
+import { motion } from 'motion-v'
 import { toast } from '../composables/useToast'
 import { api } from '../api/http'
 import { workStatusLabel } from '../utils/labels'
@@ -234,10 +235,15 @@ onMounted(async () => {
 
 <template>
   <section class="page active">
-    <div class="home-hero">
+    <motion.div
+      class="home-hero"
+      :initial="{ opacity: 0, y: 10 }"
+      :animate="{ opacity: 1, y: 0 }"
+      :transition="{ type: 'spring', stiffness: 300, damping: 28 }"
+    >
       <h2>{{ greeting }}，{{ userName }}</h2>
       <p>{{ heroLine }}</p>
-    </div>
+    </motion.div>
 
     <div class="card input-card">
       <textarea
@@ -276,7 +282,12 @@ onMounted(async () => {
     </div>
 
     <div class="home-grid">
-      <div class="card card-pad">
+      <motion.div
+        class="card card-pad"
+        :initial="{ opacity: 0, y: 18 }"
+        :animate="{ opacity: 1, y: 0 }"
+        :transition="{ type: 'spring', stiffness: 320, damping: 28, delay: 0.05 }"
+      >
         <div class="card-title">
           {{ t('home.recentTitle') }}
           <span class="more" @click="go('/tasks')">{{ t('home.taskViewAll') }}</span>
@@ -287,24 +298,39 @@ onMounted(async () => {
             <th>{{ t('home.thScene') }}</th>
             <th>{{ t('home.thStatus') }}</th>
           </tr>
-          <tr
+          <motion.tr
             v-for="(task, idx) in recentTasks"
             :key="`${task.name}-${idx}`"
+            :initial="{ opacity: 0, y: 8 }"
+            :animate="{ opacity: 1, y: 0 }"
+            :transition="{ type: 'spring', stiffness: 420, damping: 32, delay: 0.12 + idx * 0.045 }"
             style="cursor: pointer"
             @click="task.taskId && go(`/tasks?taskId=${encodeURIComponent(task.taskId)}`)"
           >
             <td>{{ task.name || t('home.unnamedTask') }}</td>
             <td><span class="tag" :class="task.sceneClass">{{ task.scene || t('home.defaultScene') }}</span></td>
             <td><span class="tag" :class="task.statusClass">{{ task.status || t('home.inProgress') }}</span></td>
-          </tr>
+          </motion.tr>
         </table>
         <div v-else class="empty-hint">{{ t('home.noRecent') }}</div>
-      </div>
+      </motion.div>
 
-      <div class="card card-pad">
+      <motion.div
+        class="card card-pad"
+        :initial="{ opacity: 0, y: 18 }"
+        :animate="{ opacity: 1, y: 0 }"
+        :transition="{ type: 'spring', stiffness: 320, damping: 28, delay: 0.12 }"
+      >
         <div class="card-title">{{ t('home.todayTitle') }}</div>
         <div v-if="!todaySchedule.length" class="empty-hint">{{ t('home.noToday') }}</div>
-        <div v-for="(s, idx) in todaySchedule" :key="`${s.time}-${idx}`" class="todo-item">
+        <motion.div
+          v-for="(s, idx) in todaySchedule"
+          :key="`${s.time}-${idx}`"
+          class="todo-item"
+          :initial="{ opacity: 0, x: 10 }"
+          :animate="{ opacity: 1, x: 0 }"
+          :transition="{ type: 'spring', stiffness: 420, damping: 32, delay: 0.18 + idx * 0.05 }"
+        >
           <div class="todo-time">{{ s.time }}</div>
           <div>
             <div class="todo-title">{{ s.title || t('home.defaultSchedule') }}</div>
@@ -312,16 +338,28 @@ onMounted(async () => {
               {{ t('home.scheduleMeta', { count: s.count, location: s.location || t('home.unspecified') }) }}
             </div>
           </div>
-        </div>
-      </div>
+        </motion.div>
+      </motion.div>
 
-      <div class="card card-pad">
+      <motion.div
+        class="card card-pad"
+        :initial="{ opacity: 0, y: 18 }"
+        :animate="{ opacity: 1, y: 0 }"
+        :transition="{ type: 'spring', stiffness: 320, damping: 28, delay: 0.19 }"
+      >
         <div class="card-title">
           {{ t('home.todoTitle') }}
           <span class="more" @click="go('/calendar')">{{ t('home.calendarLink') }}</span>
         </div>
         <div v-if="!homeTodos.length" class="empty-hint">{{ t('home.noTodos') }}</div>
-        <div v-for="(todo, idx) in homeTodos" :key="`${todo.title}-${idx}`" class="todo-item">
+        <motion.div
+          v-for="(todo, idx) in homeTodos"
+          :key="`${todo.title}-${idx}`"
+          class="todo-item"
+          :initial="{ opacity: 0, x: 10 }"
+          :animate="{ opacity: 1, x: 0 }"
+          :transition="{ type: 'spring', stiffness: 420, damping: 32, delay: 0.25 + idx * 0.05 }"
+        >
           <div class="todo-check"></div>
           <div style="flex: 1">
             <div class="todo-title">{{ todo.title }}</div>
@@ -329,8 +367,8 @@ onMounted(async () => {
               {{ t('home.todoMeta', { due: todo.due || t('home.noDue'), status: todo.status || t('home.inProgress') }) }}
             </div>
           </div>
-        </div>
-      </div>
+        </motion.div>
+      </motion.div>
     </div>
   </section>
 </template>
