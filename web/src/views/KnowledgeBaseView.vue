@@ -235,6 +235,15 @@ const myDocs = ref<MyDocRow[]>([])
 const existingKbDocIds = ref<Set<string>>(new Set())
 const selectedDocIds = ref<string[]>([])
 const addingDocs = ref(false)
+// 弹窗内暂存本地文件：与「我的文档」一致，先选文件、设密级，点「添加文档」才真正上传并加入知识库
+const ADD_LOCAL_MAX_BYTES = 200 * 1024 * 1024
+const ADD_LOCAL_ACCEPT = '.pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.txt,.md,.png,.jpg,.jpeg,.webp'
+const ADD_LOCAL_ALLOWED_EXT = ['pdf', 'doc', 'docx', 'ppt', 'pptx', 'xls', 'xlsx', 'txt', 'md', 'png', 'jpg', 'jpeg', 'webp']
+const addLocalInput = ref<HTMLInputElement | null>(null)
+const addLocalFile = ref<File | null>(null)
+const addLocalSensitivity = ref('L2')
+const addLocalPercent = ref(0)
+const addLocalDragOver = ref(false)
 
 // 7.8 移除文档
 const removeTarget = ref<KbDocRow | null>(null)
@@ -778,8 +787,114 @@ async function submitEdit() {
 async function openAddDocs() {
   selectedDocIds.value = []
   addDocsKeyword.value = ''
+  addLocalFile.value = null
+  addLocalPercent.value = 0
+  addLocalDragOver.value = false
   showAddDocs.value = true
   await Promise.all([loadMyDocs(), loadExistingKbDocs()])
+}
+
+/** 弹窗内选择本地文件：与「我的文档」一致的类型/大小校验 */
+function extOfLocal(fileName: string): string {
+  const i = fileName.lastIndexOf('.')
+  return i >= 0 ? fileName.slice(i + 1).toLowerCase() : ''
+}
+
+function addLocalTone(file: File): string {
+  const ext = extOfLocal(file.name)
+  if (ext === 'doc' || ext === 'docx') return 'word'
+  if (ext === 'xls' || ext === 'xlsx') return 'excel'
+  if (ext === 'ppt' || ext === 'pptx') return 'ppt'
+  if (ext === 'pdf') return 'pdf'
+  if (ext === 'md') return 'md'
+  if (ext === 'txt') return 'txt'
+  if (['png', 'jpg', 'jpeg', 'webp'].includes(ext)) return 'image'
+  return 'other'
+}
+
+function addLocalBadge(file: File): string {
+  switch (addLocalTone(file)) {
+    case 'word':
+      return 'W'
+    case 'excel':
+      return 'X'
+    case 'ppt':
+      return 'P'
+    case 'pdf':
+      return 'PDF'
+    case 'md':
+      return 'MD'
+    case 'txt':
+      return 'TXT'
+    case 'image':
+      return 'IMG'
+    default:
+      return 'DOC'
+  }
+}
+
+function pickAddLocalFile() {
+  if (addingDocs.value) return
+  addLocalInput.value?.click()
+}
+
+/** 选择/拖入文件仅暂存并展示在工具条下方，不自动上传；点「添加文档」才正式提交 */
+function selectAddLocalFile(file: File | null | undefined) {
+  if (!file || addingDocs.value) return
+  const ext = extOfLocal(file.name)
+  if (!ADD_LOCAL_ALLOWED_EXT.includes(ext)) {
+    toast(t('doc.unsupportedType'))
+    return
+  }
+  if (file.size > ADD_LOCAL_MAX_BYTES) {
+    toast(t('doc.tooLarge'))
+    return
+  }
+  addLocalFile.value = file
+  addLocalSensitivity.value = detail.value?.sensitivityLevel || 'L2'
+  addLocalPercent.value = 0
+}
+
+function clearAddLocalFile() {
+  if (addingDocs.value) return
+  addLocalFile.value = null
+  addLocalPercent.value = 0
+}
+
+function onAddLocalFileChange(e: Event) {
+  const target = e.target as HTMLInputElement
+  const file = target.files?.[0]
+  target.value = ''
+  selectAddLocalFile(file)
+}
+
+function onAddLocalDragOver() {
+  if (!addingDocs.value) addLocalDragOver.value = true
+}
+
+function onAddLocalDragLeave() {
+  addLocalDragOver.value = false
+}
+
+function onAddLocalDrop(e: DragEvent) {
+  addLocalDragOver.value = false
+  if (addingDocs.value) return
+  selectAddLocalFile(e.dataTransfer?.files?.[0])
+}
+
+/** 8.1 上传暂存的本地文件（带 kbId 加入当前知识库），由 submitAddDocs 统一触发 */
+async function uploadStagedFileToKb(file: File): Promise<void> {
+  const kbId = detailKbId.value
+  if (!kbId) return
+  const form = new FormData()
+  form.append('file', file)
+  form.append('name', file.name)
+  form.append('sensitivityLevel', addLocalSensitivity.value || detail.value?.sensitivityLevel || 'L2')
+  form.append('kbId', kbId)
+  const d = await api.upload('/documents', form, true, (p: number) => {
+    addLocalPercent.value = p
+  })
+  toast(t('kbmanage.uploadedToKb', { name: d?.name || file.name }))
 }
 
 /** 当前知识库已有文档（最多取 100 条用于标记「已在库中」，重复添加时后端会忽略） */
@@ -831,28 +946,47 @@ function toggleDocSelection(docId: string) {
   selectedDocIds.value.push(docId)
 }
 
-/** 7.7 向知识库添加文档 POST /api/knowledge_bases/{kbId}/documents（202，返回 taskId） */
+/** 7.7 向知识库添加文档 POST /api/knowledge_bases/{kbId}/documents（202，返回 taskId）
+ *  同时支持弹窗内暂存的本地文件：带 kbId 走 8.1 上传，成功后自动加入当前知识库 */
 async function submitAddDocs() {
   if (addingDocs.value) return
-  if (!selectedDocIds.value.length) {
+  const docIds = [...selectedDocIds.value]
+  const file = addLocalFile.value
+  if (!docIds.length && !file) {
     toast(t('kbmanage.selectDocsFirst'))
     return
   }
   addingDocs.value = true
+  addLocalPercent.value = 0
+  let allOk = true
   try {
-    const r = await api.post(
-      `/knowledge_bases/${encodeURIComponent(detailKbId.value)}/documents`,
-      { documentIds: selectedDocIds.value },
-      true,
-    )
-    toast(t('kbmanage.addedDocs', { count: r?.documentIds?.length ?? selectedDocIds.value.length, taskId: r?.taskId || '—' }))
-    showAddDocs.value = false
-    await Promise.all([loadDetail(), loadKbDocs(), load()])
-  } catch {
-    /* 错误提示由请求拦截器统一给出 */
+    if (docIds.length) {
+      try {
+        const r = await api.post(
+          `/knowledge_bases/${encodeURIComponent(detailKbId.value)}/documents`,
+          { documentIds: docIds },
+          true,
+        )
+        toast(t('kbmanage.addedDocs', { count: r?.documentIds?.length ?? docIds.length, taskId: r?.taskId || '—' }))
+        selectedDocIds.value = []
+      } catch {
+        allOk = false
+      }
+    }
+    if (file && allOk) {
+      try {
+        await uploadStagedFileToKb(file)
+        addLocalFile.value = null
+      } catch {
+        allOk = false
+      }
+    }
   } finally {
     addingDocs.value = false
+    addLocalPercent.value = 0
   }
+  await Promise.all([loadExistingKbDocs(), loadMyDocs(), loadKbDocs(), loadDetail(), load()])
+  if (allOk) showAddDocs.value = false
 }
 
 // ------------------------------------------------------------------ 7.8 移除文档
@@ -1468,54 +1602,152 @@ onMounted(() => {
       </div>
     </div>
 
-    <!-- 7.7 添加文档弹窗：从我的文档中勾选 1~50 篇关联进知识库 -->
-    <div v-if="showAddDocs" class="modal-mask" @click.self="addingDocs || (showAddDocs = false)">
-      <div class="card card-pad modal-card" style="width: 640px">
-        <div class="card-title" style="margin-bottom: 8px">{{ t('kbmanage.addDocsTitle', { name: detail?.name || '' }) }}</div>
-        <div class="empty-hint" style="text-align: left; padding: 0 0 10px; line-height: 1.7">{{ t('kbmanage.addDocsHint') }}</div>
-        <div class="kb-toolbar" style="margin-bottom: 10px">
-          <input
-            v-model="addDocsKeyword"
-            class="kb-input"
-            style="width: 220px"
-            :placeholder="t('kbmanage.addDocsSearchPh')"
-            @keydown.enter.exact.prevent="loadMyDocs"
-          />
-          <button class="btn btn-ghost btn-sm" :disabled="addDocsLoading" @click="loadMyDocs">
-            {{ addDocsLoading ? t('kbmanage.querying') : t('common.search') }}
-          </button>
-          <div class="kb-spacer"></div>
-          <span class="kb-sub">{{ t('kbmanage.selectedCount', { count: selectedDocIds.length }) }}</span>
-        </div>
-        <div class="kb-pick-list">
-          <div v-if="!addDocsLoading && !myDocs.length" class="empty-hint" style="padding: 22px 0">
-            {{ t('kbmanage.noMyDocs') }}
+    <!-- 7.7 添加文档弹窗：从我的文档勾选，或选择本地文件并设置密级后，点「添加文档」统一提交 -->
+    <div
+      v-if="showAddDocs"
+      class="modal-mask kb-modal-mask"
+      role="dialog"
+      aria-modal="true"
+      @click.self="addingDocs || (showAddDocs = false)"
+    >
+      <div class="card modal-card kb-modal kb-add-modal">
+        <div class="kb-modal-head">
+          <div class="kb-modal-title-row">
+            <div class="kb-modal-title">{{ t('kbmanage.addDocsTitle', { name: detail?.name || '' }) }}</div>
+            <button
+              type="button"
+              class="kb-modal-close"
+              :aria-label="t('common.close')"
+              :disabled="addingDocs"
+              @click="showAddDocs = false"
+            >
+              ×
+            </button>
           </div>
-          <label
-            v-for="m in myDocs"
-            :key="m.documentId"
-            class="kb-pick-row"
-            :class="{ 'is-disabled': existingKbDocIds.has(m.documentId), 'is-checked': selectedDocIds.includes(m.documentId) }"
-          >
-            <input
-              type="checkbox"
-              :checked="existingKbDocIds.has(m.documentId) || selectedDocIds.includes(m.documentId)"
-              :disabled="existingKbDocIds.has(m.documentId)"
-              @change="toggleDocSelection(m.documentId)"
-            />
-            <div class="kb-pick-main">
-              <div class="kb-pick-name">{{ m.name }}</div>
-              <div class="kb-sub">
-                {{ m.fileType }} · {{ fmtSize(m.sizeBytes) }} · {{ parseLabel(m.parseStatus) }} · {{ m.documentId }}
-              </div>
-            </div>
-            <span v-if="existingKbDocIds.has(m.documentId)" class="tag tag-gray">{{ t('kbmanage.alreadyInKb') }}</span>
-          </label>
+          <div class="kb-modal-hint">{{ t('kbmanage.addDocsHint') }}</div>
         </div>
-        <div style="display: flex; gap: 10px; justify-content: flex-end; margin-top: 14px">
-          <button class="btn btn-ghost" :disabled="addingDocs" @click="showAddDocs = false">{{ t('common.cancel') }}</button>
-          <button class="btn btn-primary" :disabled="addingDocs || !selectedDocIds.length" @click="submitAddDocs">
-            {{ addingDocs ? t('kbmanage.addingDocs') : t('kbmanage.addSelected', { count: selectedDocIds.length }) }}
+        <div class="kb-modal-body kb-add-body">
+          <div class="kb-add-toolbar">
+            <div class="kb-add-search">
+              <input
+                v-model="addDocsKeyword"
+                class="kb-input"
+                :placeholder="t('kbmanage.addDocsSearchPh')"
+                :disabled="addingDocs"
+                @keydown.enter.exact.prevent="loadMyDocs"
+              />
+              <button class="btn btn-ghost kb-add-search-btn" :disabled="addDocsLoading || addingDocs" @click="loadMyDocs">
+                {{ addDocsLoading ? t('kbmanage.querying') : t('common.search') }}
+              </button>
+            </div>
+          </div>
+          <div class="kb-add-pickrow">
+            <div
+              class="kb-add-pick"
+              :class="{ 'is-dragover': addLocalDragOver, 'is-staged': !!addLocalFile, 'is-disabled': addingDocs }"
+              @dragover.prevent="onAddLocalDragOver"
+              @dragleave.prevent="onAddLocalDragLeave"
+              @drop.prevent="onAddLocalDrop"
+            >
+              <input
+                ref="addLocalInput"
+                type="file"
+                class="kb-file-native"
+                :accept="ADD_LOCAL_ACCEPT"
+                @change="onAddLocalFileChange"
+              />
+              <template v-if="addLocalFile">
+                <span class="kb-local-ico" :class="`tone-${addLocalTone(addLocalFile)}`">{{ addLocalBadge(addLocalFile) }}</span>
+                <span class="kb-local-name" :title="addLocalFile.name">{{ addLocalFile.name }}</span>
+                <span class="kb-local-meta">
+                  {{
+                    addingDocs && addLocalPercent > 0
+                      ? `${t('kbmanage.uploadingLocal')} ${addLocalPercent}%`
+                      : fmtSize(addLocalFile.size)
+                  }}
+                </span>
+                <button type="button" class="kb-local-act" :disabled="addingDocs" @click="pickAddLocalFile">
+                  {{ t('doc.reselectFile') }}
+                </button>
+                <button
+                  v-if="!addingDocs"
+                  type="button"
+                  class="kb-local-x"
+                  :aria-label="t('doc.removeFile')"
+                  :title="t('doc.removeFile')"
+                  @click="clearAddLocalFile"
+                >
+                  ×
+                </button>
+              </template>
+              <button v-else type="button" class="kb-upload-btn" :disabled="addingDocs" @click="pickAddLocalFile">
+                <span class="kb-upload-plus" aria-hidden="true">＋</span>
+                <span class="kb-upload-text">
+                  {{ addLocalDragOver ? t('kbmanage.uploadLocalDrop') : t('kbmanage.uploadLocal') }}
+                </span>
+              </button>
+            </div>
+            <div v-if="addLocalFile" class="kb-add-sens">
+              <label for="kb-add-sens-sel">{{ t('doc.sensitivity') }}</label>
+              <select id="kb-add-sens-sel" v-model="addLocalSensitivity" :disabled="addingDocs">
+                <option value="L1">{{ t('doc.sensL1') }}</option>
+                <option value="L2">{{ t('doc.sensL2') }}</option>
+                <option value="L3">{{ t('doc.sensL3') }}</option>
+              </select>
+            </div>
+          </div>
+          <div class="kb-add-listhead">
+            <span class="kb-add-listtitle">{{ t('kbmanage.pickableDocs') }}</span>
+            <span class="kb-add-count">{{ t('kbmanage.selectedCount', { count: selectedDocIds.length }) }}</span>
+          </div>
+          <div class="kb-pick-list">
+            <div v-if="addDocsLoading && !myDocs.length" class="kb-pick-empty">{{ t('kbmanage.querying') }}</div>
+            <div v-else-if="!addDocsLoading && !myDocs.length" class="kb-pick-empty">
+              {{ t('kbmanage.noMyDocs') }}
+            </div>
+            <label
+              v-for="m in myDocs"
+              :key="m.documentId"
+              class="kb-pick-row"
+              :class="{ 'is-disabled': existingKbDocIds.has(m.documentId), 'is-checked': selectedDocIds.includes(m.documentId) }"
+            >
+              <input
+                type="checkbox"
+                :checked="existingKbDocIds.has(m.documentId) || selectedDocIds.includes(m.documentId)"
+                :disabled="existingKbDocIds.has(m.documentId) || addingDocs"
+                @change="toggleDocSelection(m.documentId)"
+              />
+              <div class="kb-pick-main">
+                <div class="kb-pick-name" :title="m.name">{{ m.name }}</div>
+                <div class="kb-pick-meta">
+                  <span class="kb-pick-type">{{ m.fileType }}</span>
+                  <span>{{ fmtSize(m.sizeBytes) }}</span>
+                  <span>{{ parseLabel(m.parseStatus) }}</span>
+                </div>
+              </div>
+              <span v-if="existingKbDocIds.has(m.documentId)" class="tag tag-gray">{{ t('kbmanage.alreadyInKb') }}</span>
+            </label>
+          </div>
+        </div>
+        <div class="kb-modal-foot kb-add-foot">
+          <span class="kb-add-foottip">{{ t('kbmanage.addDocsFootTip') }}</span>
+          <button class="btn btn-ghost" :disabled="addingDocs" @click="showAddDocs = false">
+            {{ t('common.cancel') }}
+          </button>
+          <button
+            class="btn btn-primary"
+            :disabled="addingDocs || (!selectedDocIds.length && !addLocalFile)"
+            @click="submitAddDocs"
+          >
+            {{
+              addingDocs
+                ? (addLocalFile && addLocalPercent > 0
+                  ? `${t('kbmanage.uploadingLocal')} ${addLocalPercent}%`
+                  : t('kbmanage.addingDocs'))
+                : (addLocalFile
+                  ? t('kbmanage.addDocsConfirm', { count: selectedDocIds.length + 1 })
+                  : t('kbmanage.addSelected', { count: selectedDocIds.length }))
+            }}
           </button>
         </div>
       </div>
@@ -2254,40 +2486,384 @@ onMounted(() => {
     padding-right: 18px;
   }
 }
+/* ===== 添加文档弹窗 ===== */
+.kb-add-modal {
+  width: 720px;
+}
+.kb-add-body {
+  padding-top: 14px;
+  padding-bottom: 14px;
+}
+.kb-add-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+.kb-add-search {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.kb-add-search .kb-input {
+  flex: 1;
+  width: auto;
+  min-width: 0;
+  height: 38px;
+  padding: 0 12px;
+  border: 1px solid #dbe2ea;
+  border-radius: 10px;
+  font-size: calc(13.5px * var(--fs, 1));
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+.kb-add-search .kb-input:hover {
+  border-color: #c3ccd9;
+}
+.kb-add-search .kb-input:focus {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px rgba(var(--primary-rgb), 0.12);
+}
+.kb-add-search-btn {
+  flex: none;
+  height: 38px;
+  padding: 0 16px;
+  border-radius: 10px;
+  font-size: calc(13px * var(--fs, 1));
+  justify-content: center;
+}
+.kb-add-pickrow {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+.kb-add-pick {
+  flex: 1;
+  min-width: 0;
+  height: 38px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 10px;
+  border: 1px dashed #cbd5e1;
+  border-radius: 10px;
+  background: #fafbfc;
+  color: var(--text-2);
+  transition: border-color 0.15s, background 0.15s, color 0.15s;
+}
+.kb-add-pick:hover {
+  border-color: #9db4d6;
+  background: #f8fafc;
+}
+.kb-add-pick.is-dragover {
+  border-color: var(--primary);
+  background: var(--primary-light);
+  color: var(--primary);
+}
+.kb-add-pick.is-staged {
+  border-style: solid;
+  border-color: var(--border);
+  background: #fff;
+  color: var(--text-1);
+}
+.kb-add-pick.is-disabled {
+  opacity: 0.65;
+}
+.kb-local-ico {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #fff;
+  font-size: calc(9px * var(--fs, 1));
+  font-weight: 700;
+  letter-spacing: -0.2px;
+  background: #64748b;
+}
+.kb-local-ico.tone-word {
+  background: #2b7cd3;
+}
+.kb-local-ico.tone-excel {
+  background: #217346;
+}
+.kb-local-ico.tone-ppt {
+  background: #d24726;
+}
+.kb-local-ico.tone-pdf {
+  background: #e0342f;
+}
+.kb-local-ico.tone-md {
+  background: #7c3aed;
+}
+.kb-local-ico.tone-txt {
+  background: #64748b;
+}
+.kb-local-ico.tone-image {
+  background: #0d9488;
+}
+.kb-local-name {
+  flex: 1;
+  min-width: 0;
+  font-size: calc(12.5px * var(--fs, 1));
+  font-weight: 500;
+  color: var(--text);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.kb-local-meta {
+  flex: none;
+  font-size: calc(11.5px * var(--fs, 1));
+  color: var(--text-3);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.kb-local-act {
+  flex: none;
+  border: none;
+  background: transparent;
+  padding: 2px 4px;
+  border-radius: 6px;
+  color: var(--primary);
+  font-size: calc(12px * var(--fs, 1));
+  cursor: pointer;
+  line-height: 1.2;
+}
+.kb-local-act:hover:not(:disabled) {
+  background: var(--primary-light);
+}
+.kb-local-act:disabled {
+  color: var(--text-3);
+  cursor: not-allowed;
+}
+.kb-local-x {
+  flex: none;
+  border: none;
+  background: transparent;
+  padding: 0 5px;
+  border-radius: 6px;
+  color: var(--text-3);
+  font-size: calc(15px * var(--fs, 1));
+  line-height: 1.1;
+  cursor: pointer;
+}
+.kb-local-x:hover {
+  color: var(--red);
+  background: #fef2f2;
+}
+.kb-add-sens {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  text-align: left;
+}
+.kb-add-sens label {
+  font-size: calc(11.5px * var(--fs, 1));
+  color: var(--text-3);
+  line-height: 1;
+}
+.kb-add-sens select {
+  height: 38px;
+  min-width: 118px;
+  border: 1px solid #dbe2ea;
+  border-radius: 10px;
+  padding: 0 10px;
+  background: #fff;
+  color: var(--text);
+  font-size: calc(13px * var(--fs, 1));
+  outline: none;
+  cursor: pointer;
+}
+.kb-add-sens select:focus {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px rgba(var(--primary-rgb), 0.12);
+}
+.kb-add-sens select:disabled {
+  background: #f8fafc;
+  color: var(--text-3);
+  cursor: not-allowed;
+}
+.kb-file-native {
+  display: none;
+}
+.kb-upload-btn {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: calc(12.5px * var(--fs, 1));
+  text-align: left;
+  cursor: pointer;
+}
+.kb-upload-btn:disabled {
+  cursor: wait;
+}
+.kb-upload-btn:hover:not(:disabled) {
+  color: var(--primary);
+}
+.kb-upload-plus {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--primary-light);
+  color: var(--primary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: calc(11px * var(--fs, 1));
+  font-weight: 600;
+  line-height: 1;
+}
+.kb-upload-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.kb-add-listhead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 0 2px 8px;
+}
+.kb-add-listtitle {
+  font-size: calc(12.5px * var(--fs, 1));
+  font-weight: 600;
+  color: var(--text-2);
+}
+.kb-add-count {
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: var(--primary-light);
+  color: var(--primary-dark);
+  font-size: calc(11.5px * var(--fs, 1));
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
 .kb-pick-list {
-  max-height: 320px;
+  max-height: 304px;
   overflow-y: auto;
-  border: 1px solid var(--border);
-  border-radius: 8px;
+  padding: 4px;
+  border: 1px solid #e7ecf3;
+  border-radius: 12px;
+  background: #fbfcfe;
 }
 .kb-pick-row {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 9px 12px;
-  border-bottom: 1px solid #f3f4f6;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 9px;
   cursor: pointer;
   text-align: left;
+  transition: background 0.12s;
 }
-.kb-pick-row:last-child {
-  border-bottom: none;
+.kb-pick-row + .kb-pick-row {
+  margin-top: 2px;
+}
+.kb-pick-row:hover {
+  background: #f1f5f9;
 }
 .kb-pick-row.is-checked {
   background: var(--primary-light);
 }
 .kb-pick-row.is-disabled {
   cursor: not-allowed;
-  opacity: 0.65;
+  opacity: 0.62;
+}
+.kb-pick-row.is-disabled:hover {
+  background: transparent;
+}
+.kb-pick-row input[type='checkbox'] {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  margin: 0;
+  accent-color: var(--primary);
+  cursor: pointer;
+}
+.kb-pick-row.is-disabled input[type='checkbox'] {
+  cursor: not-allowed;
 }
 .kb-pick-main {
   flex: 1;
   min-width: 0;
 }
 .kb-pick-name {
-  font-size:calc(13px * var(--fs, 1));
-  font-weight: 500;
+  font-size: calc(13.5px * var(--fs, 1));
+  font-weight: 600;
+  color: var(--text);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.kb-pick-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  margin-top: 3px;
+  font-size: calc(11.5px * var(--fs, 1));
+  line-height: 1.5;
+  color: var(--text-3);
+}
+.kb-pick-type {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: #eef2f7;
+  color: #475569;
+  font-size: calc(10.5px * var(--fs, 1));
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+.kb-pick-empty {
+  padding: 36px 12px;
+  text-align: center;
+  font-size: calc(12.5px * var(--fs, 1));
+  color: var(--text-3);
+}
+.kb-add-foot {
+  align-items: center;
+}
+.kb-add-foottip {
+  margin-right: auto;
+  padding-right: 12px;
+  text-align: left;
+  font-size: calc(11.5px * var(--fs, 1));
+  line-height: 1.5;
+  color: var(--text-3);
+}
+@media (max-width: 640px) {
+  .kb-add-foottip {
+    display: none;
+  }
+  .kb-add-pickrow {
+    flex-wrap: wrap;
+  }
+  .kb-add-sens {
+    flex: 1 1 100%;
+    flex-direction: row;
+    align-items: center;
+    gap: 8px;
+  }
 }
 </style>
