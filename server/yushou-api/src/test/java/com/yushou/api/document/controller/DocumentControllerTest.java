@@ -3,6 +3,7 @@ package com.yushou.api.document.controller;
 import com.yushou.api.config.GlobalExceptionHandler;
 import com.yushou.api.document.dto.DocumentSummaryDetailView;
 import com.yushou.api.document.dto.DocumentSummaryView;
+import com.yushou.api.document.dto.DocumentView;
 import com.yushou.api.document.dto.TaskAcceptedResponse;
 import com.yushou.api.document.service.DocumentService;
 import com.yushou.api.document.service.DocumentTaskService;
@@ -24,6 +25,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -153,6 +155,37 @@ class DocumentControllerTest {
                         .content("{\"documentIds\":[]}"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.errorCode").value("A0401"))
+                .andExpect(jsonPath("$.traceId").isNotEmpty());
+    }
+
+    @Test
+    void updateDocumentReturnsUpdatedView() throws Exception {
+        when(documentService.update(eq("123"), any())).thenReturn(new DocumentView(
+                "123", "新名称.docx", "f1", "DOCX", 1024L, "L3", "PARSED", Map.of(),
+                "INDEXED", 12, 3, List.of("555"), "u1", "张三", 4,
+                "2026-12-29 01:00:00", "2026-12-29 02:00:00", ""));
+
+        mockMvc.perform(put("/api/documents/123")
+                        .contentType("application/json")
+                        .content("{\"name\":\"新名称.docx\",\"sensitivityLevel\":\"L3\",\"version\":3}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.errorCode").value("00000"))
+                .andExpect(jsonPath("$.traceId").isNotEmpty())
+                .andExpect(jsonPath("$.data.name").value("新名称.docx"))
+                .andExpect(jsonPath("$.data.sensitivityLevel").value("L3"))
+                .andExpect(jsonPath("$.data.version").value(4));
+    }
+
+    @Test
+    void updateDocumentPropagatesVersionConflict() throws Exception {
+        when(documentService.update(eq("123"), any()))
+                .thenThrow(new BizException(ErrorCode.STATE_CONFLICT, "document version conflict"));
+
+        mockMvc.perform(put("/api/documents/123")
+                        .contentType("application/json")
+                        .content("{\"name\":\"新名称.docx\",\"version\":1}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.errorCode").value("A0430"))
                 .andExpect(jsonPath("$.traceId").isNotEmpty());
     }
 }

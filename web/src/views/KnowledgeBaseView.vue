@@ -249,6 +249,12 @@ const addLocalDragOver = ref(false)
 const removeTarget = ref<KbDocRow | null>(null)
 const removing = ref(false)
 
+// 编辑库内文档（名称 / 密级）
+const docEditTarget = ref<KbDocRow | null>(null)
+const docEditLoading = ref(false)
+const docEditSaving = ref(false)
+const docEditForm = ref({ name: '', sensitivityLevel: 'L2', version: 0 })
+
 // 7.9 重新整理知识库（原「重建索引」，对用户隐藏索引/向量等技术术语）
 const showReindex = ref(false)
 const reindexReason = ref('')
@@ -1067,6 +1073,83 @@ async function confirmRemove() {
   }
 }
 
+// ------------------------------------------------------------------ 8.3.1 编辑库内文档（名称 / 密级）
+
+/** 打开编辑弹窗：先读取文档详情拿到最新 name/sensitivityLevel/version（乐观锁） */
+async function openEditDoc(d: KbDocRow) {
+  if (!canManageDetail.value || docEditLoading.value) return
+  docEditTarget.value = d
+  docEditLoading.value = true
+  docEditForm.value = { name: d.name, sensitivityLevel: d.sensitivityLevel || 'L2', version: 0 }
+  try {
+    const latest = await api.get(`/documents/${encodeURIComponent(d.documentId)}`)
+    if (docEditTarget.value?.documentId !== d.documentId) return
+    docEditForm.value = {
+      name: latest?.name || d.name,
+      sensitivityLevel: latest?.sensitivityLevel || d.sensitivityLevel || 'L2',
+      version: Number(latest?.version || 0),
+    }
+  } catch {
+    docEditTarget.value = null
+  } finally {
+    docEditLoading.value = false
+  }
+}
+
+function closeEditDoc() {
+  if (docEditSaving.value) return
+  docEditTarget.value = null
+}
+
+/** 8.3.1 修改文档信息 PUT /api/documents/{documentId}（名称/密级，version 乐观锁） */
+async function submitEditDoc() {
+  const d = docEditTarget.value
+  if (!d || docEditSaving.value || docEditLoading.value) return
+  const name = docEditForm.value.name.trim()
+  if (!name) {
+    toast(t('kbmanage.docNameRequired'))
+    return
+  }
+  if (name.length > 255) {
+    toast(t('kbmanage.docNameTooLong'))
+    return
+  }
+  docEditSaving.value = true
+  try {
+    await api.put(
+      `/documents/${encodeURIComponent(d.documentId)}`,
+      { name, sensitivityLevel: docEditForm.value.sensitivityLevel, version: docEditForm.value.version },
+      true,
+      undefined,
+      { silent: true },
+    )
+    toast(t('kbmanage.editDocDone'))
+    docEditTarget.value = null
+    await Promise.all([loadKbDocs(), loadDetail()])
+  } catch (err: any) {
+    const code = err?.response?.data?.errorCode
+    if (code === 'A0430') {
+      toast(t('kbmanage.editDocConflict'))
+      // 版本冲突：拉取最新文档内容回填表单，便于基于新版本重试
+      try {
+        const latest = await api.get(`/documents/${encodeURIComponent(d.documentId)}`, undefined, { silent: true })
+        docEditForm.value = {
+          name: latest?.name || docEditForm.value.name,
+          sensitivityLevel: latest?.sensitivityLevel || docEditForm.value.sensitivityLevel,
+          version: Number(latest?.version || 0),
+        }
+      } catch {
+        /* 保留当前输入 */
+      }
+      await loadKbDocs()
+    } else {
+      toast(err?.response?.data?.userTip || err?.response?.data?.errorMessage || t('http.requestFailed'))
+    }
+  } finally {
+    docEditSaving.value = false
+  }
+}
+
 // ------------------------------------------------------------------ 7.9 重建索引
 
 function openReindex() {
@@ -1490,23 +1573,8 @@ onBeforeUnmount(() => {
               <span class="kb-detail-value">{{ detailAclText }}</span>
             </div>
             <div class="kb-detail-item">
-              <span class="kb-detail-label">{{ t('kbmanage.docsChunksLabel') }}</span>
-              <span class="kb-detail-value">{{ t('kbmanage.docsChunks', { docs: detail.documentCount, chunks: detail.chunkCount }) }}</span>
-            </div>
-            <div class="kb-detail-item">
-              <span class="kb-detail-label">{{ t('kbmanage.indexVersion') }}</span>
-              <span class="kb-detail-value kb-detail-inline">
-                <span class="tag" :class="indexClass(detail.indexStatus)">{{ indexLabel(detail.indexStatus) }}</span>
-                <span class="kb-sub">v{{ detail.indexVersion }}</span>
-              </span>
-            </div>
-            <div class="kb-detail-item">
-              <span class="kb-detail-label">{{ t('kbmanage.lastIndexedAt') }}</span>
-              <span class="kb-detail-value">{{ detail.indexInfo?.lastIndexedAt || '—' }}</span>
-            </div>
-            <div class="kb-detail-item">
-              <span class="kb-detail-label">{{ t('kbmanage.dataVersion') }}</span>
-              <span class="kb-detail-value">{{ detail.version }}</span>
+              <span class="kb-detail-label">{{ t('kbmanage.docCountLabel') }}</span>
+              <span class="kb-detail-value">{{ detail.documentCount }}</span>
             </div>
             <div class="kb-detail-item">
               <span class="kb-detail-label">{{ t('doc.createdAt') }}</span>
@@ -1556,14 +1624,13 @@ onBeforeUnmount(() => {
                   <th>{{ t('kbmanage.thTypeSens') }}</th>
                   <th>{{ t('kbmanage.thParse') }}</th>
                   <th>{{ t('kbmanage.thIndex') }}</th>
-                  <th>{{ t('kbmanage.thChunks') }}</th>
                   <th>{{ t('doc.updatedAt') }}</th>
                   <th>{{ t('tasks.thAction') }}</th>
                 </tr>
               </thead>
               <tbody>
                 <tr v-if="!docsLoading && !kbDocs.length">
-                  <td colspan="7" class="kb-docs-empty">{{ docsError || t('kbmanage.docsEmpty') }}</td>
+                  <td colspan="6" class="kb-docs-empty">{{ docsError || t('kbmanage.docsEmpty') }}</td>
                 </tr>
                 <tr v-for="d in kbDocs" :key="d.documentId">
                   <td>
@@ -1576,12 +1643,19 @@ onBeforeUnmount(() => {
                   </td>
                   <td><span class="tag" :class="parseClass(d.parseStatus)">{{ parseLabel(d.parseStatus) }}</span></td>
                   <td><span class="tag" :class="docIndexClass(d.indexStatus)">{{ docIndexLabel(d.indexStatus) }}</span></td>
-                  <td>{{ d.chunkCount }}</td>
                   <td class="kb-doc-time">{{ d.updatedAt ? formatLocalTime(d.updatedAt) : '—' }}</td>
                   <td class="kb-doc-actions">
                     <div class="kb-row-actions">
                       <button class="btn btn-ghost btn-sm" :disabled="!d.fileId" @click="downloadDoc(d.fileId)">
                         {{ t('kbmanage.downloadDoc') }}
+                      </button>
+                      <button
+                        v-if="canManageDetail"
+                        class="btn btn-ghost btn-sm"
+                        :disabled="docEditLoading"
+                        @click="openEditDoc(d)"
+                      >
+                        {{ t('common.edit') }}
                       </button>
                       <button
                         v-if="canManageDetail"
@@ -1882,6 +1956,66 @@ onBeforeUnmount(() => {
           <button class="btn btn-ghost" :disabled="removing" @click="removeTarget = null">{{ t('common.cancel') }}</button>
           <button class="btn btn-danger" :disabled="removing" @click="confirmRemove">
             {{ removing ? t('common.removing') : t('kbmanage.confirmRemove') }}
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 编辑库内文档弹窗：修改名称与密级（PUT /api/documents/{documentId}） -->
+    <div
+      v-if="docEditTarget"
+      class="modal-mask kb-modal-mask"
+      role="dialog"
+      aria-modal="true"
+      @click.self="closeEditDoc"
+    >
+      <div class="card modal-card kb-modal kb-doc-edit-modal">
+        <div class="kb-modal-head">
+          <div class="kb-modal-title-row">
+            <div class="kb-modal-title">{{ t('kbmanage.editDocTitle') }}</div>
+            <button
+              type="button"
+              class="kb-modal-close"
+              :aria-label="t('common.close')"
+              :disabled="docEditSaving"
+              @click="closeEditDoc"
+            >
+              ×
+            </button>
+          </div>
+        </div>
+        <div class="kb-modal-body">
+          <div v-if="docEditLoading" class="kb-pick-empty">{{ t('kbmanage.querying') }}</div>
+          <template v-else>
+            <div class="form-item kb-field">
+              <div class="kb-field-head">
+                <label for="kb-doc-edit-name">{{ t('doc.nameLabel') }} <span class="kb-required">*</span></label>
+                <span class="kb-counter">{{ docEditForm.name.length }} / 255</span>
+              </div>
+              <input
+                id="kb-doc-edit-name"
+                v-model="docEditForm.name"
+                maxlength="255"
+                :placeholder="t('kbmanage.docNamePh')"
+                :disabled="docEditSaving"
+              />
+            </div>
+            <div class="form-item kb-field">
+              <div class="kb-field-head">
+                <label for="kb-doc-edit-sens">{{ t('doc.sensitivity') }} <span class="kb-required">*</span></label>
+              </div>
+              <select id="kb-doc-edit-sens" v-model="docEditForm.sensitivityLevel" :disabled="docEditSaving">
+                <option value="L1">{{ t('doc.sensL1') }}</option>
+                <option value="L2">{{ t('doc.sensL2') }}</option>
+                <option value="L3">{{ t('doc.sensL3') }}</option>
+              </select>
+            </div>
+          </template>
+        </div>
+        <div class="kb-modal-foot">
+          <button class="btn btn-ghost" :disabled="docEditSaving" @click="closeEditDoc">{{ t('common.cancel') }}</button>
+          <button class="btn btn-primary" :disabled="docEditSaving || docEditLoading" @click="submitEditDoc">
+            {{ docEditSaving ? t('common.saving') : t('common.save') }}
           </button>
         </div>
       </div>
@@ -3152,6 +3286,10 @@ onBeforeUnmount(() => {
   word-break: break-word;
 }
 .kb-reindex-modal {
+  width: 460px;
+}
+
+.kb-doc-edit-modal {
   width: 460px;
 }
 </style>

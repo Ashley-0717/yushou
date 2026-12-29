@@ -12,6 +12,7 @@ import com.yushou.api.document.dto.DocumentSummaryView;
 import com.yushou.api.document.dto.DocumentView;
 import com.yushou.api.document.dto.ParseResultResponse;
 import com.yushou.api.document.dto.SummaryRequest;
+import com.yushou.api.document.dto.UpdateDocumentRequest;
 import com.yushou.api.document.dto.TaskAcceptedResponse;
 import com.yushou.api.document.service.DocumentService;
 import com.yushou.api.document.service.DocumentTaskService;
@@ -24,6 +25,7 @@ import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -79,6 +81,15 @@ public class DocumentController {
     @GetMapping("/{documentId}")
     public ApiResponse<DocumentView> detail(@PathVariable String documentId) {
         return ApiResponse.ok(documentService.detail(documentId));
+    }
+
+    /** 8.3.1 修改文档信息 PUT /api/documents/{documentId}（名称/密级，version 乐观锁） */
+    @Idempotent
+    @RequirePermissions("document:process")
+    @PutMapping("/{documentId}")
+    public ApiResponse<DocumentView> update(@PathVariable String documentId,
+                                            @RequestBody(required = false) UpdateDocumentRequest request) {
+        return ApiResponse.ok(documentService.update(documentId, request));
     }
 
     /** 8.4 删除文档 DELETE /api/documents/{documentId}（创建 DOCUMENT_DELETE 确认单，HTTP 202） */

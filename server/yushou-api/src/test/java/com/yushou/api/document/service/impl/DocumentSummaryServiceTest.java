@@ -53,7 +53,7 @@ class DocumentSummaryServiceTest {
         documentSummaryMapper = mock(DocumentSummaryMapper.class);
         confirmationMapper = mock(ConfirmationMapper.class);
         documentService = new DocumentServiceImpl(docAccess, mock(KbAccessService.class), documentMapper,
-                documentSummaryMapper, mock(KnowledgeBaseDocumentMapper.class), mock(FileObjectMapper.class),
+                mock(com.yushou.mapper.DocumentChunkMapper.class), documentSummaryMapper, mock(KnowledgeBaseDocumentMapper.class), mock(FileObjectMapper.class),
                 mock(FileStorageService.class), new StorageProperties(), mock(TaskExecutionService.class),
                 mock(DocumentParseService.class), confirmationMapper, mock(DocAuditSupport.class),
                 new ObjectMapper(), mock(ThreadPoolTaskExecutor.class));
