@@ -21,6 +21,7 @@ import com.yushou.mapper.ConfirmationMapper;
 import com.yushou.mapper.DocumentMapper;
 import com.yushou.mapper.KnowledgeBaseMapper;
 import com.yushou.api.knowledge.service.KbSearchService;
+import com.yushou.api.knowledge.support.ChunkRelevanceFilter;
 import com.yushou.model.entity.Task;
 import com.yushou.model.entity.TaskStep;
 import com.yushou.mapper.TaskMapper;
@@ -37,7 +38,6 @@ import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -62,7 +62,7 @@ public class TaskRunServiceImpl implements TaskRunService {
 
     private static final Logger log = LoggerFactory.getLogger(TaskRunServiceImpl.class);
 
-    private static final int MAX_CITATIONS = 8;
+    private static final int MAX_CITATIONS = 5;
     private static final int SEARCH_TOP_K = 5;
     private static final int MAX_KBS = 50;
     private static final int QUOTE_CHARS = 200;
@@ -449,12 +449,7 @@ public class TaskRunServiceImpl implements TaskRunService {
                 merged.putIfAbsent(chunk.chunkId(), chunk);
             }
         }
-        List<SearchChunk> ranked = new ArrayList<>(merged.values());
-        ranked.sort(Comparator.comparingDouble((SearchChunk c) -> parseScore(c.score())).reversed()
-                .thenComparing(c -> c.chunkId() == null ? "" : c.chunkId()));
-        if (ranked.size() > MAX_CITATIONS) {
-            ranked = ranked.subList(0, MAX_CITATIONS);
-        }
+        List<SearchChunk> ranked = ChunkRelevanceFilter.filterAndRank(query, merged.values(), MAX_CITATIONS);
         if (ranked.isEmpty()) {
             String answer = "未在可检索的知识库范围内找到与该问题直接相关的内容。"
                     + "建议补充关键词、确认相关文档已解析入索引，或检查知识库访问权限。";
@@ -1064,14 +1059,6 @@ public class TaskRunServiceImpl implements TaskRunService {
             return Integer.parseInt(String.valueOf(value));
         } catch (Exception e) {
             return 0;
-        }
-    }
-
-    private static double parseScore(String score) {
-        try {
-            return score == null ? 0D : Double.parseDouble(score);
-        } catch (NumberFormatException e) {
-            return 0D;
         }
     }
 

@@ -335,11 +335,11 @@ class TaskRunServiceImplTest {
 
     @Test
     void knowledgeQaUsesVisibleKbsSkipsSearchFailuresAndRanksCitations() {
-        stubRunningTask(json(Map.of("text", " 出差 住宿 ")));
+        stubRunningTask(json(Map.of("text", "内容")));
         when(kbMapper.selectVisible(eq(TENANT_ID), eq(USER_ID), eq("200"), eq("300"),
                 eq(List.of("EMPLOYEE")), any(), any(), eq(true), eq("updatedAt"), eq("DESC"), eq(50), eq(0L)))
                 .thenReturn(Arrays.asList(kb(1L, true), kb(2L, true), kb(3L, false), null));
-        when(kbSearchService.searchForUser(eq(ACTOR), any(KnowledgeBase.class), eq(" 出差 住宿 "), eq(5)))
+        when(kbSearchService.searchForUser(eq(ACTOR), any(KnowledgeBase.class), eq("内容"), eq(5)))
                 .thenAnswer(inv -> {
                     KnowledgeBase k = inv.getArgument(1);
                     if (k.getId() == 1L) {
@@ -367,19 +367,54 @@ class TaskRunServiceImplTest {
         @SuppressWarnings("unchecked")
         List<Map<String, Object>> citations = (List<Map<String, Object>>) refs.get("citations");
         assertThat(citations).extracting(c -> c.get("chunkId"))
-                .containsExactly("c1", "c2", "c4", "c5");
+                .containsExactly("c1", "c2");
         assertThat(citations.get(1))
                 .containsEntry("quote", "低 分 内容")
                 .containsEntry("sectionPath", " 第一章  总则 ");
         assertThat(String.valueOf(refs.get("answer"))).contains("（来源：《制度手册》第 5 页 第一章 总则 [2]）");
+        // 非法分数（not-number）与空分数视为无效结果，不再进入引用
+        assertThat(String.valueOf(refs.get("answer"))).doesNotContain("非法分数").doesNotContain("空分数");
     }
 
     @Test
-    void knowledgeQaCapsCitationsAtEight() {
+    void knowledgeQaDropsLowRelevanceAndCapsPerDocument() {
+        stubRunningTask(json(Map.of("text", "费曼学习法")));
+        when(kbMapper.selectVisible(anyLong(), anyLong(), anyString(), anyString(), any(),
+                any(), any(), any(), anyString(), anyString(), anyInt(), anyLong()))
+                .thenReturn(List.of(kb(1L, true)));
+        when(kbSearchService.searchForUser(eq(ACTOR), any(KnowledgeBase.class), eq("费曼学习法"), eq(5)))
+                .thenReturn(List.of(
+                        chunk("top", "费曼学习法的定义", "0.9", ""),
+                        chunk("weak", "B+树的主要优势", "0.4", ""),
+                        chunk("noise", "完全无关的内容", "0.1", ""),
+                        new SearchChunk("s1", "d-same", "费曼学习", 1, "", "费曼学习法要点一", "0.7",
+                                "2026-01-01", "L1", "2026-01-01 00:00:00"),
+                        new SearchChunk("s2", "d-same", "费曼学习", 1, "", "费曼学习法要点二", "0.68",
+                                "2026-01-01", "L1", "2026-01-01 00:00:00"),
+                        new SearchChunk("s3", "d-same", "费曼学习", 1, "", "费曼学习法要点三", "0.66",
+                                "2026-01-01", "L1", "2026-01-01 00:00:00"),
+                        new SearchChunk("s4", "d-same", "费曼学习", 1, "", "费曼学习法要点四", "0.64",
+                                "2026-01-01", "L1", "2026-01-01 00:00:00")));
+
+        service.submit(TASK_ID, TENANT_ID, USER_ID, ACTOR, "KNOWLEDGE_QA", null);
+        runSubmitted();
+
+        Map<String, Object> refs = captureOutputRefs();
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> citations = (List<Map<String, Object>>) refs.get("citations");
+        // 低于绝对阈值/相对阈值的无关切片被丢弃；同一文档最多保留 3 条
+        assertThat(citations).extracting(c -> c.get("chunkId"))
+                .containsExactly("top", "s1", "s2", "s3");
+        assertThat(String.valueOf(refs.get("answer")))
+                .doesNotContain("B+树").doesNotContain("完全无关").doesNotContain("要点四");
+    }
+
+    @Test
+    void knowledgeQaCapsCitationsAtFive() {
         stubRunningTask(json(Map.of("text", "问题")));
         List<SearchChunk> chunks = new ArrayList<>();
         for (int i = 1; i <= 12; i++) {
-            chunks.add(chunk("c" + i, "内容" + i, String.format("0.%02d", i), ""));
+            chunks.add(chunk("c" + i, "问题内容" + i, String.format("0.%02d", 50 + i), ""));
         }
         when(kbMapper.selectVisible(anyLong(), anyLong(), anyString(), anyString(), any(),
                 any(), any(), any(), anyString(), anyString(), anyInt(), anyLong()))
@@ -392,11 +427,11 @@ class TaskRunServiceImplTest {
 
         @SuppressWarnings("unchecked")
         List<Map<String, Object>> citations = (List<Map<String, Object>>) captureOutputRefs().get("citations");
-        assertThat(citations).hasSize(8);
+        assertThat(citations).hasSize(5);
         assertThat(citations).extracting(c -> c.get("chunkId"))
-                .containsExactly("c12", "c11", "c10", "c9", "c8", "c7", "c6", "c5");
+                .containsExactly("c12", "c11", "c10", "c9", "c8");
         assertThat(citations.get(0)).containsEntry("index", 1);
-        assertThat(citations.get(7)).containsEntry("index", 8);
+        assertThat(citations.get(4)).containsEntry("index", 5);
     }
 
     @Test
@@ -434,12 +469,12 @@ class TaskRunServiceImplTest {
 
     @Test
     void knowledgeQaLongContentIsNormalizedAndTruncatedTo200Chars() {
-        stubRunningTask(json(Map.of("text", "问题")));
+        stubRunningTask(json(Map.of("text", "段")));
         when(kbMapper.selectVisible(anyLong(), anyLong(), anyString(), anyString(), any(),
                 any(), any(), any(), anyString(), anyString(), anyInt(), anyLong()))
                 .thenReturn(List.of(kb(1L, true)));
         String longContent = "段".repeat(250);
-        when(kbSearchService.searchForUser(eq(ACTOR), any(KnowledgeBase.class), eq("问题"), eq(5)))
+        when(kbSearchService.searchForUser(eq(ACTOR), any(KnowledgeBase.class), eq("段"), eq(5)))
                 .thenReturn(List.of(new SearchChunk("c1", null, null, 2, null, longContent + "   \n 尾巴",
                         "1.0", null, "L2", null)));
 

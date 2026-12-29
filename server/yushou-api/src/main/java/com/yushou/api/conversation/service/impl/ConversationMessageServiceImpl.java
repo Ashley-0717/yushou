@@ -26,6 +26,7 @@ import com.yushou.api.knowledge.dto.SearchChunk;
 import com.yushou.model.entity.KnowledgeBase;
 import com.yushou.mapper.KnowledgeBaseMapper;
 import com.yushou.api.knowledge.support.KbIds;
+import com.yushou.api.knowledge.support.ChunkRelevanceFilter;
 import com.yushou.api.knowledge.service.KbSearchService;
 import com.yushou.api.task.service.TaskExecutionService;
 import com.yushou.api.util.SnowflakeIdGenerator;
@@ -41,7 +42,6 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 import org.springframework.util.StringUtils;
 
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -63,7 +63,7 @@ public class ConversationMessageServiceImpl implements ConversationMessageServic
     private static final int PREVIEW_CHARS = 100;
     private static final int DELTA_CHARS = 40;
     private static final int QUOTE_CHARS = 200;
-    private static final int MAX_CITATIONS = 8;
+    private static final int MAX_CITATIONS = 5;
     private static final int SEARCH_TOP_K_PER_KB = 5;
     private static final int MAX_KBS = 50;
     private static final String MODEL_NAME = "local-extractive-1.0";
@@ -410,12 +410,7 @@ public class ConversationMessageServiceImpl implements ConversationMessageServic
                 merged.putIfAbsent(chunk.chunkId(), chunk);
             }
         }
-        List<SearchChunk> ranked = new ArrayList<>(merged.values());
-        ranked.sort(Comparator.comparingDouble((SearchChunk c) -> parseScore(c.score())).reversed()
-                .thenComparing(c -> c.chunkId() == null ? "" : c.chunkId()));
-        if (ranked.size() > MAX_CITATIONS) {
-            ranked = ranked.subList(0, MAX_CITATIONS);
-        }
+        List<SearchChunk> ranked = ChunkRelevanceFilter.filterAndRank(query, merged.values(), MAX_CITATIONS);
 
         if (ranked.isEmpty()) {
             String text = "未在可检索的知识库范围内找到与该问题直接相关的内容。建议：\n"
@@ -600,17 +595,6 @@ public class ConversationMessageServiceImpl implements ConversationMessageServic
             return "";
         }
         return name.substring(dot + 1).trim().toLowerCase(Locale.ROOT);
-    }
-
-    private static double parseScore(String score) {
-        if (!StringUtils.hasText(score)) {
-            return 0d;
-        }
-        try {
-            return Double.parseDouble(score.trim());
-        } catch (NumberFormatException e) {
-            return 0d;
-        }
     }
 
     private String toJson(Object value) {
