@@ -23,6 +23,7 @@ import com.yushou.api.document.dto.DocumentSummaryDetailView;
 import com.yushou.api.document.dto.DocumentSummaryView;
 import com.yushou.api.document.dto.DocumentView;
 import com.yushou.api.document.dto.ParseResultResponse;
+import com.yushou.api.document.dto.UpdateDocumentRequest;
 import com.yushou.mapper.ConfirmationMapper;
 import com.yushou.api.document.model.ParseModels.ParseBlock;
 import com.yushou.api.document.model.ParseModels.ParseWarning;
@@ -34,6 +35,7 @@ import com.yushou.model.dto.DocumentKbRow;
 import com.yushou.model.entity.Document;
 import com.yushou.model.entity.DocumentSummary;
 import com.yushou.model.entity.KnowledgeBase;
+import com.yushou.mapper.DocumentChunkMapper;
 import com.yushou.mapper.DocumentMapper;
 import com.yushou.mapper.DocumentSummaryMapper;
 import com.yushou.mapper.KnowledgeBaseDocumentMapper;
@@ -112,6 +114,7 @@ public class DocumentServiceImpl implements DocumentService {
     private final DocAccessService docAccess;
     private final KbAccessService kbAccess;
     private final DocumentMapper documentMapper;
+    private final DocumentChunkMapper chunkMapper;
     private final DocumentSummaryMapper documentSummaryMapper;
     private final KnowledgeBaseDocumentMapper linkMapper;
     private final FileObjectMapper fileObjectMapper;
@@ -127,6 +130,7 @@ public class DocumentServiceImpl implements DocumentService {
     public DocumentServiceImpl(DocAccessService docAccess,
                            KbAccessService kbAccess,
                            DocumentMapper documentMapper,
+                           DocumentChunkMapper chunkMapper,
                            DocumentSummaryMapper documentSummaryMapper,
                            KnowledgeBaseDocumentMapper linkMapper,
                            FileObjectMapper fileObjectMapper,
@@ -141,6 +145,7 @@ public class DocumentServiceImpl implements DocumentService {
         this.docAccess = docAccess;
         this.kbAccess = kbAccess;
         this.documentMapper = documentMapper;
+        this.chunkMapper = chunkMapper;
         this.documentSummaryMapper = documentSummaryMapper;
         this.linkMapper = linkMapper;
         this.fileObjectMapper = fileObjectMapper;
@@ -406,6 +411,109 @@ public class DocumentServiceImpl implements DocumentService {
         docAccess.requireReadable(doc, user);
         List<String> kbIds = loadKbIds(tenantId, List.of(documentId)).getOrDefault(documentId, List.of());
         return toView(doc, kbIds);
+    }
+
+    // ------------------------------------------------------------------ 8.3.1 修改文档信息
+
+    @Override
+    @Transactional
+    public DocumentView update(String documentIdRaw, UpdateDocumentRequest request) {
+        UserPrincipal user = docAccess.requireUser();
+        docAccess.requirePermission(user, "document:process");
+        long tenantId = KbIds.parseId(user.tenantId(), "tenantId");
+        long userId = KbIds.parseId(user.userId(), "userId");
+        long documentId = docAccess.parseId(documentIdRaw, "documentId");
+        Document doc = documentMapper.selectActive(documentId, tenantId);
+        if (doc == null) {
+            throw new BizException(ErrorCode.NOT_FOUND, "document not found: " + documentId);
+        }
+        if (!canEditDocument(doc, user, tenantId)) {
+            throw new BizException(ErrorCode.DATA_FORBIDDEN,
+                    "document is not manageable by current user: " + documentId);
+        }
+        if (request == null) {
+            throw new BizException(ErrorCode.PARAM_MISSING, "request body is required");
+        }
+        if (request.version() == null) {
+            throw new BizException(ErrorCode.PARAM_MISSING, "version is required");
+        }
+        if (request.version() < 0) {
+            throw new BizException(ErrorCode.PARAM_OUT_OF_RANGE, "version must not be negative");
+        }
+        if (request.name() == null && request.sensitivityLevel() == null) {
+            throw new BizException(ErrorCode.PARAM_MISSING, "name or sensitivityLevel is required");
+        }
+        String newName = doc.getName();
+        if (request.name() != null) {
+            String trimmed = request.name().trim();
+            if (!StringUtils.hasText(trimmed)) {
+                throw new BizException(ErrorCode.PARAM_MISSING, "name must not be blank");
+            }
+            if (trimmed.length() > 255) {
+                throw new BizException(ErrorCode.PARAM_OUT_OF_RANGE, "name must be at most 255 characters");
+            }
+            newName = trimmed;
+        }
+        String newSensitivity = doc.getSensitivityLevel();
+        boolean sensitivityChanged = false;
+        if (request.sensitivityLevel() != null) {
+            String normalized = validateSensitivity(request.sensitivityLevel());
+            sensitivityChanged = !normalized.equals(doc.getSensitivityLevel());
+            newSensitivity = normalized;
+        }
+
+        int updated = documentMapper.updateMetaWithVersion(documentId, tenantId, newName, newSensitivity,
+                request.version());
+        if (updated == 0) {
+            Document current = documentMapper.selectActive(documentId, tenantId);
+            if (current == null) {
+                throw new BizException(ErrorCode.NOT_FOUND, "document not found: " + documentId);
+            }
+            throw new BizException(ErrorCode.STATE_CONFLICT, "document version conflict, refresh and retry");
+        }
+        if (sensitivityChanged) {
+            // 密级变更立即生效：同步重算该文档已有切片的密级，保证检索脱敏与文档密级一致
+            chunkMapper.updateSensitivityByDocument(tenantId, documentId);
+        }
+        audit.record(user, tenantId, userId, "DOCUMENT_UPDATE", "DOCUMENT", String.valueOf(documentId),
+                "name=" + newName + ";sensitivityLevel=" + newSensitivity);
+        Document saved = documentMapper.selectActive(documentId, tenantId);
+        if (saved == null) {
+            saved = doc;
+            saved.setName(newName);
+            saved.setSensitivityLevel(newSensitivity);
+            saved.setVersion((doc.getVersion() == null ? 0 : doc.getVersion()) + 1);
+        }
+        List<String> kbIds = loadKbIds(tenantId, List.of(documentId)).getOrDefault(documentId, List.of());
+        return toView(saved, kbIds);
+    }
+
+    /**
+     * 是否可修改文档名称/密级：文档所有者、租户级管理员，或该文档所属可见知识库的管理者（kb:manage）。
+     */
+    private boolean canEditDocument(Document doc, UserPrincipal user, long tenantId) {
+        if (docAccess.canManage(doc, user)) {
+            return true;
+        }
+        if (!kbAccess.hasPermission(user, KbAccessService.PERM_MANAGE)) {
+            return false;
+        }
+        long userId = KbIds.parseId(user.userId(), "userId");
+        for (Long kbId : linkMapper.selectActiveKbIdsByDocument(tenantId, doc.getId())) {
+            KnowledgeBase kb;
+            try {
+                kb = kbAccess.requireKb(tenantId, kbId);
+            } catch (BizException e) {
+                continue;
+            }
+            if (kb.getOwnerId() != null && kb.getOwnerId() == userId) {
+                return true;
+            }
+            if (kbAccess.canRead(kb, user)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     // ------------------------------------------------------------------ 8.4 删除文档（进入确认单）

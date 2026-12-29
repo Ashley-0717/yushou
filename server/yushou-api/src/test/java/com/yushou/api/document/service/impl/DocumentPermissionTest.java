@@ -66,7 +66,7 @@ class DocumentPermissionTest {
         documentMapper = mock(DocumentMapper.class);
         taskExecution = mock(TaskExecutionService.class);
         documentService = new DocumentServiceImpl(docAccess, mock(KbAccessService.class), documentMapper,
-                mock(DocumentSummaryMapper.class), mock(KnowledgeBaseDocumentMapper.class), mock(FileObjectMapper.class),
+                mock(com.yushou.mapper.DocumentChunkMapper.class), mock(DocumentSummaryMapper.class), mock(KnowledgeBaseDocumentMapper.class), mock(FileObjectMapper.class),
                 mock(FileStorageService.class), new StorageProperties(), taskExecution,
                 mock(DocumentParseService.class), mock(ConfirmationMapper.class),
                 mock(DocAuditSupport.class), new ObjectMapper(), mock(ThreadPoolTaskExecutor.class));

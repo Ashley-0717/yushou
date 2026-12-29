@@ -185,6 +185,17 @@ public interface DocumentMapper extends BaseMapper<Document> {
     int updateIndexSummary(@Param("id") long id, @Param("tenantId") long tenantId,
                            @Param("indexStatus") String indexStatus, @Param("chunkCount") int chunkCount);
 
+    /** 8.3.1 修改文档名称/密级：按 version 乐观锁更新，冲突时返回 0（调用方回查后抛 A0430） */
+    @Update("""
+            UPDATE document
+               SET name = #{name}, sensitivity_level = #{sensitivityLevel},
+                   version = version + 1, updated_at = now()
+             WHERE id = #{id} AND tenant_id = #{tenantId} AND deleted_at IS NULL AND version = #{version}
+            """)
+    int updateMetaWithVersion(@Param("id") long id, @Param("tenantId") long tenantId,
+                              @Param("name") String name, @Param("sensitivityLevel") String sensitivityLevel,
+                              @Param("version") int version);
+
     @Update("""
             UPDATE document
                SET deleted_at = now(), index_status = 'NOT_INDEXED', chunk_count = 0,
