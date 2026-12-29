@@ -15,7 +15,7 @@ class SecurityConfigTest {
         CorsProperties properties = new CorsProperties();
         CorsConfiguration cfg = (CorsConfiguration) new SecurityConfig(properties)
                 .corsConfigurationSource()
-                .getCorsConfiguration(new MockHttpServletRequest("OPTIONS", "/api/chat/stream"));
+                .getCorsConfiguration(new MockHttpServletRequest("OPTIONS", "/api/conversations"));
         assertThat(cfg).isNotNull();
         assertThat(cfg.checkOrigin("https://yushou.yanlei.fun")).isEqualTo("https://yushou.yanlei.fun");
         assertThat(cfg.checkOrigin("http://localhost:5173")).isEqualTo("http://localhost:5173");
@@ -30,7 +30,7 @@ class SecurityConfigTest {
         properties.setAllowedOrigins(List.of("https://custom.example.com"));
         CorsConfiguration cfg = (CorsConfiguration) new SecurityConfig(properties)
                 .corsConfigurationSource()
-                .getCorsConfiguration(new MockHttpServletRequest("OPTIONS", "/api/chat"));
+                .getCorsConfiguration(new MockHttpServletRequest("OPTIONS", "/api/conversations"));
         assertThat(cfg.checkOrigin("https://custom.example.com")).isEqualTo("https://custom.example.com");
         assertThat(cfg.checkOrigin("https://yushou.yanlei.fun")).isNull();
     }
