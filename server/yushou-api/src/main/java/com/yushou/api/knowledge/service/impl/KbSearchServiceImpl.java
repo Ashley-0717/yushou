@@ -4,6 +4,7 @@ import com.yushou.api.knowledge.service.KbAccessService;
 import com.yushou.api.knowledge.service.KbSearchService;
 import com.yushou.api.knowledge.service.LocalEmbeddingService;
 import com.yushou.api.knowledge.support.KbIds;
+import com.yushou.api.knowledge.support.ChunkRelevanceFilter;
 import com.yushou.api.document.support.SensitivityMasker;
 
 import com.yushou.common.api.ErrorCode;
@@ -124,7 +125,7 @@ public class KbSearchServiceImpl implements KbSearchService {
         for (ChunkHit hit : hits) {
             chunks.add(toChunk(hit, kbSensitivity));
         }
-        return chunks;
+        return ChunkRelevanceFilter.filterByMinScore(chunks);
     }
 
     private List<ChunkHit> hybridSearch(long tenantId, long kbId, int indexVersion, String query, int topK) {

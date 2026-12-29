@@ -21,7 +21,8 @@ public interface KbSearchService {
 
     /**
      * 供第九章对话/知识问答在异步线程中调用（无 HTTP 上下文，显式传入 UserPrincipal）：
-     * 按同一套 ACL/权限判定与 HYBRID 融合策略召回，返回已脱敏的切片。
+     * 按同一套 ACL/权限判定与 HYBRID 融合策略召回，返回已脱敏的切片；
+     * 结果按 {@link com.yushou.api.knowledge.support.ChunkRelevanceFilter#MIN_SCORE} 过滤低相关切片。
      */
     List<SearchChunk> searchForUser(UserPrincipal user, KnowledgeBase kb, String query, int topK);
 }
