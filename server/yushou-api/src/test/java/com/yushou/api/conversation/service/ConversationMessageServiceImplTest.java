@@ -9,6 +9,8 @@ import com.yushou.api.framework.auth.UserPrincipal;
 import com.yushou.api.knowledge.dto.SearchChunk;
 import com.yushou.api.knowledge.service.KbSearchService;
 import com.yushou.api.llm.model.QwenChatResult;
+import com.yushou.api.supervisor.RouteDecision;
+import com.yushou.api.supervisor.SupervisorRouter;
 import com.yushou.api.llm.service.QwenService;
 import com.yushou.api.task.service.TaskExecutionService;
 import com.yushou.mapper.ConversationMapper;
@@ -32,6 +34,7 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -65,6 +68,7 @@ class ConversationMessageServiceImplTest {
     private QwenService qwenService;
     private QwenProperties qwenProperties;
     private ConversationAnswerEventPublisher answerEventPublisher;
+    private SupervisorRouter supervisorRouter;
     private ConversationMessageServiceImpl service;
     private final AtomicReference<Runnable> submitted = new AtomicReference<>();
 
@@ -80,6 +84,13 @@ class ConversationMessageServiceImplTest {
         taskMapper = mock(TaskMapper.class);
         taskExecutor = mock(ThreadPoolTaskExecutor.class);
         answerEventPublisher = mock(ConversationAnswerEventPublisher.class);
+        supervisorRouter = mock(SupervisorRouter.class);
+        // A1 总调度：AUTO（sceneHint=null）默认路由到知识问答；显式场景原样透传
+        when(supervisorRouter.route(anyString(), anyBoolean(), any())).thenAnswer(inv -> {
+            String hint = inv.getArgument(2);
+            String scene = (hint != null && !hint.isBlank()) ? hint : "KNOWLEDGE_QA";
+            return RouteDecision.routed(scene, 1.0, RouteDecision.SOURCE_EXPLICIT);
+        });
         qwenService = mock(QwenService.class);
         qwenProperties = new QwenProperties();
         qwenProperties.setApiKey("test-key");
@@ -90,8 +101,8 @@ class ConversationMessageServiceImplTest {
         }).when(taskExecutor).execute(any(Runnable.class));
 
         KnowledgeQaGenerator generator = new KnowledgeQaGenerator(qwenService, qwenProperties);
-        service = new ConversationMessageServiceImpl(chatAccess, conversationMapper, messageMapper,
-                fileObjectMapper, kbMapper, kbSearchService, taskExecution, taskMapper,
+        service = new ConversationMessageServiceImpl(chatAccess, supervisorRouter, conversationMapper,
+                messageMapper, fileObjectMapper, kbMapper, kbSearchService, taskExecution, taskMapper,
                 new ObjectMapper(), taskExecutor, answerEventPublisher, generator);
 
         Conversation conversation = new Conversation();

@@ -3,6 +3,8 @@ package com.yushou.api.conversation.service.impl;
 import com.yushou.api.conversation.service.ChatAccessService;
 import com.yushou.api.conversation.service.ConversationMessageService;
 import com.yushou.api.conversation.support.KnowledgeQaGenerator;
+import com.yushou.api.supervisor.RouteDecision;
+import com.yushou.api.supervisor.SupervisorRouter;
 
 import com.yushou.common.api.TraceContext;
 
@@ -54,7 +56,8 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * 第九章 9.5 发送消息：校验附件与知识库范围 → 同一事务内写入用户消息与 GENERATING 助手消息（共享 taskId）
+ * 第九章 9.5 发送消息：校验附件与知识库范围 → 由 supervisor 路由包判定场景（低置信度先澄清、不落库）
+ * → 同一事务内写入用户消息与 GENERATING 助手消息（共享 taskId）
  * → 事务提交后异步生成回答（知识问答走 KbSearchService 检索 + KnowledgeQaGenerator LLM 生成，
  * 无密钥/模型失败降级本地抽取式；其他场景给出场景提示）
  * → 生成过程写 message.delta / message.completed 事件并增量更新消息内容。
@@ -78,6 +81,7 @@ public class ConversationMessageServiceImpl implements ConversationMessageServic
             "png", "jpg", "jpeg", "webp", "m4a", "mp3", "wav");
 
     private final ChatAccessService chatAccess;
+    private final SupervisorRouter supervisorRouter;
     private final ConversationMapper conversationMapper;
     private final ConversationMessageMapper messageMapper;
     private final FileObjectMapper fileObjectMapper;
@@ -91,6 +95,7 @@ public class ConversationMessageServiceImpl implements ConversationMessageServic
     private final KnowledgeQaGenerator qaGenerator;
 
     public ConversationMessageServiceImpl(ChatAccessService chatAccess,
+                                      SupervisorRouter supervisorRouter,
                                       ConversationMapper conversationMapper,
                                       ConversationMessageMapper messageMapper,
                                       FileObjectMapper fileObjectMapper,
@@ -103,6 +108,7 @@ public class ConversationMessageServiceImpl implements ConversationMessageServic
                                       ConversationAnswerEventPublisher answerEventPublisher,
                                       KnowledgeQaGenerator qaGenerator) {
         this.chatAccess = chatAccess;
+        this.supervisorRouter = supervisorRouter;
         this.conversationMapper = conversationMapper;
         this.messageMapper = messageMapper;
         this.fileObjectMapper = fileObjectMapper;
@@ -180,8 +186,13 @@ public class ConversationMessageServiceImpl implements ConversationMessageServic
 
         List<Long> requestKbIds = chatAccess.validateKbs(tenantId, user, request == null ? null : request.knowledgeBaseIds());
         List<Long> kbScope = requestKbIds.isEmpty() ? parseKbIds(conversation.getKbIds()) : requestKbIds;
+        // A1 总调度接线点：显式场景优先，其余由模型结构化输出 + 规则兜底判定；拿不准先澄清，不建任务、不写消息
         String sceneHint = chatAccess.normalizeScene(request == null ? null : request.sceneHint(), true);
-        String scene = sceneHint != null ? sceneHint : routeScene(content, attachmentsMeta);
+        RouteDecision decision = supervisorRouter.route(content, !attachmentsMeta.isEmpty(), sceneHint);
+        if (decision.needClarify()) {
+            return SendMessageResponse.clarification(decision.clarifyQuestion(), decision.candidates());
+        }
+        String scene = decision.scene();
         String agentCode = agentCodeOf(scene);
 
         long taskId = SnowflakeIdGenerator.nextId();
@@ -524,27 +535,6 @@ public class ConversationMessageServiceImpl implements ConversationMessageServic
     }
 
     // ------------------------------------------------------------------ helpers
-
-    /** AUTO 场景路由：附件优先走文档处理，其余按关键词判断，默认知识问答 */
-    private static String routeScene(String content, List<Map<String, Object>> attachments) {
-        if (!attachments.isEmpty()) {
-            return "DOCUMENT_PROCESSING";
-        }
-        String text = content == null ? "" : content.toLowerCase(Locale.ROOT);
-        if (text.contains("会议纪要") || text.contains("纪要") || text.contains("转写")) {
-            return "MEETING_MINUTES";
-        }
-        if (text.contains("日程") || text.contains("会议室") || text.contains("约个会") || text.contains("安排会议")) {
-            return "SCHEDULE_MANAGEMENT";
-        }
-        if (text.contains("待办") || text.contains("任务分派") || text.contains("指派")) {
-            return "TASK_COLLABORATION";
-        }
-        if (text.contains("摘要") || text.contains("文档对比") || text.contains("比对") || text.contains("起草")) {
-            return "DOCUMENT_PROCESSING";
-        }
-        return "KNOWLEDGE_QA";
-    }
 
     private static String agentCodeOf(String scene) {
         return switch (scene) {
