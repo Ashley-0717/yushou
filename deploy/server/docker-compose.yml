@@ -44,6 +44,8 @@ services:
       QWEN_API_KEY: ${QWEN_API_KEY}
       QWEN_BASE_URL: ${QWEN_BASE_URL:-https://dashscope.aliyuncs.com/compatible-mode/v1}
       QWEN_MODEL: ${QWEN_MODEL:-qwen-plus}
+      # 采样温度（A3 生成段评测取 0.2，降低发挥；.env 未设时默认 0.2）
+      QWEN_TEMPERATURE: ${QWEN_TEMPERATURE:-0.2}
       # 向量模型（09_数据库设计文档：text-embedding-v4 / 1024 维）
       EMBEDDING_MODEL: ${EMBEDDING_MODEL:-text-embedding-v4}
       EMBEDDING_DIM: ${EMBEDDING_DIM:-1024}
