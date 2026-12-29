@@ -27,6 +27,23 @@ interface ConversationItem {
   updatedAt: string
   knowledgeBaseIds: string[]
 }
+interface ClarifyState {
+  question: string
+  candidates: string[]
+  text: string
+  attachments: PendingAttachment[]
+  kbScope: string[]
+}
+interface SubmitOptions {
+  /** A1 总调度：显式场景（澄清候选重发时使用），默认 AUTO 交给意图识别 */
+  sceneHint?: string
+  /** 澄清后重发复用原用户气泡所在位置，保留其场景提示以便重试 */
+  userMsg?: ChatMessage
+  /** 澄清后重发复用原助手气泡，不再追加新气泡 */
+  reuseAssistant?: ChatMessage
+  /** 澄清后重发沿用发起提问时的知识库范围 */
+  kbScope?: string[]
+}
 interface ChatMessage {
   id?: string
   taskId?: string
@@ -40,6 +57,10 @@ interface ChatMessage {
   finishReason?: string
   stopped?: boolean
   feedback?: string
+  /** 用户气泡记录最近一次显式选定的场景，失败重试时保持不丢 */
+  sceneHint?: string
+  /** A1 低置信度澄清：提示问题与候选场景（仅本地展示，不落库） */
+  clarify?: ClarifyState
 }
 interface ContentSegment {
   text?: string
@@ -92,6 +113,21 @@ let activeSeq = 0
 /** 当前进行中的任务流，用于「停止生成」或切换会话时中止 */
 let activeAbort: AbortController | null = null
 let activeGeneration: { convId: string; assistantId: string; taskId: string; msg: ChatMessage; seq: number } | null = null
+
+const SCENE_LABEL_KEYS: Record<string, string> = {
+  MEETING_MINUTES: 'kb.sceneMeeting',
+  DOCUMENT_PROCESSING: 'kb.sceneDoc',
+  SCHEDULE_MANAGEMENT: 'kb.sceneSchedule',
+  KNOWLEDGE_QA: 'kb.sceneKb',
+  TASK_COLLABORATION: 'kb.sceneCollab',
+  GENERAL: 'kb.sceneGeneral',
+}
+
+/** 澄清候选显示中文场景名，值本身仍是后端场景枚举 */
+function sceneLabel(scene: string): string {
+  const key = SCENE_LABEL_KEYS[scene]
+  return key ? t(key) : scene
+}
 
 const kbScopeText = computed(() => {
   if (!selectedKbs.value.length) return t('kb.scopeAll')
@@ -708,27 +744,49 @@ async function send() {
 }
 
 /** 提交一条问题：新会话自动创建，9.5 发送消息后订阅任务 SSE 流式接收回答 */
-async function submitQuestion(text: string, pending: PendingAttachment[]) {
+async function submitQuestion(text: string, pending: PendingAttachment[], opts: SubmitOptions = {}) {
   if (sending.value) return
   const seq = activeSeq
-  messages.value.push({
-    role: 'user',
-    content: text || t('kb.sentAttachments', { count: pending.length }),
-    rawContent: text,
-    time: now(),
-    attachments: pending.length ? pending.map((a) => ({ fileId: a.fileId, name: a.name })) : undefined,
-  })
-  messages.value.push({ role: 'assistant', content: '', time: '', status: 'GENERATING' })
-  const assistantMsg = messages.value[messages.value.length - 1] as ChatMessage
+  const sceneHint = opts.sceneHint || 'AUTO'
+  let userMsg = opts.userMsg
+  let assistantMsg = opts.reuseAssistant
+  if (assistantMsg) {
+    // 澄清后选中场景重发：复用原助手气泡，清掉澄清态与上一次的流状态
+    assistantMsg.content = ''
+    assistantMsg.id = undefined
+    assistantMsg.taskId = undefined
+    assistantMsg.citations = []
+    assistantMsg.status = 'GENERATING'
+    assistantMsg.clarify = undefined
+    assistantMsg.stopped = false
+    assistantMsg.finishReason = undefined
+    assistantMsg.feedback = ''
+    assistantMsg.time = ''
+    if (userMsg && sceneHint !== 'AUTO') userMsg.sceneHint = sceneHint
+  } else {
+    userMsg = {
+      role: 'user',
+      content: text || t('kb.sentAttachments', { count: pending.length }),
+      rawContent: text,
+      time: now(),
+      attachments: pending.length ? pending.map((a) => ({ fileId: a.fileId, name: a.name })) : undefined,
+      sceneHint: sceneHint !== 'AUTO' ? sceneHint : undefined,
+    }
+    messages.value.push(userMsg)
+    messages.value.push({ role: 'assistant', content: '', time: '', status: 'GENERATING' })
+    assistantMsg = messages.value[messages.value.length - 1] as ChatMessage
+  }
+  const target = assistantMsg as ChatMessage
   sending.value = true
   await scrollBottom()
-  const kbScope = selectedKbs.value.slice()
+  const kbScope = (opts.kbScope ?? selectedKbs.value).slice()
+  let createdConvId = ''
   try {
     let cid = conversationId.value
     if (!cid) {
       const createBody: Record<string, any> = {
         title: (text || pending[0]?.name || t('kb.defaultTitle')).slice(0, 30),
-        primaryScene: 'KNOWLEDGE_QA',
+        primaryScene: 'AUTO',
       }
       if (kbScope.length) createBody.knowledgeBaseIds = kbScope
       const c = await api.post('/conversations', createBody, true)
@@ -736,33 +794,60 @@ async function submitQuestion(text: string, pending: PendingAttachment[]) {
       cid = String(c?.conversationId || c?.id || '')
       if (!cid) throw new Error(t('kb.retryLater'))
       conversationId.value = cid
+      createdConvId = cid
       rememberActive()
       void loadConversations(true)
     }
     const messageBody: Record<string, any> = {
       content: text,
-      sceneHint: 'KNOWLEDGE_QA',
+      sceneHint,
     }
     if (pending.length) messageBody.attachments = pending.map((a) => ({ fileId: a.fileId }))
     if (kbScope.length) messageBody.knowledgeBaseIds = kbScope
     const d = await api.post(`/conversations/${cid}/messages`, messageBody, true)
     if (seq !== activeSeq) return
+    const needClarify =
+      Boolean(d?.needClarify) || String(d?.status || '').toUpperCase() === 'NEED_CLARIFICATION'
+    if (needClarify) {
+      // A1 低置信度：后端不写消息、不建任务，这里只在本地面板展示提示与候选，选中后带场景重发
+      const question = String(d?.clarifyQuestion || '').trim() || t('kb.clarifyFallback')
+      const candidates = Array.isArray(d?.candidates)
+        ? d.candidates.map((v: any) => String(v)).filter(Boolean)
+        : []
+      target.content = question
+      target.status = 'CLARIFY'
+      target.clarify = { question, candidates, text, attachments: pending.slice(), kbScope: kbScope.slice() }
+      target.time = now()
+      // 新会话没有任何消息落库，清掉这张空会话，避免历史列表出现空对话
+      if (createdConvId) {
+        try {
+          await api.del(`/conversations/${createdConvId}`, true)
+          if (conversationId.value === createdConvId) {
+            conversationId.value = ''
+            rememberActive()
+          }
+        } catch {
+          /* 清理失败则保留空会话，下次选场景重发仍可复用 */
+        }
+      }
+      return
+    }
     const assistantId = String(d?.assistantMessageId || '')
     const taskId = String(d?.taskId || '')
-    assistantMsg.id = assistantId
-    assistantMsg.taskId = taskId
+    target.id = assistantId
+    target.taskId = taskId
     if (assistantId) {
-      await consumeAnswerStream(cid, assistantId, taskId, assistantMsg, seq)
+      await consumeAnswerStream(cid, assistantId, taskId, target, seq)
     } else {
-      assistantMsg.content = t('kb.noAnswer')
-      assistantMsg.status = 'COMPLETED'
-      assistantMsg.time = now()
+      target.content = t('kb.noAnswer')
+      target.status = 'COMPLETED'
+      target.time = now()
     }
   } catch (e) {
     if (seq === activeSeq) {
-      assistantMsg.content = t('kb.requestFailedWith', { reason: (e as Error).message || t('kb.retryLater') })
-      assistantMsg.status = 'FAILED'
-      assistantMsg.time = now()
+      target.content = t('kb.requestFailedWith', { reason: (e as Error).message || t('kb.retryLater') })
+      target.status = 'FAILED'
+      target.time = now()
     }
   } finally {
     if (seq === activeSeq) {
@@ -771,6 +856,26 @@ async function submitQuestion(text: string, pending: PendingAttachment[]) {
     }
     void loadConversations(true)
   }
+}
+
+/** A1 澄清：用户点选候选场景后，带该场景重发原问题 */
+async function chooseClarifyScene(m: ChatMessage, scene: string) {
+  if (sending.value || !m.clarify) return
+  const state = m.clarify
+  const idx = messages.value.indexOf(m)
+  let prevUser: ChatMessage | undefined
+  for (let j = idx - 1; j >= 0; j--) {
+    if (messages.value[j].role === 'user') {
+      prevUser = messages.value[j]
+      break
+    }
+  }
+  await submitQuestion(state.text, state.attachments, {
+    sceneHint: scene,
+    userMsg: prevUser,
+    reuseAssistant: m,
+    kbScope: state.kbScope,
+  })
 }
 
 /** 重试某条失败回答：取它前面的用户问题重新提交 */
@@ -795,7 +900,7 @@ async function retryMessage(m: ChatMessage, index: number) {
     toast(t('kb.retryNoQuestion'))
     return
   }
-  await submitQuestion(text, pending)
+  await submitQuestion(text, pending, { sceneHint: prev.sceneHint || 'AUTO' })
 }
 
 /** 复制回答文本（优先 Clipboard API，非安全上下文降级 execCommand） */
@@ -996,6 +1101,17 @@ onBeforeUnmount(() => {
                     >[{{ seg.cite }}]</span>
                     <template v-else>{{ seg.text }}</template>
                   </template>
+                </div>
+                <div v-if="m.clarify?.candidates?.length" class="qa-clarify-actions">
+                  <button
+                    v-for="scene in m.clarify.candidates"
+                    :key="scene"
+                    class="btn btn-sm qa-clarify-btn"
+                    :disabled="sending"
+                    @click="chooseClarifyScene(m, scene)"
+                  >
+                    {{ sceneLabel(scene) }}
+                  </button>
                 </div>
                 <div v-if="m.stopped && m.content" class="qa-sub qa-stopped-hint">{{ t('kb.stopped') }}</div>
                 <div v-if="m.attachments?.length" class="qa-msg-attach">
@@ -1399,6 +1515,20 @@ onBeforeUnmount(() => {
 }
 .qa-stopped-hint {
   margin-top: 4px;
+}
+.qa-clarify-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+.qa-clarify-btn {
+  border: 1px solid var(--primary);
+  color: var(--primary);
+  background: var(--card);
+}
+.qa-clarify-btn:hover:not(:disabled) {
+  background: var(--primary-light);
 }
 .qa-cite-card {
   transition: box-shadow 0.2s, background 0.2s;
