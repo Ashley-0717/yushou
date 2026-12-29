@@ -91,9 +91,9 @@ public class KbSearchServiceImpl implements KbSearchService {
         List<ChunkHit> hits;
         switch (mode) {
             case "VECTOR" -> hits = chunkMapper.searchVector(tenantId, kbId, indexVersion,
-                    embeddingService.toLiteral(embeddingService.embed(query)), topK);
+                    embeddingService.toLiteral(embeddingService.embed(query, resolveModel(kb))), topK);
             case "KEYWORD" -> hits = chunkMapper.searchKeyword(tenantId, kbId, indexVersion, query, topK);
-            default -> hits = hybridSearch(tenantId, kbId, indexVersion, query, topK);
+            default -> hits = hybridSearch(tenantId, kbId, indexVersion, query, topK, resolveModel(kb));
         }
 
         List<SearchChunk> chunks = new ArrayList<>(hits.size());
@@ -119,7 +119,8 @@ public class KbSearchServiceImpl implements KbSearchService {
         }
         int safeTopK = Math.max(1, Math.min(topK, MAX_TOP_K));
         int indexVersion = kb.getIndexVersion() == null ? 0 : kb.getIndexVersion();
-        List<ChunkHit> hits = hybridSearch(kb.getTenantId(), kb.getId(), indexVersion, query.trim(), safeTopK);
+        List<ChunkHit> hits = hybridSearch(kb.getTenantId(), kb.getId(), indexVersion, query.trim(), safeTopK,
+                resolveModel(kb));
         List<SearchChunk> chunks = new ArrayList<>(hits.size());
         String kbSensitivity = kb.getSensitivityLevel();
         for (ChunkHit hit : hits) {
@@ -128,7 +129,17 @@ public class KbSearchServiceImpl implements KbSearchService {
         return ChunkRelevanceFilter.filterAndRank(query, chunks, safeTopK);
     }
 
-    private List<ChunkHit> hybridSearch(long tenantId, long kbId, int indexVersion, String query, int topK) {
+    /**
+     * B1 迁移窗口一致性：查询必须按 kb 当前活跃索引模型嵌入（而非全局配置模型），
+     * 保证重建完成前「查询向量 × 切片向量」始终同模型，绝不出现跨模型余弦垃圾结果。
+     */
+    private static String resolveModel(KnowledgeBase kb) {
+        return StringUtils.hasText(kb.getEmbeddingModel())
+                ? kb.getEmbeddingModel() : EmbeddingService.LOCAL_HASH_MODEL;
+    }
+
+    private List<ChunkHit> hybridSearch(long tenantId, long kbId, int indexVersion, String query, int topK,
+                                        String modelId) {
         // 过滤条件（租户/知识库/未删除/当前索引版本）下 HNSW 默认后过滤可能召回不足：
         // READ_ONLY 事务内与 MyBatis 共享同一连接，SET LOCAL 对本次召回生效。
         try {
@@ -137,7 +148,7 @@ public class KbSearchServiceImpl implements KbSearchService {
             // 非事务环境或 pgvector 版本不支持时退化为默认扫描，不影响查询正确性
         }
         int candidateLimit = Math.min(Math.max(topK * 3, 10), 60);
-        String queryVector = embeddingService.toLiteral(embeddingService.embed(query));
+        String queryVector = embeddingService.toLiteral(embeddingService.embed(query, modelId));
         List<ChunkHit> vectorHits = chunkMapper.searchVector(tenantId, kbId, indexVersion, queryVector, candidateLimit);
         List<ChunkHit> keywordHits = chunkMapper.searchKeyword(tenantId, kbId, indexVersion, query, candidateLimit);
 

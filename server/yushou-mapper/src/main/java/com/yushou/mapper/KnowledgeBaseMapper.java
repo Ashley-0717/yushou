@@ -190,6 +190,15 @@ public interface KnowledgeBaseMapper extends BaseMapper<KnowledgeBase> {
                          @Param("lastIndexedAt") OffsetDateTime lastIndexedAt,
                          @Param("failedReason") String failedReason);
 
+    /** B1：重建成功后回写活跃索引模型（与 updateIndexState 同事务原子切换；不改 version，避免影响用户编辑乐观锁） */
+    @Update("""
+            UPDATE knowledge_base
+               SET embedding_model = #{model}, updated_at = now()
+             WHERE id = #{id} AND tenant_id = #{tenantId} AND deleted_at IS NULL
+            """)
+    int updateEmbeddingModel(@Param("id") long id, @Param("tenantId") long tenantId,
+                             @Param("model") String model);
+
     @Update("""
             UPDATE knowledge_base
                SET document_count = #{documentCount}, chunk_count = #{chunkCount}, updated_at = now()

@@ -25,7 +25,7 @@ import java.util.Locale;
  * 知识库切片与向量化：
  *  - 输入为 document.parse_blocks（解析管道产物，JSONB 数组：{ text/content, pageNo/page, sectionPath, blockType/type }）；
  *  - 每块正文按约 600 字合并/切分，正文为空时退化为文档名切片，保证刚上传未解析的文档也能进入检索；
- *  - 向量由 EmbeddingService 本地生成（1024 维），写入 document_chunk.embedding；
+ *  - 向量由 EmbeddingService 按知识库活跃模型批量嵌入（1024 维），写入 document_chunk.embedding；
  *  - 重建索引时按新 index_version 写入、成功后原子切换并清理旧版本切片。
  */
 @Service
@@ -57,13 +57,20 @@ public class KbIndexServiceImpl implements KbIndexService {
 
     /**
      * 为某一文档在指定知识库下生成切片并写入库（调用方负责创建关联与更新关联状态）。
+     * B1：先 buildChunks 再按 modelId 批量嵌入（embedBatch 内部按 ≤batchSize 分批），模型与向量严格一致。
      *
      * @return 写入的切片数
      */
     @Override
-    public int insertChunks(KnowledgeBase kb, Document doc, int indexVersion) {
+    public int insertChunks(KnowledgeBase kb, Document doc, int indexVersion, String modelId) {
         List<ChunkDraft> drafts = buildChunks(doc);
         String sensitivity = maxLevel(doc.getSensitivityLevel(), kb.getSensitivityLevel());
+        String model = StringUtils.hasText(modelId) ? modelId : EmbeddingService.LOCAL_HASH_MODEL;
+        List<String> contents = new ArrayList<>(drafts.size());
+        for (ChunkDraft draft : drafts) {
+            contents.add(draft.content());
+        }
+        List<float[]> vectors = embeddingService.embedBatch(contents, model);
         int index = 0;
         for (ChunkDraft draft : drafts) {
             ChunkInsert c = new ChunkInsert();
@@ -72,7 +79,7 @@ public class KbIndexServiceImpl implements KbIndexService {
             c.setKbId(kb.getId());
             c.setDocumentId(doc.getId());
             c.setIndexVersion(indexVersion);
-            c.setChunkIndex(index++);
+            c.setChunkIndex(index);
             c.setContent(draft.content());
             c.setContentHash(KbHash.sha256Hex(draft.content()));
             c.setPageNo(draft.pageNo());
@@ -81,8 +88,9 @@ public class KbIndexServiceImpl implements KbIndexService {
             c.setTokenCount(estimateTokens(draft.content()));
             c.setSensitivityLevel(sensitivity);
             c.setEffectiveDate(doc.getEffectiveDate());
-            c.setEmbedding(embeddingService.toLiteral(embeddingService.embed(draft.content())));
+            c.setEmbedding(embeddingService.toLiteral(vectors.get(index)));
             chunkMapper.insertChunk(c);
+            index++;
         }
         return drafts.size();
     }

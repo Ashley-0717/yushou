@@ -5,6 +5,8 @@ import com.yushou.api.admin.support.ReauthGuard;
 import com.yushou.api.document.service.DocAccessService;
 import com.yushou.api.framework.auth.UserPrincipal;
 import com.yushou.api.knowledge.dto.AddDocumentsRequest;
+import com.yushou.api.knowledge.dto.AclInput;
+import com.yushou.api.knowledge.dto.CreateKnowledgeBaseRequest;
 import com.yushou.api.knowledge.dto.DeleteKnowledgeBaseResponse;
 import com.yushou.api.knowledge.dto.ReindexRequest;
 import com.yushou.api.knowledge.dto.ReindexResponse;
@@ -68,6 +70,7 @@ class KnowledgeBaseReindexAndDeleteTest {
     private KbIndexService indexService;
     private ReauthGuard reauthGuard;
     private DocAccessService docAccess;
+    private com.yushou.api.knowledge.service.EmbeddingService embeddingService;
     private KnowledgeBaseServiceImpl service;
     private UserPrincipal user;
     private KnowledgeBase kb;
@@ -86,10 +89,12 @@ class KnowledgeBaseReindexAndDeleteTest {
         indexService = mock(KbIndexService.class);
         reauthGuard = mock(ReauthGuard.class);
         docAccess = mock(DocAccessService.class);
+        embeddingService = mock(com.yushou.api.knowledge.service.EmbeddingService.class);
+        when(embeddingService.activeModelId()).thenReturn("local-hash-1.0");
 
         service = new KnowledgeBaseServiceImpl(access, kbMapper, aclMapper, linkMapper, documentMapper,
                 chunkMapper, reindexJobMapper, taskRecordMapper, auditRecordMapper, indexService,
-                reauthGuard, new ObjectMapper(), docAccess);
+                reauthGuard, new ObjectMapper(), docAccess, embeddingService);
 
         user = new UserPrincipal(String.valueOf(USER_ID), String.valueOf(TENANT_ID), "",
                 "李艳雪", "", null, null, 1);
@@ -216,5 +221,120 @@ class KnowledgeBaseReindexAndDeleteTest {
         assertThat(resp.kbId()).isEqualTo(String.valueOf(KB_ID));
         verify(reauthGuard).require("ra_valid-token");
         verify(kbMapper).softDelete(KB_ID, TENANT_ID);
+    }
+
+    // ------------------------------------------------------------------ B1 Task 3：模型标识真值与迁移
+
+    @Test
+    void createDefaultsToActiveModelWithKey() {
+        when(embeddingService.activeModelId()).thenReturn("text-embedding-v4");
+        java.util.concurrent.atomic.AtomicReference<KnowledgeBase> inserted = new java.util.concurrent.atomic.AtomicReference<>();
+        org.mockito.Mockito.doAnswer(inv -> {
+            inserted.set(inv.getArgument(0));
+            return 1;
+        }).when(kbMapper).insert(any(KnowledgeBase.class));
+        when(kbMapper.selectActive(anyLong(), eq(TENANT_ID))).thenAnswer(inv -> inserted.get());
+        when(aclMapper.selectByKb(eq(TENANT_ID), anyLong())).thenReturn(List.of());
+
+        service.create(new CreateKnowledgeBaseRequest("新库", null,
+                new AclInput("ALL", null, null, null), "L2", null, null));
+
+        assertThat(inserted.get().getEmbeddingModel()).isEqualTo("text-embedding-v4");
+    }
+
+    @Test
+    void createDefaultsToHashWithoutKey() {
+        // setUp 默认 activeModelId=local-hash-1.0（无密钥）
+        java.util.concurrent.atomic.AtomicReference<KnowledgeBase> inserted = new java.util.concurrent.atomic.AtomicReference<>();
+        org.mockito.Mockito.doAnswer(inv -> {
+            inserted.set(inv.getArgument(0));
+            return 1;
+        }).when(kbMapper).insert(any(KnowledgeBase.class));
+        when(kbMapper.selectActive(anyLong(), eq(TENANT_ID))).thenAnswer(inv -> inserted.get());
+        when(aclMapper.selectByKb(eq(TENANT_ID), anyLong())).thenReturn(List.of());
+
+        service.create(new CreateKnowledgeBaseRequest("新库", null,
+                new AclInput("ALL", null, null, null), "L2", null, null));
+
+        assertThat(inserted.get().getEmbeddingModel()).isEqualTo("local-hash-1.0");
+    }
+
+    @Test
+    void updateModelChangeEnqueuesReindex() {
+        kb.setEmbeddingModel("local-hash-1.0");
+        kb.setVersion(0);
+        when(kbMapper.updateWithVersion(any(KnowledgeBase.class), eq(0))).thenReturn(1);
+        when(kbMapper.selectActive(KB_ID, TENANT_ID)).thenReturn(kb);
+        when(aclMapper.selectByKb(TENANT_ID, KB_ID)).thenReturn(List.of());
+        when(kbMapper.lockActive(KB_ID, TENANT_ID)).thenReturn(kb);
+        when(reindexJobMapper.countActive(TENANT_ID, KB_ID)).thenReturn(0L);
+        when(linkMapper.countActiveDocuments(TENANT_ID, KB_ID)).thenReturn(0L);
+
+        service.update(String.valueOf(KB_ID),
+                new UpdateKnowledgeBaseRequest(null, null, null, null, "text-embedding-v4", null, 0));
+
+        // 模型标识不直接写：仍为旧模型，迁移经重建任务原子切换
+        assertThat(kb.getEmbeddingModel()).isEqualTo("local-hash-1.0");
+        ArgumentCaptor<KnowledgeBaseReindexJob> captor = ArgumentCaptor.forClass(KnowledgeBaseReindexJob.class);
+        verify(reindexJobMapper).insert(captor.capture());
+        assertThat(captor.getValue().getTargetEmbeddingModel()).isEqualTo("text-embedding-v4");
+        verify(kbMapper).updateIndexStatus(KB_ID, TENANT_ID, "REBUILDING");
+    }
+
+    @Test
+    void updateModelChangeRejectedWhenActiveJobExists() {
+        kb.setEmbeddingModel("local-hash-1.0");
+        kb.setVersion(0);
+        when(kbMapper.updateWithVersion(any(KnowledgeBase.class), eq(0))).thenReturn(1);
+        when(kbMapper.lockActive(KB_ID, TENANT_ID)).thenReturn(kb);
+        when(reindexJobMapper.countActive(TENANT_ID, KB_ID)).thenReturn(1L);
+
+        assertThatThrownBy(() -> service.update(String.valueOf(KB_ID),
+                new UpdateKnowledgeBaseRequest(null, null, null, null, "text-embedding-v4", null, 0)))
+                .isInstanceOf(BizException.class)
+                .satisfies(e -> assertThat(((BizException) e).getErrorCode()).isEqualTo("A0430"));
+        verify(reindexJobMapper, never()).insert(any(KnowledgeBaseReindexJob.class));
+    }
+
+    @Test
+    void reindexTargetDefaultsToActiveModelWithKey() {
+        kb.setEmbeddingModel("local-hash-1.0");
+        when(embeddingService.activeModelId()).thenReturn("text-embedding-v4");
+        when(kbMapper.lockActive(KB_ID, TENANT_ID)).thenReturn(kb);
+        when(reindexJobMapper.countActive(TENANT_ID, KB_ID)).thenReturn(0L);
+        when(linkMapper.countActiveDocuments(TENANT_ID, KB_ID)).thenReturn(0L);
+
+        service.reindex(String.valueOf(KB_ID), new ReindexRequest("迁移到真实模型"));
+
+        ArgumentCaptor<KnowledgeBaseReindexJob> captor = ArgumentCaptor.forClass(KnowledgeBaseReindexJob.class);
+        verify(reindexJobMapper).insert(captor.capture());
+        assertThat(captor.getValue().getTargetEmbeddingModel()).isEqualTo("text-embedding-v4");
+    }
+
+    @Test
+    void reindexTargetDefaultsToKbModelWithoutKey() {
+        kb.setEmbeddingModel("local-hash-1.0");
+        // setUp 默认 activeModelId=local-hash-1.0（无密钥）→ 保持 kb 现模型
+        when(kbMapper.lockActive(KB_ID, TENANT_ID)).thenReturn(kb);
+        when(reindexJobMapper.countActive(TENANT_ID, KB_ID)).thenReturn(0L);
+        when(linkMapper.countActiveDocuments(TENANT_ID, KB_ID)).thenReturn(0L);
+
+        service.reindex(String.valueOf(KB_ID), new ReindexRequest("常规重建"));
+
+        ArgumentCaptor<KnowledgeBaseReindexJob> captor = ArgumentCaptor.forClass(KnowledgeBaseReindexJob.class);
+        verify(reindexJobMapper).insert(captor.capture());
+        assertThat(captor.getValue().getTargetEmbeddingModel()).isEqualTo("local-hash-1.0");
+    }
+
+    @Test
+    void reindexExplicitInvalidModelRejected() {
+        when(kbMapper.lockActive(KB_ID, TENANT_ID)).thenReturn(kb);
+        when(reindexJobMapper.countActive(TENANT_ID, KB_ID)).thenReturn(0L);
+
+        assertThatThrownBy(() -> service.reindex(String.valueOf(KB_ID),
+                new ReindexRequest("非法模型", "bogus-model")))
+                .isInstanceOf(BizException.class)
+                .satisfies(e -> assertThat(((BizException) e).getErrorCode()).isEqualTo("A0402"));
+        verify(reindexJobMapper, never()).insert(any(KnowledgeBaseReindexJob.class));
     }
 }

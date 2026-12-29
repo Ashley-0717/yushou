@@ -25,14 +25,6 @@ public interface EmbeddingService {
     /** 按指定模型生成 L2 归一化后的 1024 维向量。非法模型抛 BizException(PARAM_INVALID)。 */
     float[] embed(String text, String modelId);
 
-    /**
-     * 兼容旧调用点的单参嵌入：固定走哈希模型，保持 V1.0 行为（无论是否配置密钥）。
-     * Task 3 全链路接线后调用方改为显式传 kb 活跃模型，此默认方法届时移除。
-     */
-    default float[] embed(String text) {
-        return embed(text, LOCAL_HASH_MODEL);
-    }
-
     /** 批量嵌入：默认循环 embed；真实模型实现覆写为批量 HTTP（单批 ≤batchSize）。 */
     default List<float[]> embedBatch(List<String> texts, String modelId) {
         List<float[]> result = new ArrayList<>(texts.size());
