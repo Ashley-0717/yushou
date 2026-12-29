@@ -84,4 +84,34 @@ class ChunkRelevanceFilterTest {
         assertThat(ChunkRelevanceFilter.filterAndRank(List.of(), 8)).isEmpty();
         assertThat(ChunkRelevanceFilter.filterAndRank(null, 8)).isEmpty();
     }
+
+    @Test
+    void filterAndRankWithQueryDropsUnrelatedChunksEvenWhenScoresAreHigh() {
+        SearchChunk k1 = new SearchChunk("k1", "d1", "刻意练习.docx", 1, "", "一、什么是刻意练习？",
+                "0.80", "", "L1", "");
+        SearchChunk k2 = new SearchChunk("k2", "d1", "刻意练习.docx", 1, "", "刻意练习是一种有目的的练习",
+                "0.72", "", "L1", "");
+        SearchChunk k3 = new SearchChunk("k3", "d2", "费曼学习1", 1, "", "第四，精进需要刻意练习。",
+                "0.70", "", "L1", "");
+        SearchChunk b1 = new SearchChunk("b1", "d3", "MyISAM和InnoDB的区别.md", 1, "",
+                "**B+树为什么IO的次数会更少：**", "0.66", "", "L1", "");
+        SearchChunk b2 = new SearchChunk("b2", "d3", "MyISAM和InnoDB的区别.md", 1, "",
+                "违反最左前缀：跳过某列，后面列全废", "0.64", "", "L1", "");
+        SearchChunk a1 = new SearchChunk("a1", "d4", "Agent的记忆怎么设计.docx", 1, "",
+                "16.Agent 的记忆怎么设计? 短期 Redis / Memory", "0.62", "", "L1", "");
+
+        List<SearchChunk> result = ChunkRelevanceFilter.filterAndRank("什么是刻意练习",
+                List.of(k1, k2, k3, b1, b2, a1), 5);
+
+        assertThat(result).extracting(SearchChunk::chunkId).containsExactly("k1", "k2", "k3");
+    }
+
+    @Test
+    void filterAndRankWithOnlyQuestionWordsFallsBackToScoreFiltering() {
+        List<SearchChunk> result = ChunkRelevanceFilter.filterAndRank("为什么", List.of(
+                chunk("high", "d1", "0.9"),
+                chunk("low", "d2", "0.4")), 5);
+
+        assertThat(result).extracting(SearchChunk::chunkId).containsExactly("high");
+    }
 }

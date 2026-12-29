@@ -14,7 +14,8 @@ import java.util.Objects;
  * 知识问答引用切片的相关性过滤与排序：
  *  - 丢弃分数无法解析、为负、低于绝对阈值 {@link #MIN_SCORE} 的切片；
  *  - 以最高分为基准做相对阈值（{@link #RELATIVE_RATIO}）过滤，避免低分切片因“每库各取 topN”被凑进引用；
- *  - 同一文档最多保留 {@link #MAX_PER_DOCUMENT} 条，最终按分数降序取前 N 条。
+ *  - 同一文档最多保留 {@link #MAX_PER_DOCUMENT} 条，最终按分数降序取前 N 条；
+ *  - 带查询词的重载还会要求切片命中查询核心词（见 {@link QueryTerms}），拦住“分数偏高但字面完全无关”的切片。
  */
 public final class ChunkRelevanceFilter {
 
@@ -31,9 +32,22 @@ public final class ChunkRelevanceFilter {
     }
 
     /**
-     * 合并多知识库结果后的过滤、排序、限流与截断。
+     * 带查询词的过滤排序：先要求切片命中查询核心词（{@link QueryTerms}），再按分数阈值、文档上限与条数截断。
+     * query 无法提取核心词（纯疑问词/客套话）时不做词面过滤，仅按分数阈值处理。
+     */
+    public static List<SearchChunk> filterAndRank(String query, Collection<SearchChunk> chunks, int maxCitations) {
+        return filterAndRank(chunks, maxCitations, QueryTerms.extract(query));
+    }
+
+    /**
+     * 合并多知识库结果后的过滤、排序、限流与截断（不做词面过滤，兼容既有调用与单测）。
      */
     public static List<SearchChunk> filterAndRank(Collection<SearchChunk> chunks, int maxCitations) {
+        return filterAndRank(chunks, maxCitations, List.of());
+    }
+
+    private static List<SearchChunk> filterAndRank(Collection<SearchChunk> chunks, int maxCitations,
+                                                   List<String> terms) {
         if (chunks == null || chunks.isEmpty() || maxCitations <= 0) {
             return List.of();
         }
@@ -45,6 +59,9 @@ public final class ChunkRelevanceFilter {
             }
             double score = parseScore(chunk.score());
             if (Double.isNaN(score) || score < MIN_SCORE) {
+                continue;
+            }
+            if (!terms.isEmpty() && !QueryTerms.matches(chunk.content(), terms)) {
                 continue;
             }
             candidates.add(chunk);

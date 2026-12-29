@@ -62,7 +62,7 @@ public class TaskRunServiceImpl implements TaskRunService {
 
     private static final Logger log = LoggerFactory.getLogger(TaskRunServiceImpl.class);
 
-    private static final int MAX_CITATIONS = 8;
+    private static final int MAX_CITATIONS = 5;
     private static final int SEARCH_TOP_K = 5;
     private static final int MAX_KBS = 50;
     private static final int QUOTE_CHARS = 200;
@@ -449,7 +449,7 @@ public class TaskRunServiceImpl implements TaskRunService {
                 merged.putIfAbsent(chunk.chunkId(), chunk);
             }
         }
-        List<SearchChunk> ranked = ChunkRelevanceFilter.filterAndRank(merged.values(), MAX_CITATIONS);
+        List<SearchChunk> ranked = ChunkRelevanceFilter.filterAndRank(query, merged.values(), MAX_CITATIONS);
         if (ranked.isEmpty()) {
             String answer = "未在可检索的知识库范围内找到与该问题直接相关的内容。"
                     + "建议补充关键词、确认相关文档已解析入索引，或检查知识库访问权限。";

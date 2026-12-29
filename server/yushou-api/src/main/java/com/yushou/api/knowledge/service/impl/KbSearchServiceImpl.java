@@ -125,7 +125,7 @@ public class KbSearchServiceImpl implements KbSearchService {
         for (ChunkHit hit : hits) {
             chunks.add(toChunk(hit, kbSensitivity));
         }
-        return ChunkRelevanceFilter.filterByMinScore(chunks);
+        return ChunkRelevanceFilter.filterAndRank(query, chunks, safeTopK);
     }
 
     private List<ChunkHit> hybridSearch(long tenantId, long kbId, int indexVersion, String query, int topK) {
