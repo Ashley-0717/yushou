@@ -180,6 +180,7 @@ public class ConfirmationExecutionServiceImpl implements ConfirmationExecutionSe
                 case "CALENDAR_INVITE" -> executeCalendarInvite(record, payload);
                 case "WORK_ITEM_SYNC" -> executeWorkItemSync(record, payload);
                 case "MINUTES_DISTRIBUTE" -> executeMinutesDistribute(record, payload);
+                case "APPROVAL_SUBMIT" -> executeApprovalSubmit(record, payload);
                 default -> ExecutionOutcome.fail("C0201", "external execution is not configured for "
                         + record.getConfirmationType(), "外部系统尚未接入，确认单未能执行。");
             };
@@ -825,6 +826,25 @@ public class ConfirmationExecutionServiceImpl implements ConfirmationExecutionSe
         return null;
     }
 
+    // ================================================================== APPROVAL_SUBMIT
+
+    /**
+     * 任务中心手工任务的结果确认（日程建议 / 任务协作建议）：确认通过即视为采纳任务结果，
+     * 不再触发外部写操作；任务由 {@link #handleTask} 统一置为成功。
+     */
+    private ExecutionOutcome executeApprovalSubmit(Confirmation record, Map<String, Object> payload) {
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("approved", true);
+        if (payload.get("scene") != null) {
+            result.put("scene", String.valueOf(payload.get("scene")));
+        }
+        if (payload.get("taskId") != null) {
+            result.put("taskId", String.valueOf(payload.get("taskId")));
+        }
+        result.put("confirmationId", String.valueOf(record.getId()));
+        return ExecutionOutcome.ok(result);
+    }
+
     // ================================================================== 任务联动
 
     private void handleTask(Confirmation record, ExecutionOutcome outcome, Map<String, Object> result) {
@@ -841,8 +861,10 @@ public class ConfirmationExecutionServiceImpl implements ConfirmationExecutionSe
             Map<String, Object> refs = parseMap(task.getOutputRefs());
             refs.put("confirmationId", String.valueOf(record.getId()));
             refs.putAll(result);
-            taskExecution.completeTask(record.getTaskId(), record.getTenantId(),
-                    truncate("确认已执行：" + nullToEmpty(record.getTitle()), 5000), refs);
+            String summary = StringUtils.hasText(task.getResultSummary())
+                    ? task.getResultSummary()
+                    : truncate("确认已执行：" + nullToEmpty(record.getTitle()), 5000);
+            taskExecution.completeTask(record.getTaskId(), record.getTenantId(), truncate(summary, 5000), refs);
         } else {
             stepMapper.failByConfirmation(record.getTenantId(), record.getId(),
                     outcome.errorCode(), truncate(outcome.errorMessage(), 500));

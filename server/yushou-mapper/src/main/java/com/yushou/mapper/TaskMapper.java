@@ -29,6 +29,7 @@ public interface TaskMapper extends BaseMapper<Task> {
             JOIN app_user u ON u.id = t.user_id AND u.tenant_id = t.tenant_id AND u.deleted_at IS NULL
             </if>
             WHERE t.tenant_id = #{tenantId}
+              AND t.conversation_id IS NULL
               AND t.status IN ('CREATED', 'PLANNING', 'RUNNING', 'WAITING_CONFIRM', 'PAUSED')
             <if test="deptId != null"> AND u.dept_id = #{deptId}</if>
             </script>
@@ -47,6 +48,7 @@ public interface TaskMapper extends BaseMapper<Task> {
             JOIN app_user u ON u.id = t.user_id AND u.tenant_id = t.tenant_id AND u.deleted_at IS NULL
             </if>
             WHERE t.tenant_id = #{tenantId}
+              AND t.conversation_id IS NULL
               AND t.status IN ('SUCCEEDED', 'FAILED', 'CANCELLED')
             <if test="deptId != null"> AND u.dept_id = #{deptId}</if>
             </script>
@@ -94,7 +96,10 @@ public interface TaskMapper extends BaseMapper<Task> {
                 AND (t.title ILIKE CONCAT('%', #{keyword}, '%')
                      OR t.result_summary ILIKE CONCAT('%', #{keyword}, '%'))
               </if>
-              <if test="conversationId != null"> AND t.conversation_id = #{conversationId} </if>
+              <choose>
+                <when test="conversationId != null"> AND t.conversation_id = #{conversationId} </when>
+                <otherwise> AND t.conversation_id IS NULL </otherwise>
+              </choose>
               <if test="createdFrom != null"> AND t.created_at &gt;= #{createdFrom} </if>
               <if test="createdTo != null"> AND t.created_at &lt;= #{createdTo} </if>
             ORDER BY
@@ -146,7 +151,10 @@ public interface TaskMapper extends BaseMapper<Task> {
                 AND (t.title ILIKE CONCAT('%', #{keyword}, '%')
                      OR t.result_summary ILIKE CONCAT('%', #{keyword}, '%'))
               </if>
-              <if test="conversationId != null"> AND t.conversation_id = #{conversationId} </if>
+              <choose>
+                <when test="conversationId != null"> AND t.conversation_id = #{conversationId} </when>
+                <otherwise> AND t.conversation_id IS NULL </otherwise>
+              </choose>
               <if test="createdFrom != null"> AND t.created_at &gt;= #{createdFrom} </if>
               <if test="createdTo != null"> AND t.created_at &lt;= #{createdTo} </if>
             </script>
@@ -220,6 +228,17 @@ public interface TaskMapper extends BaseMapper<Task> {
              WHERE id = #{id} AND tenant_id = #{tenantId}
             """)
     int completeTask(@Param("id") long id, @Param("tenantId") long tenantId,
+                     @Param("resultSummary") String resultSummary, @Param("outputRefs") String outputRefs);
+
+    /** 任务等待确认期间先写回阶段性结果与产物引用，便于详情页预览 */
+    @Update("""
+            UPDATE task
+               SET result_summary = #{resultSummary},
+                   output_refs = CAST(#{outputRefs} AS jsonb),
+                   updated_at = now()
+             WHERE id = #{id} AND tenant_id = #{tenantId}
+            """)
+    int updateResult(@Param("id") long id, @Param("tenantId") long tenantId,
                      @Param("resultSummary") String resultSummary, @Param("outputRefs") String outputRefs);
 
     @Update("""

@@ -23,9 +23,7 @@ import com.yushou.api.document.service.DocAccessService;
 import com.yushou.model.entity.FileObject;
 import com.yushou.mapper.FileObjectMapper;
 import com.yushou.model.entity.Document;
-import com.yushou.model.entity.KnowledgeBase;
 import com.yushou.mapper.DocumentMapper;
-import com.yushou.mapper.KnowledgeBaseMapper;
 import com.yushou.api.knowledge.service.KbAccessService;
 import com.yushou.api.knowledge.support.KbIds;
 import com.yushou.api.task.dto.CreateTaskRequest;
@@ -79,9 +77,9 @@ public class TaskCenterServiceImpl implements TaskCenterService {
 
     private static final Logger log = LoggerFactory.getLogger(TaskCenterServiceImpl.class);
 
+    /** 任务中心可手工创建的场景：知识问答已由对话历史模块独立承载，不再通过任务中心创建 */
     private static final Set<String> TASK_SCENES = Set.of(
-            "MEETING_MINUTES", "DOCUMENT_PROCESSING", "SCHEDULE_MANAGEMENT",
-            "KNOWLEDGE_QA", "TASK_COLLABORATION");
+            "MEETING_MINUTES", "DOCUMENT_PROCESSING", "SCHEDULE_MANAGEMENT", "TASK_COLLABORATION");
     private static final Set<String> TASK_STATUSES = Set.of(
             "CREATED", "PLANNING", "RUNNING", "WAITING_CONFIRM", "PAUSED", "SUCCEEDED", "FAILED", "CANCELLED");
     private static final Set<String> TARGET_STATUSES = Set.of("PAUSED", "RUNNING", "CANCELLED", "PLANNING");
@@ -110,7 +108,6 @@ public class TaskCenterServiceImpl implements TaskCenterService {
     private final ConversationMessageMapper messageMapper;
     private final FileObjectMapper fileObjectMapper;
     private final DocumentMapper documentMapper;
-    private final KnowledgeBaseMapper kbMapper;
     private final AuditService audit;
     private final DataScopeService dataScopeService;
     private final ObjectMapper objectMapper;
@@ -128,7 +125,6 @@ public class TaskCenterServiceImpl implements TaskCenterService {
                              ConversationMessageMapper messageMapper,
                              FileObjectMapper fileObjectMapper,
                              DocumentMapper documentMapper,
-                             KnowledgeBaseMapper kbMapper,
                              AuditService audit,
                              DataScopeService dataScopeService,
                              ObjectMapper objectMapper,
@@ -145,7 +141,6 @@ public class TaskCenterServiceImpl implements TaskCenterService {
         this.messageMapper = messageMapper;
         this.fileObjectMapper = fileObjectMapper;
         this.documentMapper = documentMapper;
-        this.kbMapper = kbMapper;
         this.audit = audit;
         this.dataScopeService = dataScopeService;
         this.objectMapper = objectMapper;
@@ -500,6 +495,12 @@ public class TaskCenterServiceImpl implements TaskCenterService {
             if ("CANCELLED".equals(target)) {
                 stepMapper.cancelOpenSteps(taskId, tenantId);
                 confirmationMapper.cancelPendingByTask(tenantId, taskId);
+                taskRunService.interrupt(taskId);
+            } else if ("PAUSED".equals(target)) {
+                taskRunService.interrupt(taskId);
+                if (!taskRunService.isActive(taskId)) {
+                    stepMapper.skipRunningSteps(taskId, tenantId, "", "任务已暂停");
+                }
             } else if ("RUNNING".equals(target)) {
                 if (!taskRunService.isActive(taskId)) {
                     taskRunService.submit(taskId, tenantId, task.getUserId(), user, task.getScene(), TraceContext.currentOrNew());
@@ -547,6 +548,12 @@ public class TaskCenterServiceImpl implements TaskCenterService {
             userName = String.valueOf(userId);
         }
         taskMapper.updateTakeover(taskId, tenantId, userId, userName);
+        // 接管后立即中断执行线程，并关闭待确认的确认单与未完成步骤
+        taskRunService.interrupt(taskId);
+        confirmationMapper.cancelPendingByTask(tenantId, taskId);
+        if (!taskRunService.isActive(taskId)) {
+            stepMapper.skipRunningSteps(taskId, tenantId, "", "任务已被人工接管");
+        }
         Map<String, Object> event = new LinkedHashMap<>();
         event.put("taskId", String.valueOf(taskId));
         event.put("status", "PAUSED");
@@ -818,9 +825,6 @@ public class TaskCenterServiceImpl implements TaskCenterService {
         if ("DOCUMENT_PROCESSING".equals(scene) && params.containsKey("documentIds")) {
             List<String> docIds = validateDocumentIds(params.get("documentIds"), tenantId, user);
             params.put("documentIds", docIds);
-        } else if ("KNOWLEDGE_QA".equals(scene) && params.containsKey("knowledgeBaseIds")) {
-            List<String> kbIds = validateKnowledgeBaseIds(params.get("knowledgeBaseIds"), tenantId, user);
-            params.put("knowledgeBaseIds", kbIds);
         } else if ("MEETING_MINUTES".equals(scene) && params.get("meetingId") != null) {
             params.put("meetingId", scalarText(params.get("meetingId"), "parameters.meetingId", 64));
         } else if ("SCHEDULE_MANAGEMENT".equals(scene) && params.get("draftId") != null) {
@@ -854,27 +858,6 @@ public class TaskCenterServiceImpl implements TaskCenterService {
                 throw new BizException(ErrorCode.NOT_FOUND, "document not found: " + docId);
             }
             docAccess.requireReadable(doc, user);
-        }
-        return new ArrayList<>(result);
-    }
-
-    private List<String> validateKnowledgeBaseIds(Object raw, long tenantId, UserPrincipal user) {
-        if (!(raw instanceof List<?> list)) {
-            throw new BizException(ErrorCode.PARAM_INVALID, "parameters.knowledgeBaseIds must be an array");
-        }
-        if (list.size() > 50) {
-            throw new BizException(ErrorCode.PARAM_OUT_OF_RANGE, "knowledgeBaseIds must contain at most 50 items");
-        }
-        LinkedHashSet<String> result = new LinkedHashSet<>();
-        for (Object item : list) {
-            long kbId = parseId(String.valueOf(item), "parameters.knowledgeBaseIds");
-            if (!result.add(String.valueOf(kbId))) {
-                continue;
-            }
-            KnowledgeBase kb = kbAccess.requireKb(tenantId, kbId);
-            if (!kbAccess.canRead(kb, user)) {
-                throw new BizException(ErrorCode.DATA_FORBIDDEN, "knowledge base is not visible to current user: " + kbId);
-            }
         }
         return new ArrayList<>(result);
     }
