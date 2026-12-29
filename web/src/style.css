@@ -208,6 +208,11 @@ tr:hover td{background:#fafbfc}
 .cal-cell .ev.green{background:var(--green-bg);border-color:var(--green);color:var(--green)}
 .cal-cell .ev.dashed{border-style:dashed;color:var(--text-3);background:#fff}
 .conflict-box{border:1px solid #fde68a;background:var(--orange-bg);border-radius:8px;padding:10px 14px;font-size:calc(12.5px * var(--fs, 1));color:var(--orange);margin-top:10px;display:flex;gap:8px;align-items:flex-start;line-height:calc(1.6 * var(--lh, 1))}
+.conflict-row{margin-bottom:4px}
+.conflict-row:last-child{margin-bottom:0}
+.conflict-tag{display:inline-block;padding:1px 6px;border-radius:4px;font-size:calc(11px * var(--fs, 1));font-weight:600;margin-right:4px;vertical-align:1px}
+.conflict-tag.conflict-person{background:var(--primary-light);color:var(--primary-dark)}
+.conflict-tag.conflict-room{background:var(--orange-bg);color:var(--orange);border:1px solid var(--orange)}
 
 /* ===== Docs ===== */
 .docs-layout{display:grid;grid-template-columns:300px 1fr;gap:16px}

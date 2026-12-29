@@ -260,7 +260,7 @@ public class ScheduleServiceImpl implements ScheduleService {
         List<ScheduleAlternativeVO> alternatives = new ArrayList<>();
         if (missingFields.isEmpty()) {
             ScheduleConflictContext context = new ScheduleConflictContext(tenantId, userId,
-                    toParticipants(attendees), null, zone, now);
+                    toParticipants(attendees), roomId, roomName, null, zone, now);
             ConflictResult result = detectConflicts(context, startTime, endTime, true);
             conflicts = result.conflicts();
             alternatives = result.alternatives();
@@ -407,7 +407,7 @@ public class ScheduleServiceImpl implements ScheduleService {
         }
         if (missingFields.isEmpty()) {
             ScheduleConflictContext context = new ScheduleConflictContext(tenantId, userId,
-                    toParticipants(attendees), null, zone, now);
+                    toParticipants(attendees), roomId, roomName, null, zone, now);
             ConflictResult result = detectConflicts(context, startTime, endTime, true);
             conflicts = result.conflicts();
             alternatives = result.alternatives();
@@ -699,7 +699,7 @@ public class ScheduleServiceImpl implements ScheduleService {
         String organizerName = nullToEmpty(schedule.getOrganizerName());
         ConflictResult conflictResult = detectConflicts(
                 new ScheduleConflictContext(tenantId, userId, toParticipantsFromSchedule(attendees),
-                        schedule.getId(), DEFAULT_ZONE, now),
+                        roomId, roomName, schedule.getId(), DEFAULT_ZONE, now),
                 startTime, endTime, false);
 
         Map<String, Object> payload = new LinkedHashMap<>();
@@ -1231,12 +1231,15 @@ public class ScheduleServiceImpl implements ScheduleService {
 
         List<ScheduleConflictVO> conflicts = new ArrayList<>();
         Set<String> busyUserIds = new HashSet<>();
-        // 组织者自身冲突：TIME_OVERLAP（attendeeName 为空）
+        // 实际负责人冲突：TIME_OVERLAP（明确说明是哪位成员、哪条日程）
         List<BusyInterval> organizerBusy = mergedWindow.getOrDefault(organizerIdText, List.of());
         if (!organizerBusy.isEmpty()) {
             busyUserIds.add(organizerIdText);
+            String ownerName = StringUtils.hasText(context.organizerName())
+                    ? context.organizerName() : organizerIdText;
             for (BusyInterval interval : organizerBusy) {
-                conflicts.add(conflictVO("TIME_OVERLAP", "", interval, "该时段已有其他日程"));
+                conflicts.add(conflictVO("TIME_OVERLAP", "", interval,
+                        describePersonConflict(ownerName, interval.title())));
             }
         }
         // 参会人冲突：ATTENDEE_BUSY（逐人逐区间）
@@ -1250,20 +1253,68 @@ public class ScheduleServiceImpl implements ScheduleService {
             }
             busyUserIds.add(attendee.userId());
             if (attendee.userId().equals(organizerIdText)) {
-                // 组织者同时列为参会人时只保留 TIME_OVERLAP，避免重复冲突项
+                // 负责人同时列为参会人时只保留 TIME_OVERLAP，避免重复冲突项
                 continue;
             }
             String attendeeName = StringUtils.hasText(attendee.name()) ? attendee.name() : attendee.userId();
             for (BusyInterval interval : intervals) {
-                conflicts.add(conflictVO("ATTENDEE_BUSY", attendeeName, interval, "该时段已有其他会议"));
+                conflicts.add(conflictVO("ATTENDEE_BUSY", attendeeName, interval,
+                        describePersonConflict(attendeeName, interval.title())));
             }
         }
+        // 会议室冲突：ROOM_BUSY（明确说明是哪个会议室、被哪条日程占用）
+        conflicts.addAll(detectRoomConflicts(context, startTime, endTime));
+        conflicts.sort(Comparator.comparing(ScheduleConflictVO::getStartTime)
+                .thenComparing(ScheduleConflictVO::getConflictType));
 
         List<ScheduleAlternativeVO> alternatives = new ArrayList<>();
         if (computeAlternatives && !conflicts.isEmpty()) {
             alternatives = buildAlternatives(context, startTime, endTime);
         }
         return new ConflictResult(conflicts, alternatives, busyUserIds);
+    }
+
+    /** 会议室占用区间：同租户同会议室在 [startTime, endTime] 内的 ACTIVE 日程。 */
+    private List<BusyInterval> roomBusyIntervals(ScheduleConflictContext context,
+                                                 OffsetDateTime startTime, OffsetDateTime endTime) {
+        if (!StringUtils.hasText(context.roomId())) {
+            return List.of();
+        }
+        List<Schedule> overlaps = scheduleMapper.selectOverlappingForRoom(
+                context.tenantId(), context.roomId(), startTime, endTime, context.excludeScheduleId());
+        if (overlaps == null || overlaps.isEmpty()) {
+            return List.of();
+        }
+        List<BusyInterval> raw = new ArrayList<>();
+        for (Schedule schedule : overlaps) {
+            if (schedule != null && schedule.getStartTime() != null && schedule.getEndTime() != null) {
+                raw.add(new BusyInterval(schedule.getStartTime(), schedule.getEndTime(),
+                        nullToEmpty(schedule.getTitle())));
+            }
+        }
+        return mergeClamped(raw, startTime, endTime);
+    }
+
+    private List<ScheduleConflictVO> detectRoomConflicts(ScheduleConflictContext context,
+                                                         OffsetDateTime startTime, OffsetDateTime endTime) {
+        List<BusyInterval> busy = roomBusyIntervals(context, startTime, endTime);
+        if (busy.isEmpty()) {
+            return List.of();
+        }
+        String roomLabel = StringUtils.hasText(context.roomName()) ? context.roomName() : context.roomId();
+        List<ScheduleConflictVO> conflicts = new ArrayList<>();
+        for (BusyInterval interval : busy) {
+            conflicts.add(conflictVO("ROOM_BUSY", roomLabel, interval,
+                    "会议室「" + roomLabel + "」在该时段已被日程「"
+                            + interval.titleOrDefault("其他日程") + "」占用"));
+        }
+        return conflicts;
+    }
+
+    private static String describePersonConflict(String name, String title) {
+        String who = StringUtils.hasText(name) ? "「" + name + "」" : "该成员";
+        String what = StringUtils.hasText(title) ? "「" + title + "」" : "其他日程";
+        return who + "在该时段已有日程" + what;
     }
 
     /**
@@ -1289,6 +1340,7 @@ public class ScheduleServiceImpl implements ScheduleService {
         for (String participantId : participantIds) {
             mergedBusy.put(participantId, mergeClamped(busyMap.get(participantId), windowStart, windowEnd));
         }
+        List<BusyInterval> roomBusy = roomBusyIntervals(context, windowStart, windowEnd);
 
         List<Candidate> candidates = new ArrayList<>();
         LocalDate firstDay = windowStart.atZoneSameInstant(context.zone()).toLocalDate();
@@ -1306,6 +1358,10 @@ public class ScheduleServiceImpl implements ScheduleService {
                     continue;
                 }
                 if (!isFree(mergedBusy, context.organizerIdText(), slotStart, slotEnd)) {
+                    continue;
+                }
+                if (StringUtils.hasText(context.roomId())
+                        && !isFreeIntervals(roomBusy, slotStart, slotEnd)) {
                     continue;
                 }
                 int availableCount = 0;
@@ -1336,7 +1392,11 @@ public class ScheduleServiceImpl implements ScheduleService {
 
     private static boolean isFree(Map<String, List<BusyInterval>> mergedBusy, String userId,
                                   OffsetDateTime slotStart, OffsetDateTime slotEnd) {
-        List<BusyInterval> intervals = mergedBusy.get(userId);
+        return isFreeIntervals(mergedBusy.get(userId), slotStart, slotEnd);
+    }
+
+    private static boolean isFreeIntervals(List<BusyInterval> intervals,
+                                           OffsetDateTime slotStart, OffsetDateTime slotEnd) {
         if (intervals == null || intervals.isEmpty()) {
             return true;
         }
@@ -1450,7 +1510,8 @@ public class ScheduleServiceImpl implements ScheduleService {
             for (String participantId : participantIds) {
                 if (numericIds.contains(participantId) && involved.contains(participantId)) {
                     busyMap.computeIfAbsent(participantId, k -> new ArrayList<>())
-                            .add(new BusyInterval(schedule.getStartTime(), schedule.getEndTime()));
+                            .add(new BusyInterval(schedule.getStartTime(), schedule.getEndTime(),
+                                    nullToEmpty(schedule.getTitle())));
                 }
             }
         }
@@ -1473,7 +1534,7 @@ public class ScheduleServiceImpl implements ScheduleService {
             OffsetDateTime s = interval.start().isBefore(windowStart) ? windowStart : interval.start();
             OffsetDateTime e = interval.end().isAfter(windowEnd) ? windowEnd : interval.end();
             if (e.isAfter(s)) {
-                clamped.add(new BusyInterval(s, e));
+                clamped.add(new BusyInterval(s, e, interval.title()));
             }
         }
         clamped.sort(Comparator.comparing(BusyInterval::start).thenComparing(BusyInterval::end));
@@ -1486,12 +1547,25 @@ public class ScheduleServiceImpl implements ScheduleService {
             BusyInterval last = merged.get(merged.size() - 1);
             if (!interval.start().isAfter(last.end())) {
                 OffsetDateTime newEnd = interval.end().isAfter(last.end()) ? interval.end() : last.end();
-                merged.set(merged.size() - 1, new BusyInterval(last.start(), newEnd));
+                merged.set(merged.size() - 1, new BusyInterval(last.start(), newEnd,
+                        joinBusyTitles(last.title(), interval.title())));
             } else {
                 merged.add(interval);
             }
         }
         return merged;
+    }
+
+    private static String joinBusyTitles(String first, String second) {
+        LinkedHashSet<String> titles = new LinkedHashSet<>();
+        if (StringUtils.hasText(first)) {
+            titles.add(first.trim());
+        }
+        if (StringUtils.hasText(second)) {
+            titles.add(second.trim());
+        }
+        String joined = String.join("、", titles);
+        return joined.length() > 80 ? joined.substring(0, 80) : joined;
     }
 
     // =====================================================================
@@ -2090,26 +2164,48 @@ public class ScheduleServiceImpl implements ScheduleService {
     // 内部数据结构
     // =====================================================================
 
-    /** 冲突检测上下文：租户、组织者、参会人、排除日程、时区与当前时间，供冲突检测与候选时间共用。 */
+    /** 冲突检测上下文：租户、创建者、参会人、会议室、排除日程、时区与当前时间，供冲突检测与候选时间共用。 */
     private record ScheduleConflictContext(long tenantId, long organizerId, List<Participant> attendees,
+                                           String roomId, String roomName,
                                            Long excludeScheduleId, ZoneId zone, OffsetDateTime now) {
 
         ScheduleConflictContext {
             attendees = attendees == null ? List.of() : attendees;
+            roomId = roomId == null ? "" : roomId;
+            roomName = roomName == null ? "" : roomName;
         }
 
+        /** 实际负责人：参会人中的第一位（无参会人时回落创建者）。创建者不自动算占用。 */
         String organizerIdText() {
+            for (Participant attendee : attendees) {
+                if (StringUtils.hasText(attendee.userId())) {
+                    return attendee.userId();
+                }
+            }
             return String.valueOf(organizerId);
         }
 
-        /** 组织者在前、参会人在后（去重、保持顺序）的全部参与者 userId。 */
+        /** 实际负责人姓名（用于冲突提示说明具体是谁）。 */
+        String organizerName() {
+            String ownerId = organizerIdText();
+            for (Participant attendee : attendees) {
+                if (ownerId.equals(attendee.userId()) && StringUtils.hasText(attendee.name())) {
+                    return attendee.name();
+                }
+            }
+            return "";
+        }
+
+        /** 真正占用时间的参与者：仅参会人；无参会人时回落创建者。 */
         List<String> participantIds() {
             LinkedHashSet<String> ids = new LinkedHashSet<>();
-            ids.add(organizerIdText());
             for (Participant attendee : attendees) {
                 if (StringUtils.hasText(attendee.userId())) {
                     ids.add(attendee.userId());
                 }
+            }
+            if (ids.isEmpty()) {
+                ids.add(String.valueOf(organizerId));
             }
             return new ArrayList<>(ids);
         }
@@ -2129,7 +2225,14 @@ public class ScheduleServiceImpl implements ScheduleService {
     private record Participant(String userId, String name) {
     }
 
-    private record BusyInterval(OffsetDateTime start, OffsetDateTime end) {
+    private record BusyInterval(OffsetDateTime start, OffsetDateTime end, String title) {
+        BusyInterval(OffsetDateTime start, OffsetDateTime end) {
+            this(start, end, "");
+        }
+
+        String titleOrDefault(String fallback) {
+            return StringUtils.hasText(title) ? title : fallback;
+        }
     }
 
     private record Candidate(OffsetDateTime startTime, OffsetDateTime endTime,
