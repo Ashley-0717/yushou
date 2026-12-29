@@ -161,7 +161,8 @@ class ConversationMessageServiceImplTest {
 
         verify(messageMapper).completeMessage(anyLong(), eq(TENANT_ID), anyString(), anyString(),
                 eq("STOP"), anyLong(), eq("qwen-plus"));
-        assertThat(captureCompletedContent()).contains("[1]").contains("参考来源");
+        // 正文前缀断言：来源块自身也有 [1]，仅 contains("[1]") 无法发现正文标记被误删
+        assertThat(captureCompletedContent()).startsWith("住宿标准每晚不超过 500 元[1]。").contains("参考来源");
         assertThat(captureOutputRefs()).containsEntry("answerMode", "QWEN").containsEntry("modelName", "qwen-plus");
         assertThat(captureCompletedData()).containsEntry("answerMode", "QWEN").containsEntry("modelName", "qwen-plus");
     }
@@ -207,6 +208,28 @@ class ConversationMessageServiceImplTest {
         verify(messageMapper).cancelMessage(anyLong(), eq(TENANT_ID), anyString(), anyString(), anyLong());
         verify(messageMapper, never()).completeMessage(anyLong(), anyLong(), anyString(), anyString(),
                 anyString(), anyLong(), anyString());
+    }
+
+    @Test
+    void cancelledDuringModelCallMarksCancelledWithoutCompleting() {
+        stubSearchHit();
+        Task cancelled = new Task();
+        cancelled.setStatus("CANCELLED");
+        when(qwenService.chat(any())).thenAnswer(inv -> {
+            // 模拟模型调用耗时期间用户取消：调用返回后任务已变为 CANCELLED
+            when(taskMapper.selectTaskById(anyLong(), eq(TENANT_ID))).thenReturn(cancelled);
+            return new QwenChatResult("住宿标准每晚不超过 500 元[1]。", "qwen-plus", "stop",
+                    QwenChatResult.TokenUsage.ZERO, 10L, false);
+        });
+
+        sendAndRun();
+
+        // 生成后检查点：保留已输出片段为空、消息标记取消，不得 completeMessage / message.completed / completeTask
+        verify(messageMapper).cancelMessage(anyLong(), eq(TENANT_ID), eq(""), anyString(), anyLong());
+        verify(messageMapper, never()).completeMessage(anyLong(), anyLong(), anyString(), anyString(),
+                anyString(), anyLong(), anyString());
+        verify(taskExecution, never()).appendEvent(anyLong(), anyLong(), eq("message.completed"), any());
+        verify(taskExecution, never()).completeTask(anyLong(), anyLong(), anyString(), any());
     }
 
     @Test

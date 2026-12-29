@@ -56,7 +56,8 @@ class KnowledgeQaGeneratorTest {
 
         assertThat(result.answerMode()).isEqualTo("QWEN");
         assertThat(result.modelName()).isEqualTo("qwen-plus");
-        assertThat(result.content()).contains("[1]").contains("参考来源");
+        // 断言正文前缀而非 contains("[1]")：参考来源块自身含 [1]，contains 会把「正文标记被误删」放过
+        assertThat(result.content()).startsWith("住宿标准见规定[1]。").contains("参考来源");
         assertThat(result.citations()).hasSize(1);
     }
 
@@ -68,7 +69,7 @@ class KnowledgeQaGeneratorTest {
 
         KnowledgeQaGenerator.QaResult result = generator.generate("住宿标准？", chunks(1));
 
-        assertThat(result.content()).contains("[1]").doesNotContain("[9]");
+        assertThat(result.content()).startsWith("结论[1]").doesNotContain("[9]");
     }
 
     @Test
@@ -79,7 +80,7 @@ class KnowledgeQaGeneratorTest {
 
         KnowledgeQaGenerator.QaResult result = generator.generate("住宿标准？", chunks(5));
 
-        assertThat(result.content()).contains("[5]");
+        assertThat(result.content()).startsWith("见第五条[5]。");
         assertThat(result.citations()).hasSize(5);
     }
 

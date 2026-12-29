@@ -89,8 +89,10 @@ class KbQaGenerationEvalRunner {
             KnowledgeQaGenerator.QaResult r = generator.generate(query, chunks);
             int citationCount = r.citations() == null ? 0 : r.citations().size();
             String content = r.content() == null ? "" : r.content();
-            boolean markerLegal = markersLegal(content, citationCount);
-            int markerCount = countMarkers(content);
+            // 标记统计只取正文（参考来源块自身含 [i]，计入会掩盖正文标记被误删）
+            String body = bodyOf(content);
+            boolean markerLegal = markersLegal(body, citationCount);
+            int markerCount = countMarkers(body);
             if (markerLegal) {
                 markerLegalCount++;
             }
@@ -163,6 +165,12 @@ class KbQaGenerationEvalRunner {
             i++;
         }
         return chunks;
+    }
+
+    /** 正文部分：去掉由引用拼装的「参考来源」块（块内 [i] 不属于模型输出标记）。 */
+    private static String bodyOf(String content) {
+        int idx = content.indexOf("\n\n参考来源");
+        return idx >= 0 ? content.substring(0, idx) : content;
     }
 
     private static boolean markersLegal(String content, int citationCount) {
