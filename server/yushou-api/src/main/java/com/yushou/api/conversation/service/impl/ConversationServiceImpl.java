@@ -302,7 +302,25 @@ public class ConversationServiceImpl implements ConversationService {
                 c.getMessageCount() == null ? 0 : c.getMessageCount(),
                 c.getLastMessagePreview() == null ? "" : c.getLastMessagePreview(),
                 TimeFormat.gmt(c.getCreatedAt()),
-                TimeFormat.gmt(c.getUpdatedAt()));
+                TimeFormat.gmt(c.getUpdatedAt()),
+                parseKbIds(c.getKbIds()));
+    }
+
+    /** 会话级知识库范围：kb_ids 为 JSON 字符串数组，空或非法时返回空列表（表示全部可见知识库） */
+    private List<String> parseKbIds(String json) {
+        if (!StringUtils.hasText(json)) {
+            return List.of();
+        }
+        try {
+            List<String> raw = objectMapper.readValue(json, new TypeReference<List<String>>() {
+            });
+            if (raw == null) {
+                return List.of();
+            }
+            return raw.stream().filter(StringUtils::hasText).map(String::trim).toList();
+        } catch (Exception e) {
+            return List.of();
+        }
     }
 
     private MessageView toMessageView(ConversationMessage msg, MessageFeedback feedback) {
