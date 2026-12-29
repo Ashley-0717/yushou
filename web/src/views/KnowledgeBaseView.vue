@@ -1480,7 +1480,11 @@ onBeforeUnmount(() => {
           <div class="kb-detail-title-row">
             <div class="kb-detail-title-group">
               <div class="kb-detail-title">{{ detail?.name || t('kbmanage.detailTitle') }}</div>
-              <span v-if="detail" class="tag" :class="indexClass(detail.indexStatus)">{{ indexLabel(detail.indexStatus) }}</span>
+              <span
+                v-if="detail && (detail.indexStatus || '').toUpperCase() !== 'READY'"
+                class="tag"
+                :class="indexClass(detail.indexStatus)"
+              >{{ indexLabel(detail.indexStatus) }}</span>
             </div>
             <button type="button" class="kb-modal-close" :aria-label="t('common.close')" @click="closeDetail">×</button>
           </div>
@@ -1561,7 +1565,7 @@ onBeforeUnmount(() => {
               <span class="tag" :class="sensClass(detail.sensitivityLevel)">{{ sensLabel(detail.sensitivityLevel) }}</span>
             </div>
             <div class="kb-detail-item">
-              <span class="kb-detail-label">{{ t('kbmanage.thStatus') }}</span>
+              <span class="kb-detail-label">{{ t('kbmanage.enabledStatusLabel') }}</span>
               <span class="tag" :class="detail.enabled ? 'tag-green' : 'tag-gray'">{{ detail.enabled ? t('kbmanage.enabledOn') : t('kbmanage.enabledOff') }}</span>
             </div>
             <div class="kb-detail-item">
