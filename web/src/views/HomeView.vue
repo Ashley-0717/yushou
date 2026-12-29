@@ -3,13 +3,12 @@ import { computed, nextTick, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { toast } from '../composables/useToast'
 import { api } from '../api/http'
+import { workStatusLabel } from '../utils/labels'
 import { streamChat } from '../api/chat'
 import { useI18n } from '../composables/useI18n'
-import { useUser } from '../composables/useUser'
 
 const router = useRouter()
 const { t } = useI18n()
-const { hasAnyPermission } = useUser()
 
 const rawName = ref(localStorage.getItem('yushou_user') || '')
 const userName = computed(() => rawName.value || t('home.defaultUser'))
@@ -23,7 +22,6 @@ const greeting = computed(() => {
 })
 
 const homeInput = ref('')
-const loading = ref(false)
 const heroState = ref<'loading' | 'ready' | 'error'>('loading')
 const heroCounts = reactive({ meetings: 0, todos: 0, confirms: 0 })
 const heroLine = computed(() => {
@@ -38,61 +36,11 @@ const modelLabel = ref('Qwen')
 const chatScrollEl = ref<HTMLElement | null>(null)
 const avatarChar = computed(() => (rawName.value || t('home.me')).slice(0, 1))
 
-const stats = ref([
-  { ico: '📅', bg: 'var(--primary-light)', num: '0', labelKey: 'home.statSchedules' },
-  { ico: '⏳', bg: 'var(--orange-bg)', num: '0', labelKey: 'home.statTodos' },
-  { ico: '🤖', bg: 'var(--purple-bg)', num: '0', labelKey: 'home.statTasks' },
-  { ico: '✋', bg: 'var(--red-bg)', num: '0', labelKey: 'home.statConfirm' },
-])
-
-const sceneStyle: Record<string, { path: string; ico: string; bg: string }> = {
-  MEETING_MINUTES: { path: '/meeting', ico: '📝', bg: 'var(--primary-light)' },
-  DOCUMENT_PROCESSING: { path: '/docs', ico: '📄', bg: 'var(--purple-bg)' },
-  SCHEDULE_MANAGEMENT: { path: '/calendar', ico: '📅', bg: 'var(--orange-bg)' },
-  KNOWLEDGE_QA: { path: '/kb', ico: '🔍', bg: 'var(--green-bg)' },
-  TASK_COLLABORATION: { path: '/tasks', ico: '✅', bg: 'var(--red-bg)' },
-}
-
-const scenes = ref<Array<{ path: string; ico: string; bg: string; name: string; desc: string }>>([])
-
 const recentTasks = ref<Array<{ taskId: string; name: string; scene: string; sceneClass: string; status: string; statusClass: string }>>([])
 
 const todaySchedule = ref<Array<{ time: string; title: string; count: number; location: string }>>([])
 
 const homeTodos = ref<Array<{ title: string; due: string; status: string }>>([])
-
-interface HomeChip {
-  ico: string
-  path: string
-  /** 后端 quickScenes 返回的场景名（原样展示） */
-  label?: string
-  /** 默认快捷入口的文案键（随语言切换） */
-  labelKey?: string
-}
-
-const chips = ref<HomeChip[]>([
-  { ico: '📝', labelKey: 'home.chipMeeting', path: '/meeting' },
-  { ico: '🔍', labelKey: 'home.chipKb', path: '/kb' },
-  { ico: '📅', labelKey: 'home.chipSchedule', path: '/calendar' },
-  { ico: '📄', labelKey: 'home.chipDocs', path: '/docs' },
-  { ico: '📅', labelKey: 'home.chipCalendar', path: '/calendar' },
-])
-
-/** 页面访问所需权限（与侧栏菜单口径一致）：无权限的快捷入口/场景卡片不展示 */
-const ROUTE_PERMISSIONS: Record<string, string[]> = {
-  '/tasks': ['task:read'],
-  '/meeting': ['meeting:read', 'meeting:manage'],
-  '/knowledge': ['kb:read', 'kb:manage'],
-  '/kb': ['kb:read'],
-  '/calendar': ['schedule:read', 'work_item:read'],
-  '/docs': ['document:read', 'document:upload', 'document:process'],
-}
-function canVisit(path: string): boolean {
-  const need = ROUTE_PERMISSIONS[path]
-  return !need || hasAnyPermission(need)
-}
-const visibleChips = computed(() => chips.value.filter((c) => canVisit(c.path)))
-const visibleScenes = computed(() => scenes.value.filter((s) => canVisit(s.path)))
 
 function tagClass(status: string) {
   if (['已完成', 'SUCCEEDED', 'SUCCESS'].includes(status)) return 'tag-green'
@@ -110,10 +58,65 @@ function sceneClass(scene: string) {
   return 'tag-blue'
 }
 
+const SCENE_LABEL_KEYS: Record<string, string> = {
+  MEETING_MINUTES: 'tasks.sceneMeeting',
+  DOCUMENT_PROCESSING: 'tasks.sceneDoc',
+  SCHEDULE_MANAGEMENT: 'tasks.sceneSchedule',
+  KNOWLEDGE_QA: 'tasks.sceneKb',
+  TASK_COLLABORATION: 'tasks.sceneCollab',
+}
+
+const TASK_STATUS_LABEL_KEYS: Record<string, string> = {
+  CREATED: 'tasks.statusCreated',
+  PLANNING: 'tasks.statusPlanning',
+  RUNNING: 'tasks.statusRunning',
+  WAITING_CONFIRM: 'tasks.statusPending',
+  PAUSED: 'tasks.statusPaused',
+  SUCCEEDED: 'tasks.statusDone',
+  FAILED: 'tasks.statusFailed',
+  CANCELLED: 'tasks.statusCancelled',
+}
+
+function sceneLabel(scene: string) {
+  const key = SCENE_LABEL_KEYS[String(scene || '').toUpperCase()]
+  return key ? t(key) : scene || ''
+}
+
+function taskStatusLabel(status: string) {
+  const key = TASK_STATUS_LABEL_KEYS[String(status || '').toUpperCase()]
+  return key ? t(key) : status || ''
+}
+
+/** 接口时间为 UTC 字符串（yyyy-MM-dd HH:mm:ss），转成本地 Date */
+function parseGmt(v: string): Date | null {
+  if (!v) return null
+  const m = /(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})(?::(\d{2}))?/.exec(v)
+  if (!m) return null
+  return new Date(Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +(m[6] || 0)))
+}
+
+function pad2(n: number) {
+  return String(n).padStart(2, '0')
+}
+
 function timeOf(v: string) {
-  if (!v) return ''
-  const m = /T(\d{2}):(\d{2})/.exec(v) || /(\d{2}):(\d{2})/.exec(v)
-  return m ? `${m[1]}:${m[2]}` : v.slice(0, 5)
+  const d = parseGmt(v)
+  if (!d) return v ? v.slice(0, 5) : ''
+  return `${pad2(d.getHours())}:${pad2(d.getMinutes())}`
+}
+
+/** 截止时间简写：今天/明天显示“今天 18:00”，其余显示“12-30 10:00”（本地时区） */
+function dueOf(v: string) {
+  const d = parseGmt(v)
+  if (!d) return v
+  const now = new Date()
+  const dayStart = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime()
+  const diffDays = Math.round((dayStart(d) - dayStart(now)) / 86400000)
+  const hm = `${pad2(d.getHours())}:${pad2(d.getMinutes())}`
+  if (diffDays === 0) return `今天 ${hm}`
+  if (diffDays === 1) return `明天 ${hm}`
+  if (diffDays === -1) return `昨天 ${hm}`
+  return `${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${hm}`
 }
 
 /** 工作台概览：始终以接口返回为准，空数组渲染空态 */
@@ -124,14 +127,9 @@ async function loadOverview() {
   const pending = Array.isArray(d.pendingConfirmations) ? d.pendingConfirmations : []
   const workItems = d.workItems || {}
   const recent = Array.isArray(d.recentTasks) ? d.recentTasks : []
-  const quick = Array.isArray(d.quickScenes) ? d.quickScenes : []
   const topItems = Array.isArray(workItems.topItems) ? workItems.topItems : []
   const pendingCount = workItems.pendingCount ?? pending.length
 
-  stats.value[0].num = String(schedules.length)
-  stats.value[1].num = String(pendingCount)
-  stats.value[2].num = String(recent.filter((task: any) => !['已完成', 'SUCCEEDED', 'SUCCESS'].includes(task.status)).length)
-  stats.value[3].num = String(pending.length)
   heroCounts.meetings = schedules.length
   heroCounts.todos = pendingCount
   heroCounts.confirms = pending.length
@@ -140,9 +138,9 @@ async function loadOverview() {
   recentTasks.value = recent.slice(0, 5).map((task: any) => ({
     taskId: task.taskId || '',
     name: task.title || task.name || '',
-    scene: task.scene || '',
+    scene: sceneLabel(task.scene || ''),
     sceneClass: sceneClass(task.scene || ''),
-    status: task.status || '',
+    status: taskStatusLabel(task.status || ''),
     statusClass: tagClass(task.status || ''),
   }))
   todaySchedule.value = schedules.slice(0, 5).map((item: any) => ({
@@ -153,54 +151,9 @@ async function loadOverview() {
   }))
   homeTodos.value = topItems.slice(0, 5).map((item: any) => ({
     title: item.title || '',
-    due: item.dueTime || '',
-    status: item.status || '',
+    due: dueOf(item.dueTime || ''),
+    status: workStatusLabel(item.status || ''),
   }))
-  if (quick.length) {
-    chips.value = quick.filter((q: any) => q.enabled !== false).map((q: any) => ({
-      ico: sceneStyle[q.scene]?.ico || '✨',
-      label: q.name,
-      path: sceneStyle[q.scene]?.path || '/',
-    }))
-  }
-}
-
-/** 场景入口与模板推荐：空数组渲染空态 */
-async function loadScenes() {
-  const d = await api.get('/dashboard/scenes')
-  if (!Array.isArray(d)) return
-  scenes.value = d.map((s: any) => ({
-    path: sceneStyle[s.scene]?.path || '/',
-    ico: sceneStyle[s.scene]?.ico || '✨',
-    bg: sceneStyle[s.scene]?.bg || 'var(--primary-light)',
-    name: s.name,
-    desc: s.description || '',
-  }))
-}
-
-async function refresh() {
-  if (loading.value) return
-  loading.value = true
-  try {
-    const name = localStorage.getItem('yushou_user')
-    if (name) rawName.value = name
-    await Promise.all([loadOverview(), loadScenes()])
-    toast(t('home.refreshed'))
-  } catch {
-    heroState.value = 'error'
-    toast(t('home.refreshFail'))
-  } finally {
-    loading.value = false
-  }
-}
-
-/** 点击「全部 →」刷新办公场景 */
-async function showScenes() {
-  try {
-    await loadScenes()
-  } catch {
-    /* 错误提示由请求拦截器统一给出 */
-  }
 }
 
 function go(path: string) {
@@ -268,7 +221,15 @@ function clearChat() {
   chatMessages.value = []
 }
 
-onMounted(refresh)
+onMounted(async () => {
+  const name = localStorage.getItem('yushou_user')
+  if (name) rawName.value = name
+  try {
+    await loadOverview()
+  } catch {
+    heroState.value = 'error'
+  }
+})
 </script>
 
 <template>
@@ -276,11 +237,6 @@ onMounted(refresh)
     <div class="home-hero">
       <h2>{{ greeting }}，{{ userName }}</h2>
       <p>{{ heroLine }}</p>
-      <div style="margin-top: 8px">
-        <button class="btn btn-ghost btn-sm" :disabled="loading" @click="refresh">
-          {{ loading ? t('home.refreshing') : t('home.refresh') }}
-        </button>
-      </div>
     </div>
 
     <div class="card input-card">
@@ -319,98 +275,58 @@ onMounted(refresh)
       </div>
     </div>
 
-    <div class="quick-chips">
-      <div v-for="(c, idx) in visibleChips" :key="`${c.path}-${idx}`" class="chip" @click="go(c.path)">
-        {{ c.ico }} {{ c.label || (c.labelKey ? t(c.labelKey) : '') }}
-      </div>
-    </div>
-
-    <div class="grid grid-4" style="margin-top: 16px">
-      <div v-for="s in stats" :key="s.labelKey" class="card stat-card">
-        <div class="stat-ico" :style="{ background: s.bg }">{{ s.ico }}</div>
-        <div class="stat-num">{{ s.num }}</div>
-        <div class="stat-label">{{ t(s.labelKey) }}</div>
-      </div>
-    </div>
-
     <div class="home-grid">
-      <div>
-        <div class="grid grid-2">
-          <div class="card card-pad">
-            <div class="card-title">
-              {{ t('home.sceneTitle') }}
-              <span class="more" style="cursor: pointer" @click="showScenes">{{ t('home.viewAll') }}</span>
-            </div>
-            <div v-if="!visibleScenes.length" class="empty-hint">{{ t('home.noScenes') }}</div>
-            <div v-else class="scene-grid" style="grid-template-columns: repeat(2, 1fr)">
-              <div
-                v-for="(s, idx) in visibleScenes"
-                :key="`${s.path}-${idx}`"
-                class="scene-card card"
-                @click="go(s.path)"
-              >
-                <div class="scene-ico" :style="{ background: s.bg }">{{ s.ico }}</div>
-                <div class="scene-name">{{ s.name }}</div>
-                <div class="scene-desc">{{ s.desc }}</div>
-              </div>
-            </div>
-          </div>
+      <div class="card card-pad">
+        <div class="card-title">
+          {{ t('home.recentTitle') }}
+          <span class="more" @click="go('/tasks')">{{ t('home.taskViewAll') }}</span>
+        </div>
+        <table v-if="recentTasks.length">
+          <tr>
+            <th>{{ t('home.thTask') }}</th>
+            <th>{{ t('home.thScene') }}</th>
+            <th>{{ t('home.thStatus') }}</th>
+          </tr>
+          <tr
+            v-for="(task, idx) in recentTasks"
+            :key="`${task.name}-${idx}`"
+            style="cursor: pointer"
+            @click="task.taskId && go(`/tasks?taskId=${encodeURIComponent(task.taskId)}`)"
+          >
+            <td>{{ task.name || t('home.unnamedTask') }}</td>
+            <td><span class="tag" :class="task.sceneClass">{{ task.scene || t('home.defaultScene') }}</span></td>
+            <td><span class="tag" :class="task.statusClass">{{ task.status || t('home.inProgress') }}</span></td>
+          </tr>
+        </table>
+        <div v-else class="empty-hint">{{ t('home.noRecent') }}</div>
+      </div>
 
-          <div class="card card-pad">
-            <div class="card-title">
-              {{ t('home.recentTitle') }}
-              <span class="more" @click="go('/tasks')">{{ t('home.taskCenter') }}</span>
+      <div class="card card-pad">
+        <div class="card-title">{{ t('home.todayTitle') }}</div>
+        <div v-if="!todaySchedule.length" class="empty-hint">{{ t('home.noToday') }}</div>
+        <div v-for="(s, idx) in todaySchedule" :key="`${s.time}-${idx}`" class="todo-item">
+          <div class="todo-time">{{ s.time }}</div>
+          <div>
+            <div class="todo-title">{{ s.title || t('home.defaultSchedule') }}</div>
+            <div class="todo-meta">
+              {{ t('home.scheduleMeta', { count: s.count, location: s.location || t('home.unspecified') }) }}
             </div>
-            <table v-if="recentTasks.length">
-              <tr>
-                <th>{{ t('home.thTask') }}</th>
-                <th>{{ t('home.thScene') }}</th>
-                <th>{{ t('home.thStatus') }}</th>
-              </tr>
-              <tr
-                v-for="(task, idx) in recentTasks"
-                :key="`${task.name}-${idx}`"
-                style="cursor: pointer"
-                @click="task.taskId && go(`/tasks?taskId=${encodeURIComponent(task.taskId)}`)"
-              >
-                <td>{{ task.name || t('home.unnamedTask') }}</td>
-                <td><span class="tag" :class="task.sceneClass">{{ task.scene || t('home.defaultScene') }}</span></td>
-                <td><span class="tag" :class="task.statusClass">{{ task.status || t('home.inProgress') }}</span></td>
-              </tr>
-            </table>
-            <div v-else class="empty-hint">{{ t('home.noRecent') }}</div>
           </div>
         </div>
       </div>
 
-      <div>
-        <div class="card card-pad" style="margin-bottom: 16px">
-          <div class="card-title">{{ t('home.todayTitle') }}</div>
-          <div v-if="!todaySchedule.length" class="empty-hint">{{ t('home.noToday') }}</div>
-          <div v-for="(s, idx) in todaySchedule" :key="`${s.time}-${idx}`" class="todo-item">
-            <div class="todo-time">{{ s.time }}</div>
-            <div>
-              <div class="todo-title">{{ s.title || t('home.defaultSchedule') }}</div>
-              <div class="todo-meta">
-                {{ t('home.scheduleMeta', { count: s.count, location: s.location || t('home.unspecified') }) }}
-              </div>
-            </div>
-          </div>
+      <div class="card card-pad">
+        <div class="card-title">
+          {{ t('home.todoTitle') }}
+          <span class="more" @click="go('/calendar')">{{ t('home.calendarLink') }}</span>
         </div>
-
-        <div class="card card-pad">
-          <div class="card-title">
-            {{ t('home.todoTitle') }}
-            <span class="more" @click="go('/calendar')">{{ t('home.calendarLink') }}</span>
-          </div>
-          <div v-if="!homeTodos.length" class="empty-hint">{{ t('home.noTodos') }}</div>
-          <div v-for="(todo, idx) in homeTodos" :key="`${todo.title}-${idx}`" class="todo-item">
-            <div class="todo-check"></div>
-            <div style="flex: 1">
-              <div class="todo-title">{{ todo.title }}</div>
-              <div class="todo-meta">
-                {{ t('home.todoMeta', { due: todo.due || t('home.noDue'), status: todo.status || t('home.inProgress') }) }}
-              </div>
+        <div v-if="!homeTodos.length" class="empty-hint">{{ t('home.noTodos') }}</div>
+        <div v-for="(todo, idx) in homeTodos" :key="`${todo.title}-${idx}`" class="todo-item">
+          <div class="todo-check"></div>
+          <div style="flex: 1">
+            <div class="todo-title">{{ todo.title }}</div>
+            <div class="todo-meta">
+              {{ t('home.todoMeta', { due: todo.due || t('home.noDue'), status: todo.status || t('home.inProgress') }) }}
             </div>
           </div>
         </div>
