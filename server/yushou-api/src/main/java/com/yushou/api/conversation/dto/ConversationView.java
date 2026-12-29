@@ -1,5 +1,7 @@
 package com.yushou.api.conversation.dto;
 
+import java.util.List;
+
 /**
  * Conversation 对象（9.1~9.3）。
  */
@@ -10,5 +12,6 @@ public record ConversationView(
         int messageCount,
         String lastMessagePreview,
         String createdAt,
-        String updatedAt) {
+        String updatedAt,
+        List<String> knowledgeBaseIds) {
 }
