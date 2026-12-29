@@ -6,6 +6,7 @@ import { api } from '../api/http'
 import { useReauth } from '../composables/useReauth'
 import { t } from '../i18n'
 import { triggerDownload } from '../utils/download'
+import { formatLocalTime } from '../utils/time'
 
 interface KbAcl {
   scope?: string
@@ -1045,7 +1046,7 @@ onMounted(() => {
             <span class="tag" :class="r.enabled ? 'tag-green' : 'tag-gray'">{{ r.enabled ? t('kbmanage.enabledOn') : t('kbmanage.enabledOff') }}</span>
           </td>
           <td>{{ r.ownerName }}</td>
-          <td>{{ r.updatedAt || '—' }}</td>
+          <td>{{ r.updatedAt ? formatLocalTime(r.updatedAt) : '—' }}</td>
           <td>
             <div style="display: flex; gap: 6px; flex-wrap: wrap">
               <button class="btn btn-ghost btn-sm" @click="openDetail(r.kbId)">{{ t('kbmanage.detailBtn') }}</button>
@@ -1205,7 +1206,7 @@ onMounted(() => {
                 {{ detail.indexStatus === 'REBUILDING' ? t('kbmanage.reindexing') : t('kbmanage.reindexBtn') }}
               </button>
             </div>
-            <span class="kb-detail-updated">{{ t('kbmanage.lastUpdated', { time: detail.updatedAt || '—' }) }}</span>
+            <span class="kb-detail-updated">{{ t('kbmanage.lastUpdated', { time: detail.updatedAt ? formatLocalTime(detail.updatedAt) : '—' }) }}</span>
           </div>
         </div>
 
@@ -1258,7 +1259,7 @@ onMounted(() => {
             </div>
             <div class="kb-detail-item">
               <span class="kb-detail-label">{{ t('doc.createdAt') }}</span>
-              <span class="kb-detail-value">{{ detail.createdAt || '—' }}</span>
+              <span class="kb-detail-value">{{ detail.createdAt ? formatLocalTime(detail.createdAt) : '—' }}</span>
             </div>
             <div class="kb-detail-item kb-detail-item-wide">
               <span class="kb-detail-label">{{ t('common.description') }}</span>
@@ -1325,7 +1326,7 @@ onMounted(() => {
                   <td><span class="tag" :class="parseClass(d.parseStatus)">{{ parseLabel(d.parseStatus) }}</span></td>
                   <td><span class="tag" :class="docIndexClass(d.indexStatus)">{{ docIndexLabel(d.indexStatus) }}</span></td>
                   <td>{{ d.chunkCount }}</td>
-                  <td class="kb-doc-time">{{ d.updatedAt || '—' }}</td>
+                  <td class="kb-doc-time">{{ d.updatedAt ? formatLocalTime(d.updatedAt) : '—' }}</td>
                   <td class="kb-doc-actions">
                     <div class="kb-row-actions">
                       <button class="btn btn-ghost btn-sm" :disabled="!d.fileId" @click="downloadDoc(d.fileId)">

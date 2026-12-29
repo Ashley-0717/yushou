@@ -213,21 +213,93 @@ public class ConfirmationExecutionServiceImpl implements ConfirmationExecutionSe
     // ================================================================== DOCUMENT_DELETE
 
     private ExecutionOutcome executeDocumentDelete(Confirmation record, Map<String, Object> payload) {
-        Long documentId = parseLong(payload.get("documentId"));
-        if (documentId == null || documentId <= 0) {
+        List<Long> documentIds = extractDocumentIds(payload);
+        if (documentIds.isEmpty()) {
             return ExecutionOutcome.fail("A0402", "payload.documentId is missing or invalid", "确认单内容不完整，无法删除文档。");
         }
         long tenantId = tenant(record);
-        Document doc = documentMapper.selectAny(documentId, tenantId);
-        if (doc == null) {
-            return ExecutionOutcome.fail("A0420", "document not found: " + documentId, "文档不存在或已被删除。");
+        if (documentIds.size() == 1) {
+            long documentId = documentIds.get(0);
+            Document doc = documentMapper.selectAny(documentId, tenantId);
+            if (doc == null) {
+                return ExecutionOutcome.fail("A0420", "document not found: " + documentId, "文档不存在或已被删除。");
+            }
+            return ExecutionOutcome.ok(deleteDocumentRow(record, tenantId, doc));
         }
+        // 批量删除：逐条执行并汇总结果，已删除的文档按幂等成功处理
+        List<Map<String, Object>> results = new ArrayList<>();
+        List<String> failedDocumentIds = new ArrayList<>();
+        for (Long documentId : documentIds) {
+            Document doc = documentMapper.selectAny(documentId, tenantId);
+            if (doc == null) {
+                failedDocumentIds.add(String.valueOf(documentId));
+                Map<String, Object> item = new LinkedHashMap<>();
+                item.put("documentId", String.valueOf(documentId));
+                item.put("deleted", false);
+                item.put("error", "document not found");
+                results.add(item);
+                continue;
+            }
+            try {
+                Map<String, Object> item = deleteDocumentRow(record, tenantId, doc);
+                item.put("documentId", String.valueOf(documentId));
+                results.add(item);
+            } catch (Exception e) {
+                log.warn("batch document delete item failed, confirmationId={}, documentId={}",
+                        record.getId(), documentId, e);
+                failedDocumentIds.add(String.valueOf(documentId));
+                Map<String, Object> item = new LinkedHashMap<>();
+                item.put("documentId", String.valueOf(documentId));
+                item.put("deleted", false);
+                item.put("error", e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());
+                results.add(item);
+            }
+        }
+        if (!failedDocumentIds.isEmpty()) {
+            Map<String, Object> data = new LinkedHashMap<>();
+            data.put("results", results);
+            data.put("failedDocumentIds", failedDocumentIds);
+            return ExecutionOutcome.failWithResult("A0420",
+                    "batch delete partially failed: " + failedDocumentIds,
+                    "部分文档删除失败，请稍后重试或核对文档状态。", data);
+        }
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("documentIds", documentIds.stream().map(String::valueOf).toList());
+        result.put("deletedCount", results.size());
+        result.put("results", results);
+        return ExecutionOutcome.ok(result);
+    }
+
+    /** 解析确认单 payload 中的文档 ID：兼容单条 documentId 与批量 documentIds 两种结构 */
+    private List<Long> extractDocumentIds(Map<String, Object> payload) {
+        List<Long> ids = new ArrayList<>();
+        Object batch = payload.get("documentIds");
+        if (batch instanceof List<?> list) {
+            for (Object item : list) {
+                Long id = parseLong(item);
+                if (id != null && id > 0 && !ids.contains(id)) {
+                    ids.add(id);
+                }
+            }
+        }
+        if (ids.isEmpty()) {
+            Long single = parseLong(payload.get("documentId"));
+            if (single != null && single > 0) {
+                ids.add(single);
+            }
+        }
+        return ids;
+    }
+
+    /** 删除单份文档（解绑知识库、清理切片/摘要、逻辑删除、写审计），重复删除幂等返回 */
+    private Map<String, Object> deleteDocumentRow(Confirmation record, long tenantId, Document doc) {
+        long documentId = doc.getId();
         if (doc.getDeletedAt() != null) {
             Map<String, Object> result = new LinkedHashMap<>();
             result.put("documentId", String.valueOf(documentId));
             result.put("deleted", true);
             result.put("alreadyDeleted", true);
-            return ExecutionOutcome.ok(result);
+            return result;
         }
         List<Long> kbIds = linkMapper.selectActiveKbIdsByDocument(tenantId, documentId);
         List<String> kbIdTexts = new ArrayList<>();
@@ -252,7 +324,7 @@ public class ConfirmationExecutionServiceImpl implements ConfirmationExecutionSe
         result.put("documentId", String.valueOf(documentId));
         result.put("deleted", true);
         result.put("kbIds", kbIdTexts);
-        return ExecutionOutcome.ok(result);
+        return result;
     }
 
     // ================================================================== CALENDAR_CREATE

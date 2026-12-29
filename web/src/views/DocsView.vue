@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { toast } from '../composables/useToast'
 import { api } from '../api/http'
 import { t } from '../i18n'
 import { triggerDownload } from '../utils/download'
+import { formatLocalTime } from '../utils/time'
 
 interface DocRow {
   documentId: string
@@ -12,16 +13,18 @@ interface DocRow {
   fileType: string
   sizeBytes: number
   sensitivityLevel: string
+  parseStatus: string
+  indexStatus: string
+  chunkCount: number
+  pageCount: number
   kbIds: string[]
   ownerName: string
   version: number
   updatedAt: string
   createdAt: string
   hasSummary: boolean
-}
-interface DocDetail extends DocRow {
-  parseError?: Record<string, any> | null
-  parseTaskId?: string
+  summaryGenerating: boolean
+  deletePending: boolean
 }
 interface Citation {
   index?: number
@@ -31,8 +34,9 @@ interface Citation {
   sectionPath?: string
   quote?: string
 }
+type SummaryStatus = 'IDLE' | 'RUNNING' | 'DONE' | 'FAILED' | 'TIMEOUT' | 'LOAD_FAILED'
 interface AiSummaryState {
-  status: 'IDLE' | 'RUNNING' | 'DONE' | 'FAILED'
+  status: SummaryStatus
   taskId: string
   text: string
   citations: Citation[]
@@ -40,15 +44,26 @@ interface AiSummaryState {
   updatedAt: string
   error: string
 }
+interface PollHandle {
+  taskId: string
+  cancelled: boolean
+  timer: ReturnType<typeof setTimeout> | null
+  wake: (() => void) | null
+}
 
 const PAGE_SIZES = [10, 20, 50]
 const MAX_UPLOAD_BYTES = 200 * 1024 * 1024
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+const ACCEPT = '.pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.txt,.md,.png,.jpg,.jpeg,.webp'
+const ALLOWED_EXT = ['pdf', 'doc', 'docx', 'ppt', 'pptx', 'xls', 'xlsx', 'txt', 'md', 'png', 'jpg', 'jpeg', 'webp']
+const POLL_INITIAL_MS = 1500
+const POLL_MAX_MS = 5000
+const POLL_DEADLINE_MS = 5 * 60 * 1000
 
 const docs = ref<DocRow[]>([])
 const loading = ref(false)
 const loadError = ref('')
 const live = ref(false)
+let listSeq = 0
 
 // 8.2 列表筛选与分页
 const keyword = ref('')
@@ -56,8 +71,8 @@ const fileTypeFilter = ref('')
 const parseStatusFilter = ref('')
 const sensitivityFilter = ref('')
 const kbFilter = ref('')
-const sortBy = ref('createdAt')
-const sortOrder = ref('DESC')
+const sortBy = ref<'createdAt' | 'updatedAt' | 'name'>('createdAt')
+const sortOrder = ref<'ASC' | 'DESC'>('DESC')
 const pageNum = ref(1)
 const pageSize = ref(10)
 const total = ref(0)
@@ -67,7 +82,12 @@ const pages = ref(0)
 const fileInput = ref<HTMLInputElement | null>(null)
 const sensitivity = ref('L2')
 const uploadKbId = ref('')
+const uploadName = ref('')
 const uploading = ref(false)
+const uploadPercent = ref(0)
+const dragOver = ref(false)
+const highlightId = ref('')
+let highlightTimer: ReturnType<typeof setTimeout> | null = null
 
 // 知识库下拉（上传目标 + 列表筛选）
 const kbOptions = ref<{ kbId: string; name: string; ownerId: string }[]>([])
@@ -83,23 +103,26 @@ const manageableKbs = computed(() => {
 // 勾选与批量操作
 const selectedIds = ref<string[]>([])
 
-// 文档详情弹窗（基础信息 + AI 摘要页签；不展示解析结果）
+// 文档详情弹窗（基础信息 + AI 摘要页签；不展示解析内容）
 const detailTarget = ref<DocRow | null>(null)
-const detailData = ref<DocDetail | null>(null)
-const detailLoading = ref(false)
+const detailData = computed<DocRow | null>(() => detailTarget.value)
 const detailTab = ref<'basic' | 'summary'>('basic')
-let detailSeq = 0
+const detailCard = ref<HTMLElement | null>(null)
 
 // 8.6 AI 摘要：按文档缓存生成状态与结果
 const summaryFocus = ref('')
 const summarySubmitting = ref(false)
 const summaries = ref<Record<string, AiSummaryState>>({})
+const pollHandles = new Map<string, PollHandle>()
 
 // 8.4 删除确认单（单条 / 批量共用）
 const deleteTargets = ref<DocRow[]>([])
 const deleting = ref(false)
+const deleteCard = ref<HTMLElement | null>(null)
 
 const isBatchDelete = computed(() => deleteTargets.value.length > 1)
+const isDetailSummaryRunning = computed(() => activeSummary.value?.status === 'RUNNING')
+const selectableDocs = computed(() => docs.value.filter((d) => d.documentId && !d.deletePending))
 const activeSummary = computed<AiSummaryState | null>(() => {
   const id = detailTarget.value?.documentId
   return id ? summaries.value[id] || null : null
@@ -136,6 +159,37 @@ function sensClass(level: string): string {
   }
 }
 
+function parseStatusLabel(status: string): string {
+  switch ((status || '').toUpperCase()) {
+    case 'PARSING':
+      return t('doc.parseParsing')
+    case 'PARSED':
+      return t('doc.parseParsed')
+    case 'FAILED':
+      return t('doc.parseFailed')
+    default:
+      return status || '—'
+  }
+}
+
+function indexStatusLabel(status: string): string {
+  switch ((status || '').toUpperCase()) {
+    case 'INDEXED':
+      return t('doc.idxIndexed')
+    case 'INDEXING':
+      return t('doc.idxIndexing')
+    case 'NOT_INDEXED':
+      return t('doc.idxNotIndexed')
+    case 'INDEX_FAILED':
+    case 'FAILED':
+      return t('doc.idxFailed')
+    case 'REMOVING':
+      return t('doc.idxRemoving')
+    default:
+      return status || '—'
+  }
+}
+
 function fmtSize(bytes: number): string {
   if (!bytes || bytes <= 0) return '0 B'
   if (bytes >= 1024 * 1024 * 1024) return `${(bytes / 1024 / 1024 / 1024).toFixed(2)} GB`
@@ -144,11 +198,9 @@ function fmtSize(bytes: number): string {
   return `${bytes} B`
 }
 
-/** 后端时间为 UTC yyyy-MM-dd HH:mm:ss，页面直接展示到分钟 */
+/** 后端时间为 UTC，统一转换为浏览器本地时区展示到分钟 */
 function fmtTime(value: string): string {
-  const s = (value || '').replace('T', ' ').trim()
-  if (!s) return '—'
-  return s.length >= 16 ? s.slice(0, 16) : s
+  return formatLocalTime(value)
 }
 
 function fileTone(row: DocRow): string {
@@ -192,20 +244,18 @@ function toRow(x: any): DocRow {
     fileType: x?.fileType || x?.docType || '—',
     sizeBytes: Number(x?.sizeBytes || 0),
     sensitivityLevel: x?.sensitivityLevel || 'L2',
+    parseStatus: String(x?.parseStatus || ''),
+    indexStatus: String(x?.indexStatus || ''),
+    chunkCount: Number(x?.chunkCount || 0),
+    pageCount: Number(x?.pageCount || 0),
     kbIds: Array.isArray(x?.kbIds) ? x.kbIds.map(String) : [],
     ownerName: x?.ownerName || '—',
     version: Number(x?.version || 0),
     updatedAt: x?.updatedAt || '',
     createdAt: x?.createdAt || '',
     hasSummary: Boolean(x?.hasSummary),
-  }
-}
-
-function toDetail(x: any): DocDetail {
-  return {
-    ...toRow(x),
-    parseError: x?.parseError && typeof x.parseError === 'object' ? x.parseError : null,
-    parseTaskId: String(x?.parseTaskId || ''),
+    summaryGenerating: Boolean(x?.summaryGenerating),
+    deletePending: Boolean(x?.deletePending),
   }
 }
 
@@ -227,13 +277,13 @@ function toggleSelect(documentId: string, checked: boolean) {
 }
 
 const allSelectedOnPage = computed(() => {
-  const ids = docs.value.map((d) => d.documentId).filter(Boolean)
+  const ids = selectableDocs.value.map((d) => d.documentId)
   return ids.length > 0 && ids.every((id) => selectedIds.value.includes(id))
 })
 
 function toggleSelectAll(checked: boolean) {
   if (checked) {
-    selectedIds.value = docs.value.map((d) => d.documentId).filter(Boolean)
+    selectedIds.value = selectableDocs.value.map((d) => d.documentId)
   } else {
     clearSelection()
   }
@@ -272,7 +322,8 @@ async function loadKbOptions() {
 
 /** 8.2 查询我的文档 GET /api/documents（关键字/类型/解析/密级/知识库筛选 + 分页排序） */
 async function load() {
-  if (loading.value) return
+  // 请求序号：新请求总是覆盖旧请求，避免加载中触发的搜索/翻页被静默丢弃
+  const seq = ++listSeq
   loading.value = true
   loadError.value = ''
   try {
@@ -288,12 +339,16 @@ async function load() {
     if (sensitivityFilter.value) params.sensitivityLevel = sensitivityFilter.value
     if (kbFilter.value) params.kbId = kbFilter.value
     const d = await api.get('/documents', params)
+    if (seq !== listSeq) return
     docs.value = (d?.list || []).map(toRow)
     total.value = Number(d?.total || 0)
     pages.value = Number(d?.pages || 0)
+    const respPage = Number(d?.pageNum || 0)
+    if (respPage > 0 && respPage !== pageNum.value) pageNum.value = respPage
     live.value = true
     clearSelection()
   } catch {
+    if (seq !== listSeq) return
     live.value = false
     docs.value = []
     total.value = 0
@@ -301,7 +356,7 @@ async function load() {
     clearSelection()
     loadError.value = t('doc.listLoadFailed')
   } finally {
-    loading.value = false
+    if (seq === listSeq) loading.value = false
   }
 }
 
@@ -323,7 +378,7 @@ function resetFilters() {
 }
 
 function goPage(p: number) {
-  if (p < 1 || p > pages.value || p === pageNum.value || loading.value) return
+  if (p < 1 || p > pages.value || p === pageNum.value) return
   pageNum.value = p
   void load()
 }
@@ -333,69 +388,237 @@ function changePageSize() {
   void load()
 }
 
-/** 8.3 文档详情 GET /api/documents/{documentId}；同时回显 8.6 最新摘要 */
-async function openDetail(row: DocRow) {
-  if (!row.documentId) return
-  detailTarget.value = row
-  detailData.value = toDetail(row)
-  detailLoading.value = true
-  detailTab.value = 'basic'
-  summaryFocus.value = summaries.value[row.documentId]?.focus || ''
-  const seq = ++detailSeq
-  void loadLatestSummary(row.documentId)
-  try {
-    const detail = await api.get(`/documents/${encodeURIComponent(row.documentId)}`)
-    if (seq !== detailSeq) return
-    detailData.value = toDetail(detail)
-  } catch {
-    /* 错误提示由请求拦截器统一给出，弹窗保留列表中的基础信息 */
-  } finally {
-    if (seq === detailSeq) detailLoading.value = false
+function toggleSort(field: 'createdAt' | 'name') {
+  if (sortBy.value === field) {
+    sortOrder.value = sortOrder.value === 'ASC' ? 'DESC' : 'ASC'
+  } else {
+    sortBy.value = field
+    sortOrder.value = field === 'name' ? 'ASC' : 'DESC'
+  }
+  search()
+}
+
+function sortIndicator(field: string): string {
+  if (sortBy.value !== field) return '↕'
+  return sortOrder.value === 'ASC' ? '▲' : '▼'
+}
+
+// ------------------------------------------------------------------ 文档详情与摘要
+
+function emptyState(status: SummaryStatus = 'IDLE', extra?: Partial<AiSummaryState>): AiSummaryState {
+  return {
+    status,
+    taskId: '',
+    text: '',
+    citations: [],
+    focus: '',
+    updatedAt: '',
+    error: '',
+    ...(extra || {}),
   }
 }
 
+function stopPolling(documentId: string) {
+  const handle = pollHandles.get(documentId)
+  if (!handle) return
+  handle.cancelled = true
+  if (handle.timer) clearTimeout(handle.timer)
+  if (handle.wake) handle.wake()
+  pollHandles.delete(documentId)
+}
+
+function waitPoll(handle: PollHandle, ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    if (handle.cancelled) {
+      resolve()
+      return
+    }
+    handle.wake = resolve
+    handle.timer = setTimeout(() => {
+      handle.wake = null
+      resolve()
+    }, ms)
+  })
+}
+
+/** 8.6 最新摘要 GET /api/documents/{documentId}/summaries/latest；失败时置为可重试错误态 */
+async function fetchLatestSummary(documentId: string, focusOverride?: string): Promise<boolean> {
+  try {
+    const r = await api.get(`/documents/${encodeURIComponent(documentId)}/summaries/latest`)
+    applyLatest(documentId, r, focusOverride)
+    return true
+  } catch {
+    const cur = summaries.value[documentId]
+    if (!cur || cur.status === 'IDLE') {
+      summaries.value[documentId] = emptyState('LOAD_FAILED', { error: t('doc.summaryLoadFailed') })
+    }
+    return false
+  }
+}
+
+function applyTaskSuccess(documentId: string, taskId: string, focus: string, task: any) {
+  const refs = task?.outputRefs || {}
+  const state = emptyState('DONE', {
+    taskId,
+    text: String(refs.summary || task?.resultSummary || ''),
+    citations: Array.isArray(refs.citations) ? refs.citations : [],
+    focus,
+    updatedAt: String(task?.finishedAt || task?.updatedAt || ''),
+  })
+  summaries.value[documentId] = state
+  const row = docs.value.find((d) => d.documentId === documentId)
+  if (row) {
+    row.hasSummary = Boolean(state.text)
+    row.summaryGenerating = false
+  }
+}
+
+function applyLatest(documentId: string, r: any, focusOverride?: string) {
+  const has = Boolean(r?.hasSummary)
+  const generatingTaskId = Boolean(r?.generating) ? String(r?.generatingTaskId || '') : ''
+  const prev = summaries.value[documentId]
+  const row = docs.value.find((d) => d.documentId === documentId)
+  if (generatingTaskId) {
+    const state = emptyState('RUNNING', {
+      taskId: generatingTaskId,
+      text: has ? String(r?.summary || '') : '',
+      citations: has && Array.isArray(r?.citations) ? r.citations : [],
+      focus: focusOverride !== undefined ? focusOverride : String(prev?.focus || r?.focus || ''),
+      updatedAt: String(r?.updatedAt || ''),
+    })
+    summaries.value[documentId] = state
+    if (detailTarget.value?.documentId === documentId) summaryFocus.value = state.focus
+    if (row) {
+      row.hasSummary = has
+      row.summaryGenerating = true
+    }
+    void pollSummary(documentId, generatingTaskId, state.focus)
+    return
+  }
+  if (has) {
+    const state = emptyState('DONE', {
+      taskId: String(r?.taskId || ''),
+      text: String(r?.summary || ''),
+      citations: Array.isArray(r?.citations) ? r.citations : [],
+      focus: String(r?.focus || ''),
+      updatedAt: String(r?.updatedAt || ''),
+    })
+    summaries.value[documentId] = state
+    if (detailTarget.value?.documentId === documentId) summaryFocus.value = state.focus
+    if (row) {
+      row.hasSummary = true
+      row.summaryGenerating = false
+    }
+    return
+  }
+  if (row) {
+    row.hasSummary = false
+    row.summaryGenerating = false
+  }
+  if (prev && prev.status === 'FAILED') return
+  if (prev && prev.status === 'TIMEOUT') {
+    summaries.value[documentId] = emptyState('FAILED', {
+      taskId: prev.taskId,
+      focus: prev.focus,
+      error: t('doc.summaryFailed'),
+    })
+    return
+  }
+  summaries.value[documentId] = emptyState('IDLE', {
+    focus: focusOverride !== undefined ? focusOverride : String(prev?.focus || ''),
+  })
+}
+
+async function loadLatestSummary(documentId: string, opts?: { force?: boolean }) {
+  if (!documentId) return
+  const cur = summaries.value[documentId]
+  if (cur?.status === 'RUNNING' && !opts?.force) {
+    if (cur.taskId && !pollHandles.has(documentId)) void pollSummary(documentId, cur.taskId, cur.focus)
+    return
+  }
+  await fetchLatestSummary(documentId)
+}
+
+function openDetail(row: DocRow) {
+  if (!row.documentId) return
+  detailTarget.value = row
+  detailTab.value = 'basic'
+  summaryFocus.value = summaries.value[row.documentId]?.focus || ''
+  const id = row.documentId
+  const cached = summaries.value[id]
+  if (cached?.status === 'RUNNING') {
+    if (cached.taskId && !pollHandles.has(id)) void pollSummary(id, cached.taskId, cached.focus)
+  } else if (row.hasSummary || row.summaryGenerating || cached) {
+    void loadLatestSummary(id)
+  } else {
+    summaries.value[id] = emptyState('IDLE')
+  }
+  nextTick(() => detailCard.value?.focus())
+}
+
 function closeDetail() {
-  detailSeq++
+  const id = detailTarget.value?.documentId
+  // 关闭弹窗时暂停轮询，重新打开会从缓存/服务端状态继续，避免后台无意义轮询
+  if (id) stopPolling(id)
   detailTarget.value = null
-  detailData.value = null
-  detailLoading.value = false
   detailTab.value = 'basic'
 }
 
-/** 8.6 最新摘要 GET /api/documents/{documentId}/summaries/latest */
-async function loadLatestSummary(documentId: string) {
-  const isRunning = () => summaries.value[documentId]?.status === 'RUNNING'
-  if (!documentId || isRunning()) return
+/** 轮询任务详情 GET /api/tasks/{taskId}：退避重试、超时区分失败、结束以服务端最新摘要为准 */
+async function pollSummary(documentId: string, taskId: string, focus: string) {
+  if (!taskId) return
+  const existing = pollHandles.get(documentId)
+  if (existing && existing.taskId === taskId && !existing.cancelled) return
+  stopPolling(documentId)
+  const handle: PollHandle = { taskId, cancelled: false, timer: null, wake: null }
+  pollHandles.set(documentId, handle)
+  const deadline = Date.now() + POLL_DEADLINE_MS
+  let delay = POLL_INITIAL_MS
   try {
-    const r = await api.get(`/documents/${encodeURIComponent(documentId)}/summaries/latest`)
-    if (isRunning()) return
-    if (r?.hasSummary) {
-      const state: AiSummaryState = {
-        status: 'DONE',
-        taskId: String(r.taskId || ''),
-        text: String(r.summary || ''),
-        citations: Array.isArray(r.citations) ? r.citations : [],
-        focus: String(r.focus || ''),
-        updatedAt: String(r.updatedAt || ''),
-        error: '',
+    while (!handle.cancelled && Date.now() < deadline) {
+      await waitPoll(handle, delay)
+      if (handle.cancelled) return
+      const current = summaries.value[documentId]
+      if (!current || current.taskId !== taskId || current.status !== 'RUNNING') return
+      try {
+        const task = await api.get(`/tasks/${encodeURIComponent(taskId)}`)
+        if (handle.cancelled) return
+        const status = String(task?.status || '').toUpperCase()
+        if (status === 'SUCCEEDED') {
+          const applied = await fetchLatestSummary(documentId, focus)
+          if (!applied) applyTaskSuccess(documentId, taskId, focus, task)
+          return
+        }
+        if (['FAILED', 'CANCELLED', 'CANCELED', 'TIMEOUT'].includes(status)) {
+          const err = task?.error || {}
+          summaries.value[documentId] = emptyState('FAILED', {
+            taskId,
+            focus,
+            error: String(err.userTip || err.message || task?.resultSummary || t('doc.summaryFailed')),
+          })
+          const row = docs.value.find((d) => d.documentId === documentId)
+          if (row) row.summaryGenerating = false
+          return
+        }
+      } catch {
+        /* 单次轮询失败继续退避重试 */
       }
-      summaries.value[documentId] = state
-      if (detailTarget.value?.documentId === documentId) summaryFocus.value = state.focus
-      const row = docs.value.find((d) => d.documentId === documentId)
-      if (row) row.hasSummary = true
-    } else if (!summaries.value[documentId]) {
-      summaries.value[documentId] = {
-        status: 'IDLE',
-        taskId: '',
-        text: '',
-        citations: [],
-        focus: '',
-        updatedAt: '',
-        error: '',
-      }
+      delay = Math.min(POLL_MAX_MS, Math.round(delay * 1.4))
     }
-  } catch {
-    /* 摘要回显失败不影响基础信息，静默降级为未生成 */
+    if (handle.cancelled) return
+    const current = summaries.value[documentId]
+    if (current && current.taskId === taskId && current.status === 'RUNNING') {
+      summaries.value[documentId] = emptyState('TIMEOUT', {
+        taskId,
+        focus,
+        text: current.text,
+        citations: current.citations,
+        updatedAt: current.updatedAt,
+        error: t('doc.summaryStillRunning'),
+      })
+    }
+  } finally {
+    if (pollHandles.get(documentId) === handle) pollHandles.delete(documentId)
   }
 }
 
@@ -407,7 +630,7 @@ async function generateSummary() {
     return
   }
   const documentId = target.documentId
-  if (summarySubmitting.value || summaries.value[documentId]?.status === 'RUNNING') return
+  if (summarySubmitting.value || activeSummary.value?.status === 'RUNNING') return
   const focus = summaryFocus.value.trim()
   if (focus.length > 500) {
     toast(t('doc.focusTooLong'))
@@ -417,15 +640,9 @@ async function generateSummary() {
   try {
     const r = await api.post(`/documents/${encodeURIComponent(documentId)}/summaries`, { focus: focus || undefined }, true)
     const taskId = String(r?.taskId || '')
-    summaries.value[documentId] = {
-      status: 'RUNNING',
-      taskId,
-      text: '',
-      citations: [],
-      focus,
-      updatedAt: '',
-      error: '',
-    }
+    summaries.value[documentId] = emptyState('RUNNING', { taskId, focus })
+    const row = docs.value.find((d) => d.documentId === documentId)
+    if (row) row.summaryGenerating = true
     toast(t('doc.summaryAccepted', { taskId: taskId || t('doc.submitted') }))
     if (taskId) void pollSummary(documentId, taskId, focus)
   } catch {
@@ -435,143 +652,202 @@ async function generateSummary() {
   }
 }
 
-/** 轮询任务详情 GET /api/tasks/{taskId}，从 outputRefs.summary / outputRefs.citations 取结果 */
-async function pollSummary(documentId: string, taskId: string, focus: string) {
-  for (let i = 0; i < 60; i++) {
-    await sleep(2000)
-    const current = summaries.value[documentId]
-    if (!current || current.taskId !== taskId || current.status !== 'RUNNING') return
+function refreshSummary() {
+  const id = detailTarget.value?.documentId
+  if (!id) return
+  void loadLatestSummary(id, { force: true })
+}
+
+async function copySummary() {
+  const text = activeSummary.value?.text || ''
+  if (!text) return
+  try {
+    await navigator.clipboard.writeText(text)
+    toast(t('common.copied'))
+  } catch {
+    const ta = document.createElement('textarea')
+    ta.value = text
+    ta.style.position = 'fixed'
+    ta.style.opacity = '0'
+    document.body.appendChild(ta)
+    ta.select()
     try {
-      const task = await api.get(`/tasks/${encodeURIComponent(taskId)}`)
-      const status = String(task?.status || '').toUpperCase()
-      if (status === 'SUCCEEDED') {
-        const refs = task?.outputRefs || {}
-        const citations: Citation[] = Array.isArray(refs.citations) ? refs.citations : []
-        summaries.value[documentId] = {
-          status: 'DONE',
-          taskId,
-          text: String(refs.summary || task?.resultSummary || ''),
-          citations,
-          focus,
-          updatedAt: String(task?.finishedAt || task?.updatedAt || ''),
-          error: '',
-        }
-        const row = docs.value.find((d) => d.documentId === documentId)
-        if (row) row.hasSummary = true
-        return
-      }
-      if (['FAILED', 'CANCELLED', 'CANCELED', 'TIMEOUT'].includes(status)) {
-        const err = task?.error || {}
-        summaries.value[documentId] = {
-          status: 'FAILED',
-          taskId,
-          text: '',
-          citations: [],
-          focus,
-          updatedAt: '',
-          error: String(err.userTip || err.message || task?.resultSummary || t('doc.summaryFailed')),
-        }
-        return
-      }
+      document.execCommand('copy')
+      toast(t('common.copied'))
     } catch {
-      /* 单次轮询失败继续重试 */
-    }
-  }
-  const current = summaries.value[documentId]
-  if (current && current.taskId === taskId && current.status === 'RUNNING') {
-    summaries.value[documentId] = {
-      status: 'FAILED',
-      taskId,
-      text: '',
-      citations: [],
-      focus,
-      updatedAt: '',
-      error: t('doc.summaryTimeout'),
+      toast(t('doc.copyFailed'))
+    } finally {
+      ta.remove()
     }
   }
 }
 
+function exportSummary() {
+  const state = activeSummary.value
+  if (!state?.text) return
+  const baseName = (detailTarget.value?.name || detailTarget.value?.documentId || 'summary')
+    .replace(/[\\/:*?"<>|]/g, '_')
+  const blob = new Blob([state.text], { type: 'text/plain;charset=utf-8' })
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = `${baseName}-摘要.txt`
+  a.style.display = 'none'
+  document.body.appendChild(a)
+  a.click()
+  a.remove()
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
+
+// ------------------------------------------------------------------ 删除
+
 function openDeleteSingle(row: DocRow) {
+  if (row.deletePending) return
   deleteTargets.value = [row]
+  nextTick(() => deleteCard.value?.focus())
 }
 
 function openDeleteSelected() {
-  const picked = docs.value.filter((d) => isSelected(d.documentId))
-  if (!picked.length) return
+  const picked = docs.value.filter((d) => isSelected(d.documentId) && !d.deletePending)
+  if (!picked.length) {
+    toast(t('doc.batchDeleteNone'))
+    return
+  }
   deleteTargets.value = picked
+  nextTick(() => deleteCard.value?.focus())
 }
 
-/** 8.1 上传文档 POST /api/documents（multipart：file / name / sensitivityLevel / 可选 kbId） */
-async function onFileChange(e: Event) {
-  const target = e.target as HTMLInputElement
-  const file = target.files?.[0]
-  if (!file) return
-  if (file.size > MAX_UPLOAD_BYTES) {
-    toast(t('doc.tooLarge'))
-    target.value = ''
-    return
-  }
-  if (uploading.value) return
-  uploading.value = true
-  const form = new FormData()
-  form.append('file', file)
-  form.append('name', file.name)
-  form.append('sensitivityLevel', sensitivity.value)
-  if (uploadKbId.value) form.append('kbId', uploadKbId.value)
-  try {
-    const d = await api.upload('/documents', form, true)
-    toast(t('doc.uploadSuccess', { name: d?.name || d?.documentId || file.name }))
-  } catch {
-    /* 错误提示由请求拦截器统一给出 */
-    uploading.value = false
-    target.value = ''
-    return
-  } finally {
-    uploading.value = false
-    target.value = ''
-  }
-  pageNum.value = 1
-  await load()
+function closeDeleteModal() {
+  if (deleting.value) return
+  deleteTargets.value = []
 }
 
-/** 8.4 删除文档 DELETE /api/documents/{documentId}（返回 202 + DOCUMENT_DELETE 确认单，待日程管理「待我确认」确认） */
+/** 8.4 删除文档：单条走 DELETE /{id}，批量走 POST /batch_deletions（汇总为一张确认单），均待「待我确认」确认 */
 async function confirmDelete() {
   const targets = deleteTargets.value
   if (!targets.length || deleting.value) return
   deleting.value = true
-  let accepted = 0
-  let deleted = 0
-  let failed = 0
-  let singleConfirmId = ''
-  for (const target of targets) {
-    try {
+  let done = false
+  try {
+    if (targets.length === 1) {
+      const target = targets[0]
       const r = await api.del(`/documents/${encodeURIComponent(target.documentId)}`, true)
       if (r?.confirmationId) {
-        accepted += 1
-        if (targets.length === 1) singleConfirmId = String(r.confirmationId)
+        toast(t('doc.deleteConfirmCreated', { id: r.confirmationId }))
       } else {
-        deleted += 1
+        toast(t('doc.deleted', { name: target.name }))
       }
-    } catch {
-      failed += 1
-    }
-  }
-  deleting.value = false
-  deleteTargets.value = []
-  if (targets.length === 1 && !failed) {
-    if (accepted) {
-      toast(t('doc.deleteConfirmCreated', { id: singleConfirmId }))
     } else {
-      toast(t('doc.deleted', { name: targets[0].name }))
+      const r = await api.post(
+        '/documents/batch_deletions',
+        { documentIds: targets.map((d) => d.documentId) },
+        true,
+      )
+      const included = Array.isArray(r?.documentIds) ? r.documentIds.length : targets.length
+      const skipped = Array.isArray(r?.skippedDocumentIds) ? r.skippedDocumentIds.length : 0
+      if (skipped > 0) {
+        toast(t('doc.batchDeleteSkipped', { id: r?.confirmationId || '', n: included, skipped }))
+      } else {
+        toast(t('doc.batchDeleteConfirmCreated', { id: r?.confirmationId || '', n: included }))
+      }
     }
-  } else {
-    toast(t('doc.batchDeleteResult', { ok: accepted + deleted, fail: failed }))
+    done = true
+  } catch {
+    /* 错误提示由请求拦截器统一给出；弹窗保留便于重试 */
+  } finally {
+    deleting.value = false
   }
-  if (docs.value.length === targets.length && pageNum.value > 1) pageNum.value -= 1
+  if (!done) return
+  deleteTargets.value = []
+  if (docs.value.length <= targets.length && pageNum.value > 1) pageNum.value -= 1
   await load()
-  if (!docs.value.length && pageNum.value > 1) {
-    pageNum.value -= 1
-    await load()
+}
+
+// ------------------------------------------------------------------ 上传
+
+/** 8.1 上传文档 POST /api/documents（multipart：file / name / sensitivityLevel / 可选 kbId） */
+function pickFile() {
+  if (uploading.value) return
+  fileInput.value?.click()
+}
+
+function onFileChange(e: Event) {
+  const target = e.target as HTMLInputElement
+  const file = target.files?.[0]
+  target.value = ''
+  acceptFile(file)
+}
+
+function onDragOver() {
+  if (!uploading.value) dragOver.value = true
+}
+
+function onDragLeave() {
+  dragOver.value = false
+}
+
+function onDrop(e: DragEvent) {
+  dragOver.value = false
+  if (uploading.value) return
+  const file = e.dataTransfer?.files?.[0]
+  acceptFile(file)
+}
+
+function acceptFile(file: File | null | undefined) {
+  if (!file || uploading.value) return
+  const ext = (file.name.split('.').pop() || '').toLowerCase()
+  if (!ALLOWED_EXT.includes(ext)) {
+    toast(t('doc.unsupportedType'))
+    return
+  }
+  if (file.size > MAX_UPLOAD_BYTES) {
+    toast(t('doc.tooLarge'))
+    return
+  }
+  void uploadFile(file)
+}
+
+async function uploadFile(file: File) {
+  uploading.value = true
+  uploadPercent.value = 0
+  const form = new FormData()
+  const customName = uploadName.value.trim()
+  form.append('file', file)
+  form.append('name', customName || file.name)
+  form.append('sensitivityLevel', sensitivity.value)
+  if (uploadKbId.value) form.append('kbId', uploadKbId.value)
+  let uploadedId = ''
+  try {
+    const d = await api.upload('/documents', form, true, (p) => {
+      uploadPercent.value = p
+    })
+    uploadedId = String(d?.documentId || '')
+    toast(t('doc.uploadSuccess', { name: d?.name || uploadedId || file.name }))
+    uploadName.value = ''
+  } catch {
+    /* 错误提示由请求拦截器统一给出 */
+    return
+  } finally {
+    uploading.value = false
+    uploadPercent.value = 0
+  }
+  // 上传成功后清空筛选并回到第一页，确保新文档在列表中可见
+  keyword.value = ''
+  fileTypeFilter.value = ''
+  parseStatusFilter.value = ''
+  sensitivityFilter.value = ''
+  kbFilter.value = ''
+  sortBy.value = 'createdAt'
+  sortOrder.value = 'DESC'
+  pageNum.value = 1
+  await load()
+  if (uploadedId) {
+    highlightId.value = uploadedId
+    if (highlightTimer) clearTimeout(highlightTimer)
+    highlightTimer = setTimeout(() => {
+      highlightId.value = ''
+      highlightTimer = null
+    }, 4000)
   }
 }
 
@@ -594,22 +870,78 @@ async function downloadDoc(fileId: string) {
   }
 }
 
+function onKeydown(e: KeyboardEvent) {
+  if (e.key !== 'Escape') return
+  if (deleteTargets.value.length) {
+    closeDeleteModal()
+    return
+  }
+  if (detailTarget.value) closeDetail()
+}
+
 onMounted(() => {
+  window.addEventListener('keydown', onKeydown)
   void loadKbOptions()
   void load()
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', onKeydown)
+  for (const id of Array.from(pollHandles.keys())) stopPolling(id)
+  if (highlightTimer) clearTimeout(highlightTimer)
 })
 </script>
 
 <template>
   <section class="page active">
-    <!-- 8.1 上传：密级必填、可选直接加入知识库 -->
+    <!-- 8.1 上传：密级必填、可选直接加入知识库；支持点击/拖拽与自定义显示名 -->
     <div v-if="canUpload" class="card card-pad" style="margin-bottom: 16px">
       <div class="docs-upload-row">
-        <div class="upload-zone docs-upload-zone" :class="{ 'is-disabled': uploading }" @click="!uploading && fileInput?.click()">
-          <span style="font-size:calc(18px * var(--fs, 1))">📤</span> {{ uploading ? t('doc.uploading') : t('doc.uploadZone') }}
+        <div
+          class="upload-zone docs-upload-zone"
+          :class="{ 'is-disabled': uploading, 'is-dragover': dragOver }"
+          role="button"
+          tabindex="0"
+          :aria-label="t('doc.uploadZone')"
+          :aria-disabled="uploading"
+          @click="pickFile"
+          @keydown.enter.prevent="pickFile"
+          @keydown.space.prevent="pickFile"
+          @dragover.prevent="onDragOver"
+          @dragleave.prevent="onDragLeave"
+          @drop.prevent="onDrop"
+        >
+          <span style="font-size:calc(18px * var(--fs, 1))">📤</span>
+          {{
+            uploading
+              ? (uploadPercent > 0 ? `${t('doc.uploading')} ${uploadPercent}%` : t('doc.uploading'))
+              : dragOver
+                ? t('doc.dropHere')
+                : t('doc.uploadZone')
+          }}
+          <div v-if="uploading" class="upload-progress" aria-hidden="true">
+            <div class="upload-progress-bar" :style="{ width: `${uploadPercent}%` }"></div>
+          </div>
         </div>
-        <input ref="fileInput" type="file" style="display: none" @change="onFileChange" />
+        <input
+          ref="fileInput"
+          type="file"
+          style="display: none"
+          :accept="ACCEPT"
+          @change="onFileChange"
+        />
         <div class="docs-upload-options">
+          <div class="docs-opt">
+            <label for="doc-name">{{ t('doc.nameLabel') }}</label>
+            <input
+              id="doc-name"
+              v-model="uploadName"
+              class="docs-input docs-name-input"
+              :maxlength="128"
+              :placeholder="t('doc.uploadNamePh')"
+              :disabled="uploading"
+            />
+          </div>
           <div class="docs-opt">
             <label for="doc-sens">{{ t('doc.sensitivity') }}</label>
             <select id="doc-sens" v-model="sensitivity">
@@ -679,10 +1011,10 @@ onMounted(() => {
           <option value="DESC">{{ t('doc.desc') }}</option>
           <option value="ASC">{{ t('doc.asc') }}</option>
         </select>
-        <button class="btn btn-ghost btn-sm" :disabled="loading" @click="search">
+        <button type="button" class="btn btn-ghost btn-sm" :disabled="loading" @click="search">
           {{ loading ? t('common.searching') : t('common.search') }}
         </button>
-        <button class="btn btn-ghost btn-sm" @click="resetFilters">{{ t('doc.reset') }}</button>
+        <button type="button" class="btn btn-ghost btn-sm" @click="resetFilters">{{ t('doc.reset') }}</button>
       </div>
     </div>
 
@@ -694,13 +1026,14 @@ onMounted(() => {
           <span v-if="selectedIds.length" class="docs-selected">{{ t('doc.selectedCount', { n: selectedIds.length }) }}</span>
           <button
             v-if="canProcess && selectedIds.length"
+            type="button"
             class="btn btn-ghost btn-sm docs-danger"
             :disabled="deleting"
             @click="openDeleteSelected"
           >
             {{ t('doc.batchDelete') }}
           </button>
-          <button class="btn btn-ghost btn-sm" :disabled="loading" @click="load()">
+          <button type="button" class="btn btn-ghost btn-sm" :disabled="loading" @click="load()">
             {{ loading ? t('common.loading') : t('common.refresh') }}
           </button>
         </div>
@@ -712,14 +1045,22 @@ onMounted(() => {
             v-if="canProcess"
             type="checkbox"
             :checked="allSelectedOnPage"
-            :disabled="!docs.length"
+            :disabled="!selectableDocs.length"
             :aria-label="t('doc.selectAll')"
             @change="onSelectAllChange"
           />
         </div>
-        <div>{{ t('doc.colName') }}</div>
+        <div>
+          <button type="button" class="th-sort" :class="{ active: sortBy === 'name' }" @click="toggleSort('name')">
+            {{ t('doc.colName') }} <span class="th-arrow" aria-hidden="true">{{ sortIndicator('name') }}</span>
+          </button>
+        </div>
         <div>{{ t('doc.colSize') }}</div>
-        <div>{{ t('doc.colTime') }}</div>
+        <div>
+          <button type="button" class="th-sort" :class="{ active: sortBy === 'createdAt' }" @click="toggleSort('createdAt')">
+            {{ t('doc.colTime') }} <span class="th-arrow" aria-hidden="true">{{ sortIndicator('createdAt') }}</span>
+          </button>
+        </div>
         <div class="doc-col-actions">{{ t('doc.colActions') }}</div>
       </div>
 
@@ -731,13 +1072,15 @@ onMounted(() => {
         v-for="d in docs"
         :key="d.documentId || d.name"
         class="doc-row"
-        :class="{ selected: isSelected(d.documentId) }"
+        :class="{ selected: isSelected(d.documentId), 'just-uploaded': highlightId === d.documentId }"
       >
         <div class="doc-col-check">
           <input
             v-if="canProcess"
             type="checkbox"
             :checked="isSelected(d.documentId)"
+            :disabled="d.deletePending"
+            :title="d.deletePending ? t('doc.deletePendingTag') : ''"
             :aria-label="t('doc.selectRow', { name: d.name })"
             @change="onRowCheckChange(d.documentId, $event)"
           />
@@ -747,10 +1090,12 @@ onMounted(() => {
           <div class="doc-file-info">
             <div class="doc-name-line">
               <span class="doc-name" :title="d.name">{{ d.name }}</span>
-              <span v-if="d.hasSummary" class="summary-badge" :title="t('doc.hasSummaryTag')">✦ {{ t('doc.hasSummaryTag') }}</span>
+              <span v-if="d.summaryGenerating" class="summary-badge is-generating">✦ {{ t('doc.summaryGeneratingTag') }}</span>
+              <span v-else-if="d.hasSummary" class="summary-badge" :title="t('doc.hasSummaryTag')">✦ {{ t('doc.hasSummaryTag') }}</span>
+              <span v-if="d.deletePending" class="summary-badge is-pending">{{ t('doc.deletePendingTag') }}</span>
             </div>
             <div class="doc-sub">
-              {{ d.fileType }}
+              {{ d.fileType }} · {{ sensLabel(d.sensitivityLevel) }}
               <span v-if="d.kbIds.length"> · {{ t('doc.inKbs', { count: d.kbIds.length }) }}</span>
             </div>
           </div>
@@ -758,9 +1103,18 @@ onMounted(() => {
         <div class="doc-col-size">{{ fmtSize(d.sizeBytes) }}</div>
         <div class="doc-col-time">{{ fmtTime(d.createdAt || d.updatedAt) }}</div>
         <div class="doc-actions">
-          <button v-if="canRead" class="doc-link" @click="openDetail(d)">{{ t('doc.detail') }}</button>
-          <button v-if="canRead" class="doc-link" :disabled="!d.fileId" @click="downloadDoc(d.fileId)">{{ t('doc.downloadShort') }}</button>
-          <button v-if="canProcess" class="doc-link docs-danger" @click="openDeleteSingle(d)">{{ t('common.delete') }}</button>
+          <button v-if="canRead" type="button" class="doc-link" @click="openDetail(d)">{{ t('doc.detail') }}</button>
+          <button v-if="canRead" type="button" class="doc-link" :disabled="!d.fileId" @click="downloadDoc(d.fileId)">{{ t('doc.downloadShort') }}</button>
+          <button
+            v-if="canProcess"
+            type="button"
+            class="doc-link docs-danger"
+            :disabled="d.deletePending"
+            :title="d.deletePending ? t('doc.deletePendingTag') : ''"
+            @click="openDeleteSingle(d)"
+          >
+            {{ t('common.delete') }}
+          </button>
         </div>
       </div>
 
@@ -769,17 +1123,24 @@ onMounted(() => {
         <select v-model.number="pageSize" class="docs-select" :aria-label="t('doc.pageSizeAria')" @change="changePageSize">
           <option v-for="s in PAGE_SIZES" :key="s" :value="s">{{ t('doc.perPage', { n: s }) }}</option>
         </select>
-        <button class="btn btn-ghost btn-sm" :disabled="loading || pageNum <= 1" @click="goPage(pageNum - 1)">{{ t('doc.prevPage') }}</button>
-        <button class="btn btn-ghost btn-sm" :disabled="loading || pageNum >= pages" @click="goPage(pageNum + 1)">{{ t('doc.nextPage') }}</button>
+        <button type="button" class="btn btn-ghost btn-sm" :disabled="loading || pageNum <= 1" @click="goPage(pageNum - 1)">{{ t('doc.prevPage') }}</button>
+        <button type="button" class="btn btn-ghost btn-sm" :disabled="loading || pageNum >= pages" @click="goPage(pageNum + 1)">{{ t('doc.nextPage') }}</button>
       </div>
     </div>
 
     <!-- 文档详情弹窗：基础信息 + AI 摘要页签，不展示解析内容 -->
     <div v-if="detailTarget" class="modal-mask" @click.self="closeDetail">
-      <div class="card card-pad modal-card detail-card">
+      <div
+        ref="detailCard"
+        class="card card-pad modal-card detail-card"
+        role="dialog"
+        aria-modal="true"
+        :aria-label="t('doc.detailTitle')"
+        tabindex="-1"
+      >
         <div class="docs-detail-head">
           <div class="card-title" style="margin-bottom: 0">{{ t('doc.detailTitle') }}</div>
-          <button class="doc-link" @click="closeDetail">{{ t('doc.close') }}</button>
+          <button type="button" class="doc-link" @click="closeDetail">{{ t('doc.close') }}</button>
         </div>
         <div class="detail-doc-name">
           <span class="doc-file-ico" :class="`tone-${fileTone(detailData || detailTarget)}`">{{ fileBadge(detailData || detailTarget) }}</span>
@@ -788,6 +1149,7 @@ onMounted(() => {
 
         <div class="detail-tabs" role="tablist">
           <button
+            type="button"
             class="detail-tab"
             :class="{ active: detailTab === 'basic' }"
             role="tab"
@@ -797,6 +1159,7 @@ onMounted(() => {
             {{ t('doc.tabBasic') }}
           </button>
           <button
+            type="button"
             class="detail-tab"
             :class="{ active: detailTab === 'summary' }"
             role="tab"
@@ -809,14 +1172,17 @@ onMounted(() => {
         </div>
 
         <template v-if="detailTab === 'basic'">
-          <div v-if="detailLoading" class="empty-hint" style="padding: 20px 0">{{ t('doc.loadingDetail') }}</div>
-          <div v-else-if="detailData" class="docs-meta-grid detail-meta-grid">
+          <div v-if="detailData" class="docs-meta-grid detail-meta-grid">
             <div><span class="docs-meta-label">{{ t('doc.docId') }}</span><span class="docs-id">{{ detailData.documentId }}</span></div>
             <div><span class="docs-meta-label">{{ t('doc.sensitivity') }}</span><span class="tag" :class="sensClass(detailData.sensitivityLevel)">{{ sensLabel(detailData.sensitivityLevel) }}</span></div>
             <div><span class="docs-meta-label">{{ t('doc.fileType') }}</span>{{ detailData.fileType }}</div>
             <div><span class="docs-meta-label">{{ t('doc.size') }}</span>{{ fmtSize(detailData.sizeBytes) }}</div>
             <div><span class="docs-meta-label">{{ t('doc.owner') }}</span>{{ detailData.ownerName }}</div>
             <div><span class="docs-meta-label">{{ t('doc.kb') }}</span>{{ detailKbNames }}</div>
+            <div><span class="docs-meta-label">{{ t('doc.pages') }}</span>{{ t('doc.pagesCount', { count: detailData.pageCount || 0 }) }}</div>
+            <div><span class="docs-meta-label">{{ t('doc.chunks') }}</span>{{ detailData.chunkCount || 0 }}</div>
+            <div><span class="docs-meta-label">{{ t('doc.parseStatus') }}</span>{{ parseStatusLabel(detailData.parseStatus) }}</div>
+            <div><span class="docs-meta-label">{{ t('doc.indexStatus') }}</span>{{ indexStatusLabel(detailData.indexStatus) }}</div>
             <div><span class="docs-meta-label">{{ t('doc.createdAt') }}</span>{{ fmtTime(detailData.createdAt) }}</div>
             <div><span class="docs-meta-label">{{ t('doc.updatedAt') }}</span>{{ fmtTime(detailData.updatedAt) }}</div>
             <div><span class="docs-meta-label">{{ t('doc.version') }}</span>{{ detailData.version }}</div>
@@ -830,18 +1196,19 @@ onMounted(() => {
               class="chat-input"
               :maxlength="500"
               :placeholder="t('doc.focusPh')"
-              :disabled="activeSummary?.status === 'RUNNING'"
+              :disabled="isDetailSummaryRunning"
               @keydown.enter.exact.prevent="generateSummary"
             />
             <button
               v-if="canProcess"
+              type="button"
               class="btn btn-primary btn-sm"
               style="flex: none"
-              :disabled="summarySubmitting || activeSummary?.status === 'RUNNING'"
+              :disabled="summarySubmitting || isDetailSummaryRunning"
               @click="generateSummary"
             >
               {{
-                activeSummary?.status === 'RUNNING'
+                isDetailSummaryRunning
                   ? t('doc.generating')
                   : activeSummary?.status === 'DONE'
                     ? t('doc.regenerate')
@@ -853,7 +1220,11 @@ onMounted(() => {
             {{ t('doc.summaryNoPermission') }}
           </div>
 
-          <div v-if="!activeSummary || activeSummary.status === 'IDLE'" class="empty-hint" style="padding: 30px 0">
+          <div v-if="activeSummary?.status === 'LOAD_FAILED'" class="docs-warn summary-warn">
+            <span>{{ activeSummary.error || t('doc.summaryLoadFailed') }}</span>
+            <button type="button" class="btn btn-ghost btn-sm" @click="refreshSummary">{{ t('common.retry') }}</button>
+          </div>
+          <div v-else-if="!activeSummary || activeSummary.status === 'IDLE'" class="empty-hint" style="padding: 30px 0">
             {{ t('doc.summaryNoData') }}
           </div>
           <div
@@ -863,11 +1234,19 @@ onMounted(() => {
           >
             {{ t('doc.summaryRunning', { taskId: activeSummary.taskId || '—' }) }}
           </div>
-          <div v-else-if="activeSummary.status === 'FAILED'" class="docs-warn" style="margin-top: 12px">
-            {{ activeSummary.error || t('doc.summaryFailed') }}
+          <div v-else-if="activeSummary.status === 'TIMEOUT'" class="docs-warn summary-warn">
+            <span>{{ activeSummary.error || t('doc.summaryStillRunning') }}</span>
+            <button type="button" class="btn btn-ghost btn-sm" @click="refreshSummary">{{ t('doc.refreshSummary') }}</button>
+          </div>
+          <div v-else-if="activeSummary.status === 'FAILED'" class="docs-warn summary-warn">
+            <span>{{ activeSummary.error || t('doc.summaryFailed') }}</span>
           </div>
           <div v-else class="summary-result">
             <div class="minutes-text summary-text">{{ activeSummary.text || t('doc.summaryEmpty') }}</div>
+            <div v-if="activeSummary.text" class="summary-actions">
+              <button type="button" class="btn btn-ghost btn-sm" @click="copySummary">{{ t('doc.copySummary') }}</button>
+              <button type="button" class="btn btn-ghost btn-sm" @click="exportSummary">{{ t('doc.exportSummary') }}</button>
+            </div>
             <div v-if="activeSummary.citations.length" style="margin-top: 12px">
               <div class="docs-sub" style="margin-bottom: 4px; text-align: left">
                 {{ t('kb.citations', { count: activeSummary.citations.length }) }}
@@ -893,20 +1272,28 @@ onMounted(() => {
 
         <div class="detail-footer">
           <button
-            v-if="canRead && (detailData || detailTarget).fileId"
+            v-if="canRead && detailData && detailData.fileId"
+            type="button"
             class="btn btn-ghost btn-sm"
-            @click="downloadDoc((detailData || detailTarget).fileId)"
+            @click="downloadDoc(detailData.fileId)"
           >
             {{ t('doc.downloadShort') }}
           </button>
-          <button class="btn btn-ghost btn-sm" @click="closeDetail">{{ t('doc.close') }}</button>
+          <button type="button" class="btn btn-ghost btn-sm" @click="closeDetail">{{ t('doc.close') }}</button>
         </div>
       </div>
     </div>
 
     <!-- 8.4 删除确认弹窗（单条 / 批量共用） -->
-    <div v-if="deleteTargets.length" class="modal-mask" @click.self="deleting || (deleteTargets = [])">
-      <div class="card card-pad modal-card">
+    <div v-if="deleteTargets.length" class="modal-mask" @click.self="closeDeleteModal">
+      <div
+        ref="deleteCard"
+        class="card card-pad modal-card"
+        role="dialog"
+        aria-modal="true"
+        :aria-label="isBatchDelete ? t('doc.batchDeleteTitle', { n: deleteTargets.length }) : t('doc.deleteTitle', { name: deleteTargets[0].name })"
+        tabindex="-1"
+      >
         <div class="card-title" style="margin-bottom: 8px">
           {{ isBatchDelete ? t('doc.batchDeleteTitle', { n: deleteTargets.length }) : t('doc.deleteTitle', { name: deleteTargets[0].name }) }}
         </div>
@@ -921,8 +1308,8 @@ onMounted(() => {
           <div v-if="deleteTargets.length > 8" class="docs-sub">… {{ t('doc.moreItems', { n: deleteTargets.length - 8 }) }}</div>
         </div>
         <div style="display: flex; gap: 10px; justify-content: flex-end; margin-top: 16px">
-          <button class="btn btn-ghost" :disabled="deleting" @click="deleteTargets = []">{{ t('common.cancel') }}</button>
-          <button class="btn btn-danger" :disabled="deleting" @click="confirmDelete">
+          <button type="button" class="btn btn-ghost" :disabled="deleting" @click="closeDeleteModal">{{ t('common.cancel') }}</button>
+          <button type="button" class="btn btn-danger" :disabled="deleting" @click="confirmDelete">
             {{
               deleting
                 ? t('common.submitting')
@@ -948,10 +1335,35 @@ onMounted(() => {
   flex: 1;
   min-width: 240px;
   padding: 16px !important;
+  outline: none;
+}
+.docs-upload-zone:focus-visible {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 2px var(--primary-light);
 }
 .docs-upload-zone.is-disabled {
   opacity: 0.6;
   cursor: wait;
+}
+.docs-upload-zone.is-dragover {
+  border-color: var(--primary);
+  color: var(--primary);
+  background: var(--primary-light);
+}
+.upload-progress {
+  margin: 8px auto 0;
+  height: 4px;
+  width: 70%;
+  max-width: 320px;
+  border-radius: 999px;
+  background: var(--border);
+  overflow: hidden;
+}
+.upload-progress-bar {
+  height: 100%;
+  background: var(--primary);
+  border-radius: 999px;
+  transition: width 0.2s ease;
 }
 .docs-upload-options {
   display: flex;
@@ -983,9 +1395,16 @@ onMounted(() => {
 .docs-input {
   padding: 0 12px;
 }
+.docs-name-input {
+  width: 190px;
+}
 .docs-input:focus,
 .docs-select:focus {
   border-color: var(--primary);
+}
+.docs-input:disabled {
+  background: #f8fafc;
+  color: var(--text-3);
 }
 .docs-upload-hint {
   margin-top: 10px;
@@ -1040,6 +1459,25 @@ onMounted(() => {
   background: #fafbfc;
   border-bottom: 1px solid var(--border);
 }
+.th-sort {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: none;
+  background: transparent;
+  padding: 0;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+.th-sort:hover,
+.th-sort.active {
+  color: var(--primary);
+}
+.th-arrow {
+  font-size:calc(10px * var(--fs, 1));
+  opacity: 0.75;
+}
 .doc-row {
   min-height: 62px;
   border-bottom: 1px solid var(--border);
@@ -1052,6 +1490,10 @@ onMounted(() => {
 .doc-row.selected {
   background: var(--primary-light);
 }
+.doc-row.just-uploaded {
+  background: var(--primary-light);
+  box-shadow: inset 3px 0 0 var(--primary);
+}
 .doc-col-check {
   display: flex;
   align-items: center;
@@ -1061,6 +1503,9 @@ onMounted(() => {
   width: 15px;
   height: 15px;
   cursor: pointer;
+}
+.doc-col-check input:disabled {
+  cursor: not-allowed;
 }
 .doc-file {
   display: flex;
@@ -1130,6 +1575,14 @@ onMounted(() => {
   color: var(--primary);
   background: var(--primary-light);
   white-space: nowrap;
+}
+.summary-badge.is-generating {
+  color: #1d4ed8;
+  background: #eff6ff;
+}
+.summary-badge.is-pending {
+  color: #b45309;
+  background: var(--orange-bg);
 }
 .doc-sub {
   margin-top: 2px;
@@ -1280,6 +1733,22 @@ onMounted(() => {
   flex: 1;
   min-width: 0;
 }
+.docs-warn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size:calc(12.5px * var(--fs, 1));
+  color: var(--red);
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  border-radius: 8px;
+  padding: 10px 12px;
+  text-align: left;
+}
+.summary-warn {
+  margin-top: 12px;
+}
 .summary-text {
   white-space: pre-wrap;
   word-break: break-word;
@@ -1290,6 +1759,12 @@ onMounted(() => {
   max-height: 320px;
   overflow-y: auto;
   text-align: left;
+}
+.summary-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+  flex-wrap: wrap;
 }
 .summary-meta {
   display: flex;
@@ -1324,6 +1799,7 @@ onMounted(() => {
   max-width: 100%;
   max-height: 85vh;
   overflow: auto;
+  outline: none;
 }
 .detail-card {
   width: 700px;
@@ -1365,7 +1841,7 @@ onMounted(() => {
     display: none;
   }
   .doc-row {
-    grid-template-columns: 28px minmax(0, 1fr) auto;
+    grid-template-columns: 28px minmax(0, 1fr);
     row-gap: 6px;
     padding: 10px 14px;
   }
@@ -1375,8 +1851,11 @@ onMounted(() => {
     display: none;
   }
   .doc-actions {
-    grid-column: 3;
-    grid-row: 1;
+    grid-column: 2;
+    grid-row: 2;
+    justify-content: flex-start;
+    flex-wrap: wrap;
+    gap: 10px 14px;
   }
   .detail-meta-grid,
   .docs-meta-grid {

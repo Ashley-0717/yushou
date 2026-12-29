@@ -72,6 +72,8 @@ public class DocumentTaskServiceImpl implements DocumentTaskService {
     private static final int MAX_DIMENSIONS = 20;
     private static final int SUMMARY_MAX_CHARS = 900;
     private static final long PARSE_WAIT_TIMEOUT_MS = 20_000L;
+    /** 摘要生成位超过该时长未完成视为失效，允许重新发起 */
+    private static final long SUMMARY_GENERATING_STALE_MINUTES = 10;
     private static final DateTimeFormatter YEAR_MONTH = DateTimeFormatter.ofPattern("yyyyMM");
     private static final Pattern CJK = Pattern.compile("[\\u4e00-\\u9fff]");
     private static final Pattern ASCII_WORD = Pattern.compile("[a-z0-9]{2,}");
@@ -147,9 +149,30 @@ public class DocumentTaskServiceImpl implements DocumentTaskService {
         input.put("documentId", String.valueOf(documentId));
         input.put("focus", focus);
         input.put("templateId", templateId);
-        long taskId = taskExecution.createTask(tenantId, userId, "DOCUMENT_PROCESSING",
-                truncate("生成文档摘要：" + nullToEmpty(doc.getName()), 128), null, null,
-                input, List.of("SUPERVISOR", "DOCUMENT_SUMMARY_AGENT"));
+        // 同一文档已有进行中的摘要任务时复用原任务，避免并发重复生成、互相覆盖
+        long taskId = SnowflakeIdGenerator.nextId();
+        OffsetDateTime staleBefore = OffsetDateTime.now(ZoneOffset.UTC).minusMinutes(SUMMARY_GENERATING_STALE_MINUTES);
+        Long claimed = documentSummaryMapper.claimGenerating(SnowflakeIdGenerator.nextId(), tenantId, documentId,
+                taskId, userId, staleBefore);
+        if (claimed == null) {
+            DocumentSummary running = documentSummaryMapper.selectByDocument(tenantId, documentId);
+            if (running != null && running.getGeneratingTaskId() != null) {
+                return new TaskAcceptedResponse(String.valueOf(running.getGeneratingTaskId()), "RUNNING");
+            }
+            claimed = documentSummaryMapper.claimGenerating(SnowflakeIdGenerator.nextId(), tenantId, documentId,
+                    taskId, userId, staleBefore);
+            if (claimed == null) {
+                throw new BizException(ErrorCode.STATE_CONFLICT, "document summary task is already running");
+            }
+        }
+        try {
+            taskExecution.createTask(taskId, tenantId, userId, "DOCUMENT_PROCESSING",
+                    truncate("生成文档摘要：" + nullToEmpty(doc.getName()), 128), null, null,
+                    input, List.of("SUPERVISOR", "DOCUMENT_SUMMARY_AGENT"));
+        } catch (RuntimeException e) {
+            documentSummaryMapper.clearGenerating(tenantId, documentId, taskId);
+            throw e;
+        }
         long stepId = taskExecution.addStep(tenantId, taskId, 1, "GENERATE_SUMMARY",
                 "生成文档摘要", "DOCUMENT_SUMMARY_AGENT", truncate("文档：" + doc.getName() + "；关注点：" + focus, 500));
         audit.record(user, tenantId, userId, "DOCUMENT_SUMMARY_TASK", "DOCUMENT",
@@ -176,14 +199,17 @@ public class DocumentTaskServiceImpl implements DocumentTaskService {
                 throw new AiTaskException("B0321", "document parse failed",
                         "文档解析失败，无法生成摘要，请重新上传文档。", true);
             }
-            List<ParseBlock> blocks = SensitivityMasker.maskBlocks(readBlocks(doc.getParseBlocks()), maskSensitive);
+            // 摘要按原文生成并落库，读取时由 latestSummary 按查看者密级脱敏，避免脱敏版覆盖唯一一份摘要
+            List<ParseBlock> blocks = readBlocks(doc.getParseBlocks());
             SummaryResult result = buildSummary(doc, blocks, focus);
             persistSummary(tenantId, documentId, userId, taskId, focus, templateId, result);
 
             Map<String, Object> refs = new LinkedHashMap<>();
             refs.put("documentId", String.valueOf(documentId));
-            refs.put("summary", result.summary);
-            refs.put("citations", result.citations);
+            // 任务中心 outputRefs 仍需按任务发起者权限脱敏（非所有者查看 L3 文档时）
+            refs.put("summary", maskSensitive ? SensitivityMasker.mask(result.summary) : result.summary);
+            refs.put("citations", maskSensitive
+                    ? SensitivityMasker.maskCitations(result.citations()) : result.citations());
             if (StringUtils.hasText(templateId)) {
                 refs.put("templateId", templateId);
             }
@@ -198,6 +224,17 @@ public class DocumentTaskServiceImpl implements DocumentTaskService {
             log.error("summary task failed, taskId={}, documentId={}", taskId, documentId, e);
             failTask(taskId, stepId, tenantId, "GENERATE_SUMMARY", "DOCUMENT_SUMMARY_AGENT",
                     new AiTaskException("B0001", "summary generation failed", "生成摘要失败，请稍后重试。", true));
+        } finally {
+            clearGeneratingQuietly(tenantId, documentId, taskId);
+        }
+    }
+
+    /** 生成结束（成功/失败/异常）后释放摘要生成位，避免后续请求一直被判定为进行中 */
+    private void clearGeneratingQuietly(long tenantId, long documentId, long taskId) {
+        try {
+            documentSummaryMapper.clearGenerating(tenantId, documentId, taskId);
+        } catch (Exception e) {
+            log.warn("clear summary generating flag failed, documentId={}, taskId={}", documentId, taskId, e);
         }
     }
 

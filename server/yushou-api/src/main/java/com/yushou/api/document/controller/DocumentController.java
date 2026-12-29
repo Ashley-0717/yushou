@@ -2,6 +2,8 @@ package com.yushou.api.document.controller;
 
 import com.yushou.common.api.PageResult;
 import com.yushou.common.api.ApiResponse;
+import com.yushou.api.document.dto.DocumentBatchDeleteRequest;
+import com.yushou.api.document.dto.DocumentBatchDeleteResponse;
 import com.yushou.api.document.dto.DocumentDeleteAcceptedResponse;
 import com.yushou.api.document.dto.DocumentDeleteOutcome;
 import com.yushou.api.document.dto.DocumentDeletedResponse;
@@ -92,6 +94,16 @@ public class DocumentController {
         }
         DocumentDeletedResponse data = new DocumentDeletedResponse(outcome.documentId(), outcome.deleted());
         return ResponseEntity.ok(ApiResponse.ok(data));
+    }
+
+    /** 8.4 批量删除文档 POST /api/documents/batch_deletions（汇总为一张 DOCUMENT_DELETE 确认单，HTTP 202） */
+    @Idempotent
+    @RequirePermissions("document:process")
+    @PostMapping("/batch_deletions")
+    public ResponseEntity<ApiResponse<DocumentBatchDeleteResponse>> batchDelete(
+            @RequestBody(required = false) DocumentBatchDeleteRequest request) {
+        return ResponseEntity.status(HttpStatus.ACCEPTED)
+                .body(ApiResponse.ok(documentService.batchDelete(request)));
     }
 
     /** 8.5 解析结果 GET /api/documents/{documentId}/parse_result */

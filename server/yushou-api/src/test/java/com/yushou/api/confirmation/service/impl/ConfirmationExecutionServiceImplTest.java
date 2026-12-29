@@ -23,6 +23,7 @@ import com.yushou.mapper.TaskStepMapper;
 import com.yushou.mapper.UserIdentityMapper;
 import com.yushou.mapper.WorkItemMapper;
 import com.yushou.model.entity.Confirmation;
+import com.yushou.model.entity.Document;
 import com.yushou.model.entity.MeetingMinute;
 import com.yushou.model.entity.Notification;
 import com.yushou.model.entity.Schedule;
@@ -75,6 +76,11 @@ class ConfirmationExecutionServiceImplTest {
     private NotificationMapper notificationMapper;
     private FeishuCalendarPort calendarPort;
     private FeishuTaskPort taskPort;
+    private DocumentMapper documentMapper;
+    private DocumentSummaryMapper documentSummaryMapper;
+    private KnowledgeBaseDocumentMapper linkMapper;
+    private DocumentChunkMapper chunkMapper;
+    private KnowledgeBaseMapper kbMapper;
     private ConfirmationExecutionServiceImpl service;
     private final ObjectMapper objectMapper = new ObjectMapper();
     private final AtomicReference<Runnable> submitted = new AtomicReference<>();
@@ -85,11 +91,11 @@ class ConfirmationExecutionServiceImplTest {
         taskMapper = mock(TaskMapper.class);
         stepMapper = mock(TaskStepMapper.class);
         taskExecution = mock(TaskExecutionService.class);
-        DocumentMapper documentMapper = mock(DocumentMapper.class);
-        DocumentSummaryMapper documentSummaryMapper = mock(DocumentSummaryMapper.class);
-        KnowledgeBaseDocumentMapper linkMapper = mock(KnowledgeBaseDocumentMapper.class);
-        DocumentChunkMapper chunkMapper = mock(DocumentChunkMapper.class);
-        KnowledgeBaseMapper kbMapper = mock(KnowledgeBaseMapper.class);
+        documentMapper = mock(DocumentMapper.class);
+        documentSummaryMapper = mock(DocumentSummaryMapper.class);
+        linkMapper = mock(KnowledgeBaseDocumentMapper.class);
+        chunkMapper = mock(DocumentChunkMapper.class);
+        kbMapper = mock(KnowledgeBaseMapper.class);
         KbIndexService indexService = mock(KbIndexService.class);
         AuditService audit = mock(AuditService.class);
         scheduleMapper = mock(ScheduleMapper.class);
@@ -779,5 +785,33 @@ class ConfirmationExecutionServiceImplTest {
         runAndCaptureResult("EXECUTED");
 
         verify(confirmationMapper).cancelPendingCalendarInvites(TENANT_ID, "7001");
+    }
+
+    @Test
+    void documentBatchDelete_deletesAllDocumentsInSingleConfirmation() {
+        Document first = new Document();
+        first.setId(11L);
+        first.setTenantId(TENANT_ID);
+        first.setName("合同A.docx");
+        Document second = new Document();
+        second.setId(12L);
+        second.setTenantId(TENANT_ID);
+        second.setName("合同B.docx");
+        when(documentMapper.selectAny(11L, TENANT_ID)).thenReturn(first);
+        when(documentMapper.selectAny(12L, TENANT_ID)).thenReturn(second);
+        when(linkMapper.selectActiveKbIdsByDocument(TENANT_ID, 11L)).thenReturn(List.of());
+        when(linkMapper.selectActiveKbIdsByDocument(TENANT_ID, 12L)).thenReturn(List.of());
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("documentIds", List.of("11", "12"));
+        confirmation("DOCUMENT_DELETE", payload);
+
+        service.executeAsync(CONFIRMATION_ID, TENANT_ID, "trace-batch");
+        String result = runAndCaptureResult("EXECUTED");
+
+        verify(documentMapper).softDelete(11L, TENANT_ID);
+        verify(documentMapper).softDelete(12L, TENANT_ID);
+        verify(documentSummaryMapper).deleteByDocument(TENANT_ID, 11L);
+        verify(documentSummaryMapper).deleteByDocument(TENANT_ID, 12L);
+        assertThat(result).contains("\"deletedCount\":2");
     }
 }

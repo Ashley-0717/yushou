@@ -3,6 +3,7 @@ import { computed, onMounted, ref } from 'vue'
 import { toast } from '../composables/useToast'
 import { api } from '../api/http'
 import { t } from '../i18n'
+import { formatLocalTime } from '../utils/time'
 
 const activeFilter = ref('ALL')
 const keyword = ref('')
@@ -83,7 +84,7 @@ async function load() {
       status: statusLabel(row.status || 'RUNNING'),
       statusClass: tagClass(row.status),
       duration: row.elapsedMs ? t('tasks.seconds', { n: (row.elapsedMs / 1000).toFixed(1) }) : '—',
-      created: row.createdAt || '',
+      created: row.createdAt ? formatLocalTime(row.createdAt) : '',
     }))
   } catch {
     live.value = false

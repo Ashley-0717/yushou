@@ -47,7 +47,7 @@ class DocumentControllerTest {
     void latestSummaryReturnsPersistedSummary() throws Exception {
         when(documentService.latestSummary("123")).thenReturn(new DocumentSummaryDetailView(
                 "123", true, "《合同》文档摘要", List.of(Map.of("index", 1, "pageNo", 2, "quote", "付款条款")),
-                "付款条款", "", "9001", "2026-12-29 01:00:00", "2026-12-29 01:00:00"));
+                "付款条款", "", "9001", false, "", "2026-12-29 01:00:00", "2026-12-29 01:00:00"));
 
         mockMvc.perform(get("/api/documents/123/summaries/latest"))
                 .andExpect(status().isOk())
@@ -57,7 +57,9 @@ class DocumentControllerTest {
                 .andExpect(jsonPath("$.data.hasSummary").value(true))
                 .andExpect(jsonPath("$.data.summary").value("《合同》文档摘要"))
                 .andExpect(jsonPath("$.data.citations[0].pageNo").value(2))
-                .andExpect(jsonPath("$.data.taskId").value("9001"));
+                .andExpect(jsonPath("$.data.taskId").value("9001"))
+                .andExpect(jsonPath("$.data.generating").value(false))
+                .andExpect(jsonPath("$.data.generatingTaskId").value(""));
     }
 
     @Test
@@ -88,12 +90,14 @@ class DocumentControllerTest {
                 .thenReturn(PageResult.of(1, 20, 1, List.of(new DocumentSummaryView(
                         "123", "合同.docx", "f1", "DOCX", 1024L, "L2", "PARSED", "INDEXED",
                         2, 3, List.of(), "u1", "张三", 1,
-                        "2026-12-29 01:00:00", "2026-12-29 01:00:00", true))));
+                        "2026-12-29 01:00:00", "2026-12-29 01:00:00", true, false, true))));
 
         mockMvc.perform(get("/api/documents").param("pageNum", "1").param("pageSize", "20"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.list[0].documentId").value("123"))
-                .andExpect(jsonPath("$.data.list[0].hasSummary").value(true));
+                .andExpect(jsonPath("$.data.list[0].hasSummary").value(true))
+                .andExpect(jsonPath("$.data.list[0].summaryGenerating").value(false))
+                .andExpect(jsonPath("$.data.list[0].deletePending").value(true));
     }
 
     @Test
@@ -107,5 +111,48 @@ class DocumentControllerTest {
                 .andExpect(jsonPath("$.errorCode").value("00000"))
                 .andExpect(jsonPath("$.data.taskId").value("9001"))
                 .andExpect(jsonPath("$.data.status").value("CREATED"));
+    }
+
+    @Test
+    void latestSummaryEchoesGeneratingTask() throws Exception {
+        when(documentService.latestSummary("123")).thenReturn(new DocumentSummaryDetailView(
+                "123", false, "", List.of(), "", "", "", true, "9002", "", ""));
+
+        mockMvc.perform(get("/api/documents/123/summaries/latest"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.errorCode").value("00000"))
+                .andExpect(jsonPath("$.data.hasSummary").value(false))
+                .andExpect(jsonPath("$.data.generating").value(true))
+                .andExpect(jsonPath("$.data.generatingTaskId").value("9002"));
+    }
+
+    @Test
+    void batchDeleteReturnsConfirmation() throws Exception {
+        when(documentService.batchDelete(any())).thenReturn(new com.yushou.api.document.dto.DocumentBatchDeleteResponse(
+                "7001", "PENDING", "2026-12-30 01:00:00", List.of("123", "456"), List.of("789")));
+
+        mockMvc.perform(post("/api/documents/batch_deletions")
+                        .contentType("application/json")
+                        .content("{\"documentIds\":[\"123\",\"456\",\"789\"]}"))
+                .andExpect(status().isAccepted())
+                .andExpect(jsonPath("$.errorCode").value("00000"))
+                .andExpect(jsonPath("$.traceId").isNotEmpty())
+                .andExpect(jsonPath("$.data.confirmationId").value("7001"))
+                .andExpect(jsonPath("$.data.status").value("PENDING"))
+                .andExpect(jsonPath("$.data.documentIds[0]").value("123"))
+                .andExpect(jsonPath("$.data.skippedDocumentIds[0]").value("789"));
+    }
+
+    @Test
+    void batchDeletePropagatesParamMissing() throws Exception {
+        when(documentService.batchDelete(any()))
+                .thenThrow(new BizException(ErrorCode.PARAM_MISSING, "documentIds is required"));
+
+        mockMvc.perform(post("/api/documents/batch_deletions")
+                        .contentType("application/json")
+                        .content("{\"documentIds\":[]}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errorCode").value("A0401"))
+                .andExpect(jsonPath("$.traceId").isNotEmpty());
     }
 }
