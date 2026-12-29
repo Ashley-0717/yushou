@@ -31,8 +31,8 @@ class ChunkRelevanceFilterTest {
     void filterByMinScoreDropsLowAndInvalidScores() {
         List<SearchChunk> result = ChunkRelevanceFilter.filterByMinScore(List.of(
                 chunk("a", "d1", "0.9"),
-                chunk("b", "d2", "0.28"),
-                chunk("c", "d3", "0.27"),
+                chunk("b", "d2", "0.30"),
+                chunk("c", "d3", "0.29"),
                 chunk("d", "d4", "bad"),
                 chunk("e", "d5", null),
                 chunk("f", "d6", "-1")));
@@ -43,13 +43,13 @@ class ChunkRelevanceFilterTest {
     @Test
     void filterAndRankAppliesRelativeThresholdAndSortsScoresDescending() {
         List<SearchChunk> result = ChunkRelevanceFilter.filterAndRank(List.of(
-                chunk("low", "d-low", "0.49"),
+                chunk("low", "d-low", "0.62"),
                 chunk("top", "d-top", "0.9"),
-                chunk("boundary", "d-boundary", "0.50"),
+                chunk("boundary", "d-boundary", "0.63"),
                 chunk("same", "d-same", "0.9"),
                 chunk("noise", "d-noise", "0.1")), 8);
 
-        // 最高分 0.9 的 55% = 0.495：0.49 与 0.1 被过滤；同分按 chunkId 升序
+        // 最高分 0.9 的 70% = 0.63：0.62 与 0.1 被过滤；同分按 chunkId 升序
         assertThat(result).extracting(SearchChunk::chunkId)
                 .containsExactly("same", "top", "boundary");
     }
@@ -77,7 +77,7 @@ class ChunkRelevanceFilterTest {
     @Test
     void filterAndRankReturnsEmptyWhenNothingPassesAbsoluteThreshold() {
         List<SearchChunk> result = ChunkRelevanceFilter.filterAndRank(List.of(
-                chunk("c1", "d1", "0.27"),
+                chunk("c1", "d1", "0.29"),
                 chunk("c2", "d2", "bad")), 8);
 
         assertThat(result).isEmpty();
@@ -110,7 +110,7 @@ class ChunkRelevanceFilterTest {
     void filterAndRankWithOnlyQuestionWordsFallsBackToScoreFiltering() {
         List<SearchChunk> result = ChunkRelevanceFilter.filterAndRank("为什么", List.of(
                 chunk("high", "d1", "0.9"),
-                chunk("low", "d2", "0.4")), 5);
+                chunk("low", "d2", "0.29")), 5);
 
         assertThat(result).extracting(SearchChunk::chunkId).containsExactly("high");
     }

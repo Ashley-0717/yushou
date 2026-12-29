@@ -344,7 +344,7 @@ class TaskRunServiceImplTest {
                     KnowledgeBase k = inv.getArgument(1);
                     if (k.getId() == 1L) {
                         return Arrays.asList(
-                                chunk("c2", "  低  分\n内容 ", "0.5", " 第一章  总则 "),
+                                chunk("c2", "  低  分\n内容 ", "0.70", " 第一章  总则 "),
                                 chunk("c1", "高分内容", "0.9", "第二章"),
                                 chunk("c1", "重复内容", "0.95", ""),
                                 chunk(null, "无id", "0.9", ""),
