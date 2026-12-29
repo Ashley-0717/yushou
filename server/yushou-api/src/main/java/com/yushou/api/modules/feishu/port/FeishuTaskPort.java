@@ -4,7 +4,7 @@ import java.time.OffsetDateTime;
 
 /**
  * 飞书任务端口（对应 16.2 的 feishu_task_create_task / feishu_task_update_task）：
- * 12.11 待办同步与 10.11 纪要分发（syncFeishuTasks=true）确认后的执行器调用。
+ * 12.11 待办同步确认后的执行器调用（10.11 纪要分发已不再同步飞书任务）。
  */
 public interface FeishuTaskPort {
 

@@ -602,6 +602,55 @@ class ScheduleServiceImplTest {
     }
 
     @Test
+    void createDraft_noAttendeesCreatorConflictShowsCreatorName() {
+        Schedule busy = overlap(12L, USER_ID, "张三", DEC30_START, DEC30_END, "[]");
+        busy.setTitle("例会");
+        when(scheduleMapper.selectOverlappingForUsers(any())).thenReturn(List.of(busy));
+
+        CreateScheduleDraftRequest request = structuredRequest();
+        request.setAttendeeUserIds(new ArrayList<>());
+        ScheduleDraftVO vo = service.createDraft(request);
+
+        assertThat(vo.getConflicts()).hasSize(1);
+        ScheduleConflictVO conflict = vo.getConflicts().get(0);
+        assertThat(conflict.getConflictType()).isEqualTo("TIME_OVERLAP");
+        assertThat(conflict.getDescription()).contains("张三").contains("例会").doesNotContain(USER);
+    }
+
+    @Test
+    void createDraft_organizerOwnScheduleWithOtherAttendeesDoesNotBlockCreator() {
+        // 创建者代他人建的日程（organizer=USER，attendees=ATTENDEE）不应占用创建者时段
+        Schedule delegated = overlap(13L, USER_ID, "张三", DEC30_START, DEC30_END,
+                "[{\"userId\":\"" + ATTENDEE + "\",\"name\":\"陈默\",\"status\":\"INVITED\"}]");
+        when(scheduleMapper.selectOverlappingForUsers(any())).thenReturn(List.of(delegated));
+
+        CreateScheduleDraftRequest request = structuredRequest();
+        request.setAttendeeUserIds(new ArrayList<>());
+        ScheduleDraftVO vo = service.createDraft(request);
+
+        assertThat(vo.getStatus()).isEqualTo("READY");
+        assertThat(vo.getConflicts()).isEmpty();
+    }
+
+    @Test
+    void createDraft_onlineMeetingSkipsRoomBusy() {
+        MeetingRoom room = new MeetingRoom();
+        room.setId(102L);
+        room.setTenantId(TENANT_ID);
+        room.setName("线上会议");
+        room.setStatus("ACTIVE");
+        when(meetingRoomMapper.selectActiveById(TENANT_ID, 102L)).thenReturn(room);
+
+        CreateScheduleDraftRequest request = structuredRequest();
+        request.setRoomId("102");
+        ScheduleDraftVO vo = service.createDraft(request);
+
+        assertThat(vo.getStatus()).isEqualTo("READY");
+        assertThat(vo.getConflicts()).isEmpty();
+        verify(scheduleMapper, never()).selectOverlappingForRoom(anyLong(), anyString(), any(), any(), any());
+    }
+
+    @Test
     void createDraft_busyRangesAreClampedAndMergedPerUser() {
         when(feishuCalendarPort.listFreeBusy(anyList(), any(), any()))
                 .thenReturn(Map.of(ATTENDEE, List.of(
@@ -1345,8 +1394,10 @@ class ScheduleServiceImplTest {
         request.setStartTime(LocalDateTime.of(2026, 12, 30, 7, 0));
         request.setEndTime(LocalDateTime.of(2026, 12, 30, 8, 0));
 
-        service.update("7001", request);
+        ConfirmationRefVO vo = service.update("7001", request);
 
+        assertThat(vo.getConflicts()).hasSize(1);
+        assertThat(vo.getConflicts().get(0)).contains("陈默");
         ArgumentCaptor<ConfirmationPort.CreateConfirmationCommand> captor =
                 ArgumentCaptor.forClass(ConfirmationPort.CreateConfirmationCommand.class);
         verify(confirmationPort).create(captor.capture());

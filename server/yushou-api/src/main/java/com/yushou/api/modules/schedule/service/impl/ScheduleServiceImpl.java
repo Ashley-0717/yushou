@@ -93,8 +93,9 @@ import java.util.concurrent.ConcurrentHashMap;
  * UserDirectoryPort（参会人匹配）、ConfirmationPort（11.3/11.6/11.7 只建确认单返回 202，不直接写飞书日历）、
  * AuditPort（写操作审计）。</p>
  *
- * <p>冲突口径：组织者自身已有日程 → TIME_OVERLAP；参会人忙 → ATTENDEE_BUSY；会议室数据源 V1.0 未接入，
- * 跳过 ROOM_BUSY（不阻塞创建）。忙闲数据 = 飞书日历忙闲端口 + 平台内部 schedule 表，按用户合并重叠区间后
+ * <p>冲突口径：占用仅按实际参会人判定（无参会人时回落创建者，创建者代他人建日程不自动占用创建者时段）；
+ * 第一位参会人冲突 → TIME_OVERLAP，其余参会人冲突 → ATTENDEE_BUSY，实体会议室冲突 → ROOM_BUSY，
+ * 「线上会议」等虚拟位置免判。忙闲数据 = 飞书日历忙闲端口 + 平台内部 schedule 表，按用户合并重叠区间后
  * 截断到查询窗口输出，不泄露他人日程标题/参会人。</p>
  *
  * <p>草稿状态：缺字段 → DRAFT（不发布）；字段齐全且有冲突 → CONFLICT；字段齐全且无冲突 → READY。
@@ -120,6 +121,8 @@ public class ScheduleServiceImpl implements ScheduleService {
     private static final ZoneId DEFAULT_ZONE = ZoneId.of(DEFAULT_TIME_ZONE);
     private static final Set<String> PRIORITIES = Set.of("LOW", "MEDIUM", "HIGH", "URGENT");
     private static final String DEFAULT_PRIORITY = "MEDIUM";
+    /** 虚拟会议位置不独占资源，免判会议室冲突 */
+    private static final String VIRTUAL_ROOM_NAME = "线上会议";
     private static final int MAX_DESCRIPTION_LENGTH = 1000;
     /** 11.10 日历聚合 items 安全上限，超出截断并置 truncated=true */
     private static final int MAX_CALENDAR_ITEMS = 500;
@@ -259,7 +262,7 @@ public class ScheduleServiceImpl implements ScheduleService {
         List<ScheduleConflictVO> conflicts = new ArrayList<>();
         List<ScheduleAlternativeVO> alternatives = new ArrayList<>();
         if (missingFields.isEmpty()) {
-            ScheduleConflictContext context = new ScheduleConflictContext(tenantId, userId,
+            ScheduleConflictContext context = new ScheduleConflictContext(tenantId, userId, principal.name(),
                     toParticipants(attendees), roomId, roomName, null, zone, now);
             ConflictResult result = detectConflicts(context, startTime, endTime, true);
             conflicts = result.conflicts();
@@ -406,7 +409,7 @@ public class ScheduleServiceImpl implements ScheduleService {
             attendee.setBusyFlag(false);
         }
         if (missingFields.isEmpty()) {
-            ScheduleConflictContext context = new ScheduleConflictContext(tenantId, userId,
+            ScheduleConflictContext context = new ScheduleConflictContext(tenantId, userId, principal.name(),
                     toParticipants(attendees), roomId, roomName, null, zone, now);
             ConflictResult result = detectConflicts(context, startTime, endTime, true);
             conflicts = result.conflicts();
@@ -698,8 +701,8 @@ public class ScheduleServiceImpl implements ScheduleService {
 
         String organizerName = nullToEmpty(schedule.getOrganizerName());
         ConflictResult conflictResult = detectConflicts(
-                new ScheduleConflictContext(tenantId, userId, toParticipantsFromSchedule(attendees),
-                        roomId, roomName, schedule.getId(), DEFAULT_ZONE, now),
+                new ScheduleConflictContext(tenantId, userId, principal.name(),
+                        toParticipantsFromSchedule(attendees), roomId, roomName, schedule.getId(), DEFAULT_ZONE, now),
                 startTime, endTime, false);
 
         Map<String, Object> payload = new LinkedHashMap<>();
@@ -741,7 +744,9 @@ public class ScheduleServiceImpl implements ScheduleService {
         audit(principal, "schedule.update.submit", String.valueOf(schedule.getId()),
                 AuditOutcome.success("confirmationId=" + created.confirmationId() + ",organizer=" + organizerName
                         + ",conflicts=" + conflictResult.conflicts().size()));
-        return toConfirmationRef(created, expiresAt);
+        ConfirmationRefVO vo = toConfirmationRef(created, expiresAt);
+        vo.setConflicts(conflictResult.conflicts().stream().map(ScheduleConflictVO::getDescription).toList());
+        return vo;
     }
 
     // =====================================================================
@@ -1216,7 +1221,7 @@ public class ScheduleServiceImpl implements ScheduleService {
      */
     private ConflictResult detectConflicts(ScheduleConflictContext context, OffsetDateTime startTime,
                                            OffsetDateTime endTime, boolean computeAlternatives) {
-        String organizerIdText = context.organizerIdText();
+        String ownerIdText = context.ownerIdText();
         List<Participant> attendeeList = context.attendees();
         List<String> participantIds = context.participantIds();
 
@@ -1232,11 +1237,10 @@ public class ScheduleServiceImpl implements ScheduleService {
         List<ScheduleConflictVO> conflicts = new ArrayList<>();
         Set<String> busyUserIds = new HashSet<>();
         // 实际负责人冲突：TIME_OVERLAP（明确说明是哪位成员、哪条日程）
-        List<BusyInterval> organizerBusy = mergedWindow.getOrDefault(organizerIdText, List.of());
+        List<BusyInterval> organizerBusy = mergedWindow.getOrDefault(ownerIdText, List.of());
         if (!organizerBusy.isEmpty()) {
-            busyUserIds.add(organizerIdText);
-            String ownerName = StringUtils.hasText(context.organizerName())
-                    ? context.organizerName() : organizerIdText;
+            busyUserIds.add(ownerIdText);
+            String ownerName = StringUtils.hasText(context.ownerName()) ? context.ownerName() : "你";
             for (BusyInterval interval : organizerBusy) {
                 conflicts.add(conflictVO("TIME_OVERLAP", "", interval,
                         describePersonConflict(ownerName, interval.title())));
@@ -1252,7 +1256,7 @@ public class ScheduleServiceImpl implements ScheduleService {
                 continue;
             }
             busyUserIds.add(attendee.userId());
-            if (attendee.userId().equals(organizerIdText)) {
+            if (attendee.userId().equals(ownerIdText)) {
                 // 负责人同时列为参会人时只保留 TIME_OVERLAP，避免重复冲突项
                 continue;
             }
@@ -1274,10 +1278,10 @@ public class ScheduleServiceImpl implements ScheduleService {
         return new ConflictResult(conflicts, alternatives, busyUserIds);
     }
 
-    /** 会议室占用区间：同租户同会议室在 [startTime, endTime] 内的 ACTIVE 日程。 */
+    /** 会议室占用区间：同租户同实体会议室在 [startTime, endTime] 内的 ACTIVE 日程；线上会议免判。 */
     private List<BusyInterval> roomBusyIntervals(ScheduleConflictContext context,
                                                  OffsetDateTime startTime, OffsetDateTime endTime) {
-        if (!StringUtils.hasText(context.roomId())) {
+        if (!StringUtils.hasText(context.roomId()) || VIRTUAL_ROOM_NAME.equals(context.roomName())) {
             return List.of();
         }
         List<Schedule> overlaps = scheduleMapper.selectOverlappingForRoom(
@@ -1357,7 +1361,7 @@ public class ScheduleServiceImpl implements ScheduleService {
                 if (slotStart.isBefore(windowStart)) {
                     continue;
                 }
-                if (!isFree(mergedBusy, context.organizerIdText(), slotStart, slotEnd)) {
+                if (!isFree(mergedBusy, context.ownerIdText(), slotStart, slotEnd)) {
                     continue;
                 }
                 if (StringUtils.hasText(context.roomId())
@@ -1499,13 +1503,15 @@ public class ScheduleServiceImpl implements ScheduleService {
                 continue;
             }
             Set<String> involved = new HashSet<>();
-            if (schedule.getOrganizerId() != null) {
-                involved.add(String.valueOf(schedule.getOrganizerId()));
-            }
             for (ScheduleAttendeeVO attendee : parseScheduleAttendees(schedule.getAttendees())) {
                 if (StringUtils.hasText(attendee.getUserId())) {
                     involved.add(attendee.getUserId().trim());
                 }
+            }
+            // 占用仅按实际参会人判定：SQL 按「组织者或参会人」粗筛，此处精筛——
+            // 有参会人时只认参会人（创建者代他人建日程不占用创建者时段），无参会人才回落创建者
+            if (involved.isEmpty() && schedule.getOrganizerId() != null) {
+                involved.add(String.valueOf(schedule.getOrganizerId()));
             }
             for (String participantId : participantIds) {
                 if (numericIds.contains(participantId) && involved.contains(participantId)) {
@@ -2164,36 +2170,37 @@ public class ScheduleServiceImpl implements ScheduleService {
     // 内部数据结构
     // =====================================================================
 
-    /** 冲突检测上下文：租户、创建者、参会人、会议室、排除日程、时区与当前时间，供冲突检测与候选时间共用。 */
-    private record ScheduleConflictContext(long tenantId, long organizerId, List<Participant> attendees,
-                                           String roomId, String roomName,
+    /** 冲突检测上下文：创建者、参会人、会议室、排除日程、时区与当前时间。 */
+    private record ScheduleConflictContext(long tenantId, long creatorId, String creatorName,
+                                           List<Participant> attendees, String roomId, String roomName,
                                            Long excludeScheduleId, ZoneId zone, OffsetDateTime now) {
 
         ScheduleConflictContext {
             attendees = attendees == null ? List.of() : attendees;
+            creatorName = creatorName == null ? "" : creatorName;
             roomId = roomId == null ? "" : roomId;
             roomName = roomName == null ? "" : roomName;
         }
 
         /** 实际负责人：参会人中的第一位（无参会人时回落创建者）。创建者不自动算占用。 */
-        String organizerIdText() {
+        String ownerIdText() {
             for (Participant attendee : attendees) {
                 if (StringUtils.hasText(attendee.userId())) {
                     return attendee.userId();
                 }
             }
-            return String.valueOf(organizerId);
+            return String.valueOf(creatorId);
         }
 
-        /** 实际负责人姓名（用于冲突提示说明具体是谁）。 */
-        String organizerName() {
-            String ownerId = organizerIdText();
+        /** 实际负责人姓名：无参会人时取创建者姓名，避免冲突提示显示数字账号。 */
+        String ownerName() {
+            String ownerId = ownerIdText();
             for (Participant attendee : attendees) {
-                if (ownerId.equals(attendee.userId()) && StringUtils.hasText(attendee.name())) {
-                    return attendee.name();
+                if (ownerId.equals(attendee.userId())) {
+                    return StringUtils.hasText(attendee.name()) ? attendee.name() : "";
                 }
             }
-            return "";
+            return creatorName;
         }
 
         /** 真正占用时间的参与者：仅参会人；无参会人时回落创建者。 */
@@ -2205,7 +2212,7 @@ public class ScheduleServiceImpl implements ScheduleService {
                 }
             }
             if (ids.isEmpty()) {
-                ids.add(String.valueOf(organizerId));
+                ids.add(String.valueOf(creatorId));
             }
             return new ArrayList<>(ids);
         }
