@@ -6,5 +6,6 @@ public record WorkItemBrief(
         String status,
         String priority,
         String dueTime,
-        String ownerName) {
+        String ownerName,
+        Integer version) {
 }

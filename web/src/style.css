@@ -173,6 +173,7 @@ tr:hover td{background:#fafbfc}
 .todo-item:last-child{border-bottom:none}
 .todo-check{width:18px;height:18px;border-radius:5px;border:1.5px solid #d1d5db;margin-top:2px;cursor:pointer;flex-shrink:0;display:flex;align-items:center;justify-content:center;font-size:calc(11px * var(--fs, 1));color:#fff;transition:.15s}
 .todo-check.done{background:var(--green);border-color:var(--green)}
+.todo-check.disabled{cursor:not-allowed;opacity:.55}
 .todo-title{font-size:calc(13.5px * var(--fs, 1));font-weight:500}
 .todo-meta{font-size:calc(11.5px * var(--fs, 1));color:var(--text-3);margin-top:3px;display:flex;gap:10px;flex-wrap:wrap;align-items:center}
 .todo-time{width:52px;flex-shrink:0;color:var(--primary);font-weight:600;font-size:calc(11.5px * var(--fs, 1));padding-top:2px}
