@@ -47,6 +47,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   (e: 'close'): void
   (e: 'submitted', payload: { type: 'update' | 'cancel'; confirmationId: string }): void
+  (e: 'refresh-confirm'): void
   (e: 'deleted'): void
 }>()
 
@@ -60,6 +61,7 @@ const loading = ref(false)
 const loadError = ref(false)
 const editing = ref(false)
 const submitting = ref(false)
+const editConflicts = ref<string[]>([])
 
 const form = reactive({
   start: '',
@@ -208,6 +210,7 @@ function startEdit() {
   form.priority = normalizePriority(s.priority)
   form.description = s.description || ''
   editing.value = true
+  editConflicts.value = []
   loadError.value = false
 }
 
@@ -256,6 +259,13 @@ async function submitEdit() {
   submitting.value = true
   try {
     const r = await api.put(`/schedules/${encodeURIComponent(props.scheduleId)}`, payload, true)
+    editConflicts.value = Array.isArray(r?.conflicts) ? r.conflicts : []
+    if (editConflicts.value.length) {
+      // 保留浮窗展示冲突详情，确认单已创建并刷新待确认列表
+      toast(t('cal.editConflictCreated'))
+      emit('refresh-confirm')
+      return
+    }
     toast(t('cal.rescheduleCreated', { suffix: r?.confirmationId ? t('common.withId', { id: r.confirmationId }) : '' }))
     emit('submitted', { type: 'update', confirmationId: String(r?.confirmationId || '') })
   } catch {
@@ -432,6 +442,9 @@ function viewMeeting() {
         <div v-if="hasDescription" class="form-item" style="margin-bottom: 8px">
           <label>{{ t('common.description') }}</label>
           <textarea v-model="form.description" class="chat-input" style="width: 100%; min-height: 52px; padding: 8px 10px" maxlength="1000" :placeholder="t('cal.descOptional')"></textarea>
+        </div>
+        <div v-if="editConflicts.length" class="conflict-box">
+          <div v-for="(c, i) in editConflicts" :key="i">⚠️ {{ c }}</div>
         </div>
         <div class="pop-edit-actions">
           <button type="button" class="btn btn-primary btn-sm" :disabled="submitting" @click="submitEdit">

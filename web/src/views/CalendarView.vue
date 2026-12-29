@@ -535,6 +535,12 @@ async function onPopoverSubmitted() {
   reminderRef.value?.refresh()
 }
 
+async function onPopoverRefreshConfirm() {
+  await loadCalendar()
+  reminderRef.value?.openTab('confirm')
+  reminderRef.value?.refresh()
+}
+
 async function onPopoverDeleted() {
   popover.value = null
   await loadCalendar()
@@ -792,6 +798,7 @@ onBeforeUnmount(() => {
       :y="popover.y"
       @close="popover = null"
       @submitted="onPopoverSubmitted"
+      @refresh-confirm="onPopoverRefreshConfirm"
       @deleted="onPopoverDeleted"
     />
     <DuePopover
