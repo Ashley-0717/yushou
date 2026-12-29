@@ -21,7 +21,11 @@ import java.util.regex.Pattern;
  * A3 知识问答 LLM 生成段：把已排序的知识库切片转成「带引用的回答」。
  *
  * <p>职责：引用组装 → 提示词 → QwenService.chat → [n] 引用校验（越界序号剥离）
- * → 拒答边界（「资料不足」开头时 citations 置空）→ 参考来源拼装。
+ * → 拒答边界（「资料不足」开头时 citations 置空）。
+ *
+ * <p>正文即模型回答本身（合法 [n] 标记保留），不再追加「参考来源」文本块——
+ * 来源统一由 citations 结构化字段承载，避免与客户端来源卡片重复展示；
+ * 渠道侧（如飞书）需要纯文本时按 citations 自行拼装。
  *
  * <p>降级口径与任务中心一致：无密钥、模型调用失败或空回复时回落本地抽取式文本（LOCAL），
  * 消息不失败。密钥只经 QwenProperties 注入请求头，绝不进入日志。
@@ -76,7 +80,7 @@ public class KnowledgeQaGenerator {
                         return new QaResult(trimmed, List.of(), modelName, "QWEN");
                     }
                     String validated = stripInvalidMarkers(trimmed, citations.size());
-                    return new QaResult(validated + sourcesBlock(citations), citations, modelName, "QWEN");
+                    return new QaResult(validated, citations, modelName, "QWEN");
                 }
             } catch (Exception e) {
                 // 只记异常类名与 message，不含密钥与提示词
@@ -152,25 +156,6 @@ public class KnowledgeQaGenerator {
         return sb.toString();
     }
 
-    /** 参考来源拼装：与任务中心同格式。 */
-    private static String sourcesBlock(List<Map<String, Object>> citations) {
-        StringBuilder sb = new StringBuilder("\n\n参考来源：\n");
-        for (Map<String, Object> citation : citations) {
-            sb.append("[").append(citation.get("index")).append("] 《")
-                    .append(citation.get("documentName")).append("》");
-            String page = String.valueOf(citation.get("pageNo"));
-            if (StringUtils.hasText(page) && !"0".equals(page)) {
-                sb.append(" 第 ").append(page).append(" 页");
-            }
-            String section = String.valueOf(citation.get("sectionPath"));
-            if (StringUtils.hasText(section)) {
-                sb.append(" ").append(section);
-            }
-            sb.append("\n");
-        }
-        return sb.toString();
-    }
-
     /** 实际模型名真值：供应商返回优先，空则回填配置模型；截断 64 防 DB 溢出。 */
     private String modelNameOf(QwenChatResult result) {
         String model = result.model();
@@ -203,7 +188,7 @@ public class KnowledgeQaGenerator {
     /**
      * 生成结果。
      *
-     * @param content    回答全文（含参考来源；拒答时为拒答文案）
+     * @param content    回答正文（不含「参考来源」文本块，来源由 citations 承载；拒答时为拒答文案）
      * @param citations  引用列表（拒答时为空）
      * @param modelName  实际模型标识（LOCAL 时为 local-extractive-1.0）
      * @param answerMode QWEN / LOCAL
