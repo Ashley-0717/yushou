@@ -6,5 +6,6 @@ public record WorkItemsSummary(
         long pendingCount,
         long dueTodayCount,
         long overdueCount,
-        List<WorkItemBrief> topItems) {
+        List<WorkItemBrief> topItems,
+        List<WorkItemBrief> completedToday) {
 }

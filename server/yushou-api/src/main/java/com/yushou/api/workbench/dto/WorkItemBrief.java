@@ -7,5 +7,6 @@ public record WorkItemBrief(
         String priority,
         String dueTime,
         String ownerName,
-        Integer version) {
+        Integer version,
+        String completedAt) {
 }

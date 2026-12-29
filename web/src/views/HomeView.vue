@@ -5,7 +5,7 @@ import { motion } from 'motion-v'
 import { toast } from '../composables/useToast'
 import { useUser } from '../composables/useUser'
 import { api } from '../api/http'
-import { workStatusLabel } from '../utils/labels'
+import { priorityClass, priorityLabel, workStatusLabel } from '../utils/labels'
 import { streamChat } from '../api/chat'
 import { useI18n } from '../composables/useI18n'
 
@@ -43,9 +43,56 @@ const avatarChar = computed(() => (rawName.value || t('home.me')).slice(0, 1))
 
 const recentTasks = ref<Array<{ taskId: string; name: string; scene: string; sceneClass: string; status: string; statusClass: string }>>([])
 
-const todaySchedule = ref<Array<{ time: string; title: string; count: number; location: string }>>([])
+interface HomeSchedule {
+  scheduleId: string
+  date: string
+  startTime: string
+  endTime: string
+  time: string
+  title: string
+  count: number
+  location: string
+}
 
-const homeTodos = ref<Array<{ workItemId: string; title: string; due: string; status: string; rawStatus: string; version: number; toggling: boolean }>>([])
+interface HomeTodo {
+  workItemId: string
+  title: string
+  priority: string
+  /** 截止时间，本地时区 yyyy-MM-dd HH:mm；没设截止为空串 */
+  dueText: string
+  status: string
+  rawStatus: string
+  version: number
+  toggling: boolean
+  /** 完成时间，本地时区 yyyy-MM-dd HH:mm；未完成为空串 */
+  doneText: string
+  optimistic?: boolean
+}
+
+const todaySchedule = ref<HomeSchedule[]>([])
+const scheduleTotal = ref(0)
+/** 每 30 秒刷新一次当前时间：用于区分日程「进行中 / 已结束」 */
+const nowMs = ref(Date.now())
+/** 今日日程展示顺序：未开始在前，其次进行中，已结束沉底；同档按开始时间先后 */
+const STATE_RANK: Record<string, number> = { upcoming: 0, ongoing: 1, done: 2 }
+const sortedSchedules = computed(() => {
+  void nowMs.value
+  return todaySchedule.value
+    .slice()
+    .sort((a, b) => {
+      const diff = (STATE_RANK[scheduleState(a)] ?? 1) - (STATE_RANK[scheduleState(b)] ?? 1)
+      if (diff !== 0) return diff
+      return (parseGmt(a.startTime)?.getTime() ?? 0) - (parseGmt(b.startTime)?.getTime() ?? 0)
+    })
+})
+const visibleSchedules = computed(() => sortedSchedules.value.slice(0, 7))
+const homeTodos = ref<HomeTodo[]>([])
+/** 今日已完成：与未完成合计固定 5 条，排在未完成下方，占剩余名额（最多 2 条） */
+const homeDoneTodos = ref<HomeTodo[]>([])
+const TODO_CARD_ROWS = 5
+const scheduleMoreCount = computed(() => Math.max(0, scheduleTotal.value - visibleSchedules.value.length))
+const todoMoreCount = computed(() => Math.max(0, heroCounts.todos - homeTodos.value.length))
+let clockTimer: number | undefined
 
 function tagClass(status: string) {
   if (['已完成', 'SUCCEEDED', 'SUCCESS'].includes(status)) return 'tag-green'
@@ -110,18 +157,57 @@ function timeOf(v: string) {
   return `${pad2(d.getHours())}:${pad2(d.getMinutes())}`
 }
 
-/** 截止时间简写：今天/明天显示“今天 18:00”，其余显示“12-30 10:00”（本地时区） */
-function dueOf(v: string) {
+/** 截止日期（本地时区，yyyy-MM-dd） */
+function dateOf(v: string) {
   const d = parseGmt(v)
-  if (!d) return v
-  const now = new Date()
-  const dayStart = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime()
-  const diffDays = Math.round((dayStart(d) - dayStart(now)) / 86400000)
-  const hm = `${pad2(d.getHours())}:${pad2(d.getMinutes())}`
-  if (diffDays === 0) return `今天 ${hm}`
-  if (diffDays === 1) return `明天 ${hm}`
-  if (diffDays === -1) return `昨天 ${hm}`
-  return `${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${hm}`
+  if (!d) return ''
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`
+}
+
+/** 本地日期时间 yyyy-MM-dd HH:mm */
+function dateTimeOf(v: string) {
+  const date = dateOf(v)
+  if (!date) return ''
+  return `${date} ${timeOf(v)}`
+}
+
+/** 今日日程状态：已结束 / 进行中 / 未开始（按本地时间对比） */
+function scheduleState(s: { startTime: string; endTime: string }) {
+  const start = parseGmt(s.startTime)?.getTime() ?? 0
+  const end = parseGmt(s.endTime)?.getTime() ?? start
+  const now = nowMs.value
+  if (end && now >= end) return 'done'
+  if (start && now >= start && (!end || now < end)) return 'ongoing'
+  return 'upcoming'
+}
+
+/** 点击今日日程：跳到日历页对应日期的周视图并自动打开该日程详情 */
+function openSchedule(s: HomeSchedule) {
+  if (!s.scheduleId) return
+  router.push({
+    path: '/calendar',
+    query: { view: 'week', date: s.date || dateOf(s.startTime), scheduleId: s.scheduleId },
+  })
+}
+
+function mapTodo(item: any): HomeTodo {
+  return {
+    workItemId: String(item.workItemId || ''),
+    title: item.title || '',
+    priority: String(item.priority || ''),
+    dueText: item.dueTime ? dateTimeOf(item.dueTime) : '',
+    status: workStatusLabel(item.status || ''),
+    rawStatus: String(item.status || ''),
+    version: Number(item.version ?? 0),
+    toggling: false,
+    doneText: item.completedAt ? dateTimeOf(item.completedAt) : '',
+  }
+}
+
+/** 本地当前时间 yyyy-MM-dd HH:mm，用于勾选完成时的乐观占位 */
+function nowDateTime() {
+  const d = new Date()
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`
 }
 
 /** 工作台概览：始终以接口返回为准，空数组渲染空态 */
@@ -133,6 +219,7 @@ async function loadOverview() {
   const workItems = d.workItems || {}
   const recent = Array.isArray(d.recentTasks) ? d.recentTasks : []
   const topItems = Array.isArray(workItems.topItems) ? workItems.topItems : []
+  const completedToday = Array.isArray(workItems.completedToday) ? workItems.completedToday : []
   const pendingCount = workItems.pendingCount ?? pending.length
 
   heroCounts.meetings = schedules.length
@@ -140,7 +227,7 @@ async function loadOverview() {
   heroCounts.confirms = pending.length
   heroState.value = 'ready'
 
-  recentTasks.value = recent.slice(0, 5).map((task: any) => ({
+  recentTasks.value = recent.slice(0, 7).map((task: any) => ({
     taskId: task.taskId || '',
     name: task.title || task.name || '',
     scene: sceneLabel(task.scene || ''),
@@ -148,44 +235,114 @@ async function loadOverview() {
     status: taskStatusLabel(task.status || ''),
     statusClass: tagClass(task.status || ''),
   }))
-  todaySchedule.value = schedules.slice(0, 5).map((item: any) => ({
+  scheduleTotal.value = schedules.length
+  todaySchedule.value = schedules.map((item: any) => ({
+    scheduleId: String(item.scheduleId || ''),
+    date: dateOf(item.startTime || ''),
+    startTime: item.startTime || '',
+    endTime: item.endTime || '',
     time: timeOf(item.startTime || ''),
     title: item.title || '',
     count: item.participantCount ?? 0,
     location: item.location || '',
   }))
-  homeTodos.value = topItems.slice(0, 5).map((item: any) => ({
-    workItemId: String(item.workItemId || ''),
-    title: item.title || '',
-    due: dueOf(item.dueTime || ''),
-    status: workStatusLabel(item.status || ''),
-    rawStatus: String(item.status || ''),
-    version: Number(item.version ?? 0),
-    toggling: false,
-  }))
+  // 未完成与今日已完成合计固定 5 条：已完成最多占 2 席，剩余名额给未完成（未完成优先、按后端排序取前几条）
+  const doneShown = completedToday.slice(0, 2).map(mapTodo)
+  homeDoneTodos.value = doneShown
+  homeTodos.value = topItems.slice(0, Math.max(0, TODO_CARD_ROWS - doneShown.length)).map(mapTodo)
 }
 
-/** 工作台「我的待办」勾选：TODO/DOING ↔ DONE，成功后重新拉取概览刷新卡片与顶部计数 */
-async function toggleTodo(todo: (typeof homeTodos.value)[number]) {
+/** 未完成列表最多能放的行数：总行数减去已完成占用的行数 */
+function openSlots(doneCount: number) {
+  return Math.max(0, TODO_CARD_ROWS - doneCount)
+}
+
+/** 待办勾选（完成）：先乐观更新界面（移入下方已完成），再同步后端；失败回滚 */
+async function completeTodo(todo: HomeTodo) {
   if (!canManageWork.value || !todo.workItemId || todo.toggling) return
-  const target = todo.rawStatus === 'DONE' || todo.rawStatus === 'CANCELLED' ? 'TODO' : 'DONE'
-  todo.toggling = true
+  const fromIndex = homeTodos.value.findIndex(x => x.workItemId === todo.workItemId)
+  if (fromIndex < 0) return
+  const prevTodos = homeTodos.value.slice()
+  const prevDone = homeDoneTodos.value.slice()
+  const prevPending = heroCounts.todos
+  const optimistic: HomeTodo = {
+    ...todo,
+    rawStatus: 'DONE',
+    status: workStatusLabel('DONE'),
+    toggling: true,
+    doneText: nowDateTime(),
+    optimistic: true,
+  }
+  // 已完成区最多 2 条，新勾掉的排最前；未完成区让出对应名额以保证合计 5 行
+  const nextDone = [optimistic, ...homeDoneTodos.value].slice(0, 2)
+  homeDoneTodos.value = nextDone
+  homeTodos.value = homeTodos.value
+    .filter(x => x.workItemId !== todo.workItemId)
+    .slice(0, openSlots(nextDone.length))
+  heroCounts.todos = Math.max(0, heroCounts.todos - 1)
   try {
-    await api.put(
+    const updated = await api.put(
       `/work_items/${encodeURIComponent(todo.workItemId)}/status`,
-      { status: target, version: todo.version, comment: t('cal.toggleStatusComment') },
+      { status: 'DONE', version: todo.version, comment: t('cal.toggleStatusComment') },
       true,
     )
-    toast(target === 'DONE' ? t('cal.doneToast', { title: todo.title }) : t('cal.reopenedToast', { title: todo.title }))
-    await loadOverview()
+    if (updated && typeof updated.version === 'number') optimistic.version = updated.version
+    if (updated && updated.completedAt) optimistic.doneText = dateTimeOf(updated.completedAt)
+    optimistic.toggling = false
+    toast(t('cal.doneToast', { title: todo.title }))
+    loadOverview().catch(() => {
+      /* 刷新失败时保留本地已完成展示，下次聚焦再同步 */
+    })
   } catch {
-    /* 错误提示由请求拦截器统一给出 */
-    todo.toggling = false
+    /* 失败回滚：放回原位置并恢复计数；错误提示由请求拦截器统一给出 */
+    homeTodos.value = prevTodos
+    homeDoneTodos.value = prevDone
+    heroCounts.todos = prevPending
+  }
+}
+
+/** 撤销完成：点一下已完成前面的绿色勾，恢复为未完成（DONE → TODO） */
+async function reopenTodo(todo: HomeTodo) {
+  if (!canManageWork.value || !todo.workItemId || todo.toggling) return
+  const fromIndex = homeDoneTodos.value.findIndex(x => x.workItemId === todo.workItemId)
+  if (fromIndex < 0) return
+  const prevTodos = homeTodos.value.slice()
+  const prevDone = homeDoneTodos.value.slice()
+  const prevPending = heroCounts.todos
+  const optimistic: HomeTodo = {
+    ...todo,
+    rawStatus: 'TODO',
+    status: workStatusLabel('TODO'),
+    toggling: true,
+    doneText: '',
+    optimistic: false,
+  }
+  const nextDone = homeDoneTodos.value.filter(x => x.workItemId !== todo.workItemId)
+  homeDoneTodos.value = nextDone
+  homeTodos.value = [...homeTodos.value, optimistic].slice(0, openSlots(nextDone.length))
+  heroCounts.todos = prevPending + 1
+  try {
+    const updated = await api.put(
+      `/work_items/${encodeURIComponent(todo.workItemId)}/status`,
+      { status: 'TODO', version: todo.version, comment: t('cal.toggleStatusComment') },
+      true,
+    )
+    if (updated && typeof updated.version === 'number') optimistic.version = updated.version
+    optimistic.toggling = false
+    toast(t('cal.reopenedToast', { title: todo.title }))
+    loadOverview().catch(() => {
+      /* 刷新失败时保留本地未完成展示，下次聚焦再同步 */
+    })
+  } catch {
+    homeTodos.value = prevTodos
+    homeDoneTodos.value = prevDone
+    heroCounts.todos = prevPending
   }
 }
 
 /** 切回页面或窗口重新聚焦时静默刷新，避免在别的标签页新建日程/待办后工作台还是旧数据 */
 function refreshOverview() {
+  nowMs.value = Date.now()
   loadOverview().catch(() => {
     /* 静默刷新失败不覆盖当前展示 */
   })
@@ -270,11 +427,15 @@ onMounted(async () => {
   }
   window.addEventListener('focus', refreshOverview)
   document.addEventListener('visibilitychange', onVisibilityChange)
+  clockTimer = window.setInterval(() => {
+    nowMs.value = Date.now()
+  }, 30000)
 })
 
 onBeforeUnmount(() => {
   window.removeEventListener('focus', refreshOverview)
   document.removeEventListener('visibilitychange', onVisibilityChange)
+  if (clockTimer) window.clearInterval(clockTimer)
 })
 </script>
 
@@ -366,24 +527,40 @@ onBeforeUnmount(() => {
         :animate="{ opacity: 1, y: 0 }"
         :transition="{ type: 'spring', stiffness: 320, damping: 28, delay: 0.12 }"
       >
-        <div class="card-title">{{ t('home.todayTitle') }}</div>
+        <div class="card-title">
+          {{ t('home.todayTitle') }}
+          <span class="more" @click="go('/calendar')">{{ t('home.calendarLink') }}</span>
+        </div>
         <div v-if="!todaySchedule.length" class="empty-hint">{{ t('home.noToday') }}</div>
         <motion.div
-          v-for="(s, idx) in todaySchedule"
-          :key="`${s.time}-${idx}`"
-          class="todo-item"
+          v-for="(s, idx) in visibleSchedules"
+          :key="`${s.scheduleId || s.time}-${idx}`"
+          class="todo-item clickable"
+          :class="scheduleState(s)"
+          role="button"
+          tabindex="0"
+          :title="t('home.scheduleViewDetail')"
           :initial="{ opacity: 0, x: 10 }"
           :animate="{ opacity: 1, x: 0 }"
           :transition="{ type: 'spring', stiffness: 420, damping: 32, delay: 0.18 + idx * 0.05 }"
+          @click="openSchedule(s)"
+          @keydown.enter.prevent="openSchedule(s)"
         >
           <div class="todo-time">{{ s.time }}</div>
-          <div>
+          <div style="flex: 1; min-width: 0">
             <div class="todo-title">{{ s.title || t('home.defaultSchedule') }}</div>
             <div class="todo-meta">
               {{ t('home.scheduleMeta', { count: s.count, location: s.location || t('home.unspecified') }) }}
             </div>
           </div>
+          <span v-if="scheduleState(s) === 'ongoing'" class="sch-state ongoing">{{ t('home.inProgress') }}</span>
+          <span v-else-if="scheduleState(s) === 'upcoming'" class="sch-state upcoming">{{ t('home.notStarted') }}</span>
+          <span v-else class="sch-state done">{{ t('cal.statusCompleted') }}</span>
+          <span class="todo-chevron" aria-hidden="true">›</span>
         </motion.div>
+        <div v-if="scheduleMoreCount > 0" class="home-more-note">
+          {{ t('home.moreSchedules', { count: scheduleMoreCount }) }}
+        </div>
       </motion.div>
 
       <motion.div
@@ -396,30 +573,62 @@ onBeforeUnmount(() => {
           {{ t('home.todoTitle') }}
           <span class="more" @click="go('/calendar')">{{ t('home.calendarLink') }}</span>
         </div>
-        <div v-if="!homeTodos.length" class="empty-hint">{{ t('home.noTodos') }}</div>
-        <motion.div
-          v-for="(todo, idx) in homeTodos"
-          :key="`${todo.title}-${idx}`"
-          class="todo-item"
-          :initial="{ opacity: 0, x: 10 }"
-          :animate="{ opacity: 1, x: 0 }"
-          :transition="{ type: 'spring', stiffness: 420, damping: 32, delay: 0.25 + idx * 0.05 }"
-        >
-          <div
-            class="todo-check"
-            :class="{ done: todo.rawStatus === 'DONE' || todo.rawStatus === 'CANCELLED', disabled: !canManageWork || todo.toggling }"
-            :title="canManageWork ? (todo.rawStatus === 'DONE' ? t('cal.reopen') : t('cal.markDone')) : ''"
-            @click="toggleTodo(todo)"
+        <!-- 未完成与今日已完成合计固定 5 行（每行等高），条数变化不改变卡片高度 -->
+        <div class="todo-fixed-list">
+          <div v-if="!homeTodos.length && !homeDoneTodos.length" class="empty-hint">{{ t('home.noTodos') }}</div>
+          <motion.div
+            v-for="(todo, idx) in homeTodos"
+            :key="todo.workItemId || `${todo.title}-${idx}`"
+            class="todo-item"
+            :initial="{ opacity: 0, x: 10 }"
+            :animate="{ opacity: 1, x: 0 }"
+            :transition="{ type: 'spring', stiffness: 420, damping: 32, delay: 0.25 + idx * 0.05 }"
           >
-            {{ todo.rawStatus === 'DONE' ? '✓' : '' }}
-          </div>
-          <div style="flex: 1">
-            <div class="todo-title">{{ todo.title }}</div>
-            <div class="todo-meta">
-              {{ t('home.todoMeta', { due: todo.due || t('home.noDue'), status: todo.status || t('home.inProgress') }) }}
+            <div
+              class="todo-check"
+              :class="{ disabled: !canManageWork || todo.toggling }"
+              :title="canManageWork ? t('cal.markDone') : ''"
+              @click="completeTodo(todo)"
+            ></div>
+            <div style="flex: 1; min-width: 0">
+              <div class="todo-title">{{ todo.title }}</div>
+              <div class="todo-meta">
+                <span class="tag priority-tag" :class="priorityClass(todo.priority)">{{ priorityLabel(todo.priority) }}</span>
+                <span v-if="todo.dueText" class="todo-due">{{ t('home.duePrefix') }} {{ todo.dueText }}</span>
+                <span v-else class="todo-due">{{ t('home.noDue') }}</span>
+                <span v-if="todo.status" class="todo-status">{{ todo.status }}</span>
+              </div>
+            </div>
+          </motion.div>
+          <div
+            v-for="(todo, idx) in homeDoneTodos"
+            :key="todo.workItemId || `done-${idx}`"
+            class="todo-item done-item"
+          >
+            <div
+              class="todo-check done"
+              :class="{ disabled: !canManageWork || todo.toggling }"
+              :title="canManageWork ? t('cal.reopen') : ''"
+              @click="reopenTodo(todo)"
+            >✓</div>
+            <div style="flex: 1; min-width: 0">
+              <div class="done-title-row">
+                <span class="todo-title">{{ todo.title }}</span>
+                <span class="tag priority-tag" :class="priorityClass(todo.priority)">{{ priorityLabel(todo.priority) }}</span>
+              </div>
+              <div class="done-times">
+                <span class="done-k">{{ t('home.dueLabel') }}</span>
+                <span class="done-v">{{ todo.dueText || t('home.noDue') }}</span>
+                <span class="done-k">{{ t('home.doneLabel') }}</span>
+                <span class="done-v">{{ todo.doneText || '—' }}</span>
+              </div>
             </div>
           </div>
-        </motion.div>
+        </div>
+        <!-- 提示行固定占高，没有更多待办时只隐藏文字不塌陷 -->
+        <div class="home-more-note todo-more-slot" :class="{ invisible: todoMoreCount <= 0 }">
+          {{ t('home.moreTodos', { count: todoMoreCount }) }}
+        </div>
       </motion.div>
     </div>
   </section>

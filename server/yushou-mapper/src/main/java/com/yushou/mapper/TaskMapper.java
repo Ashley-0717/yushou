@@ -103,6 +103,7 @@ public interface TaskMapper extends BaseMapper<Task> {
               <if test="createdFrom != null"> AND t.created_at &gt;= #{createdFrom} </if>
               <if test="createdTo != null"> AND t.created_at &lt;= #{createdTo} </if>
             ORDER BY
+              CASE WHEN t.status IN ('SUCCEEDED', 'FAILED', 'CANCELLED') THEN 1 ELSE 0 END,
               <choose>
                 <when test="sortBy == 'updatedAt'">t.updated_at</when>
                 <when test="sortBy == 'elapsedMs'">t.elapsed_ms</when>

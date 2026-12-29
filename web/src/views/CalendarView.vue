@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import ReminderPanel from '../components/calendar/ReminderPanel.vue'
 import ScheduleCreateDrawer from '../components/calendar/ScheduleCreateDrawer.vue'
@@ -9,6 +9,7 @@ import WorkItemDrawer from '../components/calendar/WorkItemDrawer.vue'
 import YearView from '../components/calendar/YearView.vue'
 import { api } from '../api/http'
 import { useUser } from '../composables/useUser'
+import { toast } from '../composables/useToast'
 import {
   addDays,
   formatGmtTime,
@@ -118,6 +119,8 @@ const popover = ref<PopoverState | null>(null)
 const duePopover = ref<{ date: string; x: number; y: number } | null>(null)
 const activeWorkItemId = ref('')
 const reminderRef = ref<InstanceType<typeof ReminderPanel> | null>(null)
+/** 从工作台日程点进来时带 scheduleId，定位并打开对应日程详情后清理该参数 */
+let lastFocusedScheduleId = ''
 
 function initFromQuery() {
   const qv = route.query.view
@@ -317,8 +320,17 @@ async function onWorkItemChanged() {
 }
 
 function syncQuery() {
-  if (route.query.view === view.value && route.query.date === anchor.value) return
-  void router.replace({ path: '/calendar', query: { view: view.value, date: anchor.value } })
+  // 保留跳转带入的 scheduleId / panel，避免补全 view/date 时把它们冲掉
+  const query: Record<string, string> = { view: view.value, date: anchor.value }
+  if (typeof route.query.scheduleId === 'string' && route.query.scheduleId) query.scheduleId = route.query.scheduleId
+  if (typeof route.query.panel === 'string' && route.query.panel) query.panel = route.query.panel
+  const same = route.path === '/calendar'
+    && route.query.view === query.view
+    && route.query.date === query.date
+    && (route.query.scheduleId || '') === (query.scheduleId || '')
+    && (route.query.panel || '') === (query.panel || '')
+  if (same) return
+  void router.replace({ path: '/calendar', query })
 }
 
 function switchViewAt(nextView: ViewKey, iso: string) {
@@ -519,6 +531,8 @@ async function loadCalendar() {
     const data = await fetchCalendar(view.value, anchor.value)
     if (seq !== reqSeq) return
     calendar.value = data
+    await nextTick()
+    if (seq === reqSeq) await openScheduleFromQuery()
   } catch (e: any) {
     if (seq !== reqSeq) return
     calendar.value = emptyCalendar()
@@ -526,6 +540,42 @@ async function loadCalendar() {
   } finally {
     if (seq === reqSeq) loading.value = false
   }
+}
+
+/** 清理地址栏上的 scheduleId（打开详情后调用，避免刷新/重载反复弹窗） */
+function clearScheduleQuery() {
+  if (typeof route.query.scheduleId !== 'string') return
+  const query: Record<string, string> = { view: view.value, date: anchor.value }
+  if (typeof route.query.panel === 'string') query.panel = route.query.panel
+  void router.replace({ path: '/calendar', query })
+}
+
+/** 从工作台「今日日程」跳转过来：定位那天/那周的日程并自动打开详情浮层 */
+async function openScheduleFromQuery() {
+  const targetId = typeof route.query.scheduleId === 'string' ? route.query.scheduleId : ''
+  if (!targetId || lastFocusedScheduleId === targetId) return
+  lastFocusedScheduleId = targetId
+  const ev = calendar.value.items.find(it => it.scheduleId === targetId)
+  if (!ev) {
+    toast(t('cal.scheduleNotFound'))
+    clearScheduleQuery()
+    return
+  }
+  const info = gmtToLocalInfo(ev.startTime)
+  if (info && !expandedDates.value.includes(info.date)) {
+    expandedDates.value = [...expandedDates.value, info.date]
+  }
+  await nextTick()
+  const el = document.querySelector<HTMLElement>(`[data-schedule-id="${targetId}"]`)
+  if (el) el.scrollIntoView({ block: 'center', behavior: 'smooth' })
+  const rect = el?.getBoundingClientRect()
+  popover.value = {
+    item: ev,
+    x: rect ? Math.max(12, Math.min(rect.left, window.innerWidth - 380)) : 120,
+    y: rect ? rect.bottom + 6 : 120,
+  }
+  duePopover.value = null
+  clearScheduleQuery()
 }
 
 async function onPopoverSubmitted() {
@@ -594,6 +644,32 @@ watch(
   },
 )
 
+watch(
+  () => route.query.scheduleId,
+  (id) => {
+    if (typeof id !== 'string' || !id) {
+      lastFocusedScheduleId = ''
+      return
+    }
+    if (route.path !== '/calendar') return
+    // 地址同时带了不同的视图/日期：交给上面那个监听先换数据，loadCalendar 末尾会调用 openScheduleFromQuery
+    const rawView = route.query.view
+    const rawDate = route.query.date
+    const viewChanged = (rawView === 'week' || rawView === 'month' || rawView === 'year') && rawView !== view.value
+    const dateChanged = typeof rawDate === 'string' && isValidIsoDate(rawDate) && rawDate !== anchor.value
+    if (viewChanged || dateChanged) return
+    if (calendar.value.items.some(it => it.scheduleId === id)) void openScheduleFromQuery()
+    else void loadCalendar()
+  },
+)
+
+watch(
+  () => route.query.panel,
+  (panel) => {
+    if (panel === 'todo') reminderRef.value?.openTab('work')
+  },
+)
+
 onMounted(() => {
   todayIso.value = localDateStr()
   timeZone.value = browserTimeZone()
@@ -601,6 +677,7 @@ onMounted(() => {
   document.addEventListener('click', onDocClick)
   document.addEventListener('keydown', onKeydown)
   void loadCalendar()
+  if (route.query.panel === 'todo') reminderRef.value?.openTab('work')
 })
 
 onBeforeUnmount(() => {
@@ -660,6 +737,7 @@ onBeforeUnmount(() => {
                   <button
                     v-for="ev in visibleEvents(d.iso, 6)"
                     :key="ev.scheduleId"
+                    :data-schedule-id="ev.scheduleId"
                     type="button"
                     class="cal-ev"
                     :class="[priorityClass(ev.priority), { cancelled: ev.status === 'CANCELLED', pending: hasPendingBadge(ev), declined: ev.inviteStatus === 'DECLINED', completed: isEventCompleted(ev) }]"
@@ -739,6 +817,7 @@ onBeforeUnmount(() => {
                 <button
                   v-for="ev in visibleEvents(c.iso, 3)"
                   :key="ev.scheduleId"
+                  :data-schedule-id="ev.scheduleId"
                   type="button"
                   class="cal-ev cal-ev-sm"
                   :class="[priorityClass(ev.priority), { cancelled: ev.status === 'CANCELLED', pending: hasPendingBadge(ev), declined: ev.inviteStatus === 'DECLINED', completed: isEventCompleted(ev) }]"
