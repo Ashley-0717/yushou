@@ -140,7 +140,16 @@ class DashboardServiceImplTest {
         w.setPriority("HIGH");
         w.setDueTime(T0);
         w.setOwnerName("林晓彤");
-        when(workItemMapper.selectList(any())).thenReturn(List.of(w));
+        w.setVersion(1);
+        WorkItem done = new WorkItem();
+        done.setId(702L);
+        done.setTitle("提交周报");
+        done.setStatus("DONE");
+        done.setPriority("MEDIUM");
+        done.setOwnerName("林晓彤");
+        done.setVersion(2);
+        done.setCompletedAt(T0);
+        when(workItemMapper.selectList(any())).thenReturn(List.of(w), List.of(done));
 
         Task t = new Task();
         t.setId(9001L);
@@ -205,6 +214,14 @@ class DashboardServiceImplTest {
         assertThat(summary.topItems().get(0).title()).isEqualTo("整理会议纪要");
         assertThat(summary.topItems().get(0).dueTime()).isEqualTo("2026-12-25 01:00:00");
         assertThat(summary.topItems().get(0).ownerName()).isEqualTo("林晓彤");
+        assertThat(summary.topItems().get(0).version()).isEqualTo(1);
+        assertThat(summary.topItems().get(0).completedAt()).isEqualTo("");
+        assertThat(summary.completedToday()).hasSize(1);
+        assertThat(summary.completedToday().get(0).workItemId()).isEqualTo("702");
+        assertThat(summary.completedToday().get(0).title()).isEqualTo("提交周报");
+        assertThat(summary.completedToday().get(0).status()).isEqualTo("DONE");
+        assertThat(summary.completedToday().get(0).version()).isEqualTo(2);
+        assertThat(summary.completedToday().get(0).completedAt()).isEqualTo("2026-12-25 01:00:00");
 
         assertThat(response.recentTasks()).hasSize(2);
         RecentTaskItem recent = response.recentTasks().get(0);
