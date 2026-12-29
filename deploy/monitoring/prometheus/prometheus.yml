@@ -10,6 +10,12 @@ global:
 rule_files:
   - /etc/prometheus/alerts.yml
 
+# 告警规则命中后由 Alertmanager 分组/抑制，经 alert-relay 推送飞书群（见 alertmanager/alertmanager.yml）
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: ['alertmanager:9093']
+
 scrape_configs:
   - job_name: yushou-api
     metrics_path: /actuator/prometheus
