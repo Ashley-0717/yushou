@@ -197,6 +197,13 @@ yushou:
       poll-interval-millis: ${QWEN_ASR_POLL_INTERVAL_MILLIS:3000}
       timeout-seconds: ${QWEN_ASR_TIMEOUT_SECONDS:1800}
       diarization-enabled: ${QWEN_ASR_DIARIZATION_ENABLED:true}
+  # 知识库真实向量嵌入（B1）：复用 yushou.qwen.api-key；无密钥时全链路回落 local-hash-1.0
+  embedding:
+    model: ${EMBEDDING_MODEL:text-embedding-v4}
+    batch-size: ${EMBEDDING_BATCH_SIZE:10}
+    timeout-seconds: ${EMBEDDING_TIMEOUT_SECONDS:30}
+    max-retries: ${EMBEDDING_MAX_RETRIES:2}
+    retry-backoff-millis: ${EMBEDDING_RETRY_BACKOFF_MILLIS:500}
 
 jwt:
   secret: ${JWT_SECRET:dev-only-secret-change-me-0123456789abcdef}
