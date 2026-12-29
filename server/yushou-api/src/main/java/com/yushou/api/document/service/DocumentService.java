@@ -1,6 +1,9 @@
 package com.yushou.api.document.service;
 
+import com.yushou.api.document.dto.DocumentBatchDeleteRequest;
+import com.yushou.api.document.dto.DocumentBatchDeleteResponse;
 import com.yushou.api.document.dto.DocumentDeleteOutcome;
+import com.yushou.api.document.dto.DocumentSummaryDetailView;
 import com.yushou.api.document.dto.DocumentSummaryView;
 import com.yushou.api.document.dto.DocumentView;
 import com.yushou.api.document.dto.ParseResultResponse;
@@ -31,6 +34,13 @@ public interface DocumentService {
     // ------------------------------------------------------------------ 8.4 删除文档（进入确认单）
 
     DocumentDeleteOutcome delete(String documentIdRaw);
+
+    /** 8.4 批量删除：一次提交多个文档，汇总为一张 DOCUMENT_DELETE 确认单 */
+    DocumentBatchDeleteResponse batchDelete(DocumentBatchDeleteRequest request);
+
+    // ------------------------------------------------------------------ 8.6 最新摘要（详情弹窗查看）
+
+    DocumentSummaryDetailView latestSummary(String documentIdRaw);
 
     // ------------------------------------------------------------------ 8.5 解析结果
 

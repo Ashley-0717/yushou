@@ -142,7 +142,7 @@ const router = createRouter({
           name: 'docs',
           component: () => import('../views/DocsView.vue'),
           meta: {
-            title: '文档处理',
+            title: '我的文档',
             titleKey: 'nav.docs',
             shell: 'office',
             requiresPermissions: ['document:read', 'document:upload', 'document:process'],

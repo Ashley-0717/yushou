@@ -21,5 +21,8 @@ public record DocumentSummaryView(
         String ownerName,
         int version,
         String createdAt,
-        String updatedAt) {
+        String updatedAt,
+        boolean hasSummary,
+        boolean summaryGenerating,
+        boolean deletePending) {
 }

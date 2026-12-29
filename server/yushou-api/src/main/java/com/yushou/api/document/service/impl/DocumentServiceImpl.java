@@ -9,13 +9,17 @@ import com.yushou.api.document.service.DocumentService;
 import com.yushou.common.api.TraceContext;
 
 import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.yushou.common.api.ErrorCode;
 import com.yushou.common.api.PageResult;
 import com.yushou.api.framework.auth.UserPrincipal;
 import com.yushou.common.exception.BizException;
 import com.yushou.api.config.AsyncConfig;
+import com.yushou.api.document.dto.DocumentBatchDeleteRequest;
+import com.yushou.api.document.dto.DocumentBatchDeleteResponse;
 import com.yushou.api.document.dto.DocumentDeleteOutcome;
+import com.yushou.api.document.dto.DocumentSummaryDetailView;
 import com.yushou.api.document.dto.DocumentSummaryView;
 import com.yushou.api.document.dto.DocumentView;
 import com.yushou.api.document.dto.ParseResultResponse;
@@ -28,8 +32,10 @@ import com.yushou.api.storage.config.StorageProperties;
 import com.yushou.api.storage.service.FileStorageService;
 import com.yushou.model.dto.DocumentKbRow;
 import com.yushou.model.entity.Document;
+import com.yushou.model.entity.DocumentSummary;
 import com.yushou.model.entity.KnowledgeBase;
 import com.yushou.mapper.DocumentMapper;
+import com.yushou.mapper.DocumentSummaryMapper;
 import com.yushou.mapper.KnowledgeBaseDocumentMapper;
 import com.yushou.api.knowledge.service.KbAccessService;
 import com.yushou.api.knowledge.support.KbIds;
@@ -54,6 +60,7 @@ import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -98,10 +105,14 @@ public class DocumentServiceImpl implements DocumentService {
     private static final DateTimeFormatter YEAR_MONTH = DateTimeFormatter.ofPattern("yyyyMM");
     private static final int DEFAULT_PAGE_SIZE = 20;
     private static final int MAX_PAGE_SIZE = 100;
+    private static final int MAX_BATCH_DELETE = 50;
+    /** 摘要生成位超过该时长未完成视为失效，可被新的生成任务占用 */
+    private static final long SUMMARY_GENERATING_STALE_MINUTES = 10;
 
     private final DocAccessService docAccess;
     private final KbAccessService kbAccess;
     private final DocumentMapper documentMapper;
+    private final DocumentSummaryMapper documentSummaryMapper;
     private final KnowledgeBaseDocumentMapper linkMapper;
     private final FileObjectMapper fileObjectMapper;
     private final FileStorageService fileStorage;
@@ -116,6 +127,7 @@ public class DocumentServiceImpl implements DocumentService {
     public DocumentServiceImpl(DocAccessService docAccess,
                            KbAccessService kbAccess,
                            DocumentMapper documentMapper,
+                           DocumentSummaryMapper documentSummaryMapper,
                            KnowledgeBaseDocumentMapper linkMapper,
                            FileObjectMapper fileObjectMapper,
                            FileStorageService fileStorage,
@@ -129,6 +141,7 @@ public class DocumentServiceImpl implements DocumentService {
         this.docAccess = docAccess;
         this.kbAccess = kbAccess;
         this.documentMapper = documentMapper;
+        this.documentSummaryMapper = documentSummaryMapper;
         this.linkMapper = linkMapper;
         this.fileObjectMapper = fileObjectMapper;
         this.fileStorage = fileStorage;
@@ -351,9 +364,29 @@ public class DocumentServiceImpl implements DocumentService {
         }
         List<Long> ids = docs.stream().map(Document::getId).toList();
         Map<Long, List<String>> kbIdsMap = loadKbIds(tenantId, ids);
+        OffsetDateTime staleBefore = OffsetDateTime.now(ZoneOffset.UTC).minusMinutes(SUMMARY_GENERATING_STALE_MINUTES);
+        Set<Long> summaryDocIds = new HashSet<>();
+        Set<Long> generatingDocIds = new HashSet<>();
+        List<DocumentSummary> summaryStates = documentSummaryMapper.selectStatesByDocumentIds(tenantId, ids);
+        if (summaryStates != null) {
+            for (DocumentSummary state : summaryStates) {
+                if (state == null || state.getDocumentId() == null) {
+                    continue;
+                }
+                if (StringUtils.hasText(state.getSummary())) {
+                    summaryDocIds.add(state.getDocumentId());
+                }
+                if (isGenerating(state, staleBefore)) {
+                    generatingDocIds.add(state.getDocumentId());
+                }
+            }
+        }
+        Set<Long> pendingDeleteIds = loadPendingDeleteIds(tenantId, userId);
         List<DocumentSummaryView> list = new ArrayList<>(docs.size());
         for (Document doc : docs) {
-            list.add(toSummary(doc, kbIdsMap.getOrDefault(doc.getId(), List.of())));
+            list.add(toSummary(doc, kbIdsMap.getOrDefault(doc.getId(), List.of()),
+                    summaryDocIds.contains(doc.getId()), generatingDocIds.contains(doc.getId()),
+                    pendingDeleteIds.contains(doc.getId())));
         }
         return PageResult.of(page, size, total, list);
     }
@@ -425,6 +458,177 @@ public class DocumentServiceImpl implements DocumentService {
 
         return new DocumentDeleteOutcome(true, String.valueOf(confirmationId), "PENDING",
                 TimeFormat.gmt(expiresAt), null, false);
+    }
+
+    @Override
+    @Transactional
+    public DocumentBatchDeleteResponse batchDelete(DocumentBatchDeleteRequest request) {
+        UserPrincipal user = docAccess.requireUser();
+        docAccess.requirePermission(user, "document:process");
+        long tenantId = KbIds.parseId(user.tenantId(), "tenantId");
+        long userId = KbIds.parseId(user.userId(), "userId");
+        if (request == null || request.documentIds() == null || request.documentIds().isEmpty()) {
+            throw new BizException(ErrorCode.PARAM_MISSING, "documentIds is required");
+        }
+        if (request.documentIds().size() > MAX_BATCH_DELETE) {
+            throw new BizException(ErrorCode.PARAM_OUT_OF_RANGE,
+                    "documentIds must contain at most " + MAX_BATCH_DELETE + " ids");
+        }
+        LinkedHashSet<Long> ids = new LinkedHashSet<>();
+        for (String raw : request.documentIds()) {
+            if (!StringUtils.hasText(raw)) {
+                continue;
+            }
+            ids.add(docAccess.parseId(raw, "documentIds"));
+        }
+        if (ids.isEmpty()) {
+            throw new BizException(ErrorCode.PARAM_MISSING, "documentIds is required");
+        }
+        // 已在待确认删除单中的文档不重复建单，避免同一文档多张确认单
+        Set<Long> pendingIds = loadPendingDeleteIds(tenantId, userId);
+        List<Document> deletable = new ArrayList<>();
+        List<String> skipped = new ArrayList<>();
+        boolean anyForbidden = false;
+        for (Long documentId : ids) {
+            Document doc = documentMapper.selectAny(documentId, tenantId);
+            if (doc == null || doc.getDeletedAt() != null) {
+                skipped.add(String.valueOf(documentId));
+                continue;
+            }
+            if (!docAccess.canManage(doc, user)) {
+                anyForbidden = true;
+                skipped.add(String.valueOf(documentId));
+                continue;
+            }
+            if (pendingIds.contains(documentId)) {
+                skipped.add(String.valueOf(documentId));
+                continue;
+            }
+            deletable.add(doc);
+        }
+        if (deletable.isEmpty()) {
+            if (anyForbidden) {
+                throw new BizException(ErrorCode.DATA_FORBIDDEN,
+                        "no document is manageable by current user");
+            }
+            throw new BizException(ErrorCode.NOT_FOUND, "no deletable document found");
+        }
+        long confirmationId = SnowflakeIdGenerator.nextId();
+        OffsetDateTime expiresAt = OffsetDateTime.now(ZoneOffset.UTC).plusHours(24);
+        List<String> documentIds = deletable.stream().map(d -> String.valueOf(d.getId())).toList();
+        List<String> documentNames = deletable.stream().map(d -> nullToEmpty(d.getName())).toList();
+        String title = truncate("批量删除文档（" + deletable.size() + " 个）", 128);
+        String summary = truncate("将删除 " + deletable.size() + " 份文档并解除知识库关联，确认后执行逻辑删除，删除后不可恢复。", 300);
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("documentIds", documentIds);
+        payload.put("documentNames", documentNames);
+        payload.put("action", "DELETE_DOCUMENTS");
+        confirmationMapper.insertConfirmation(confirmationId, tenantId, userId, title, summary,
+                toJson(payload), "HIGH", expiresAt);
+        for (String documentId : documentIds) {
+            audit.record(user, tenantId, userId, "DOCUMENT_DELETE_REQUEST", "DOCUMENT",
+                    documentId, "confirmation:" + confirmationId);
+        }
+        return new DocumentBatchDeleteResponse(String.valueOf(confirmationId), "PENDING",
+                TimeFormat.gmt(expiresAt), documentIds, skipped);
+    }
+
+    /** 当前用户待确认删除单覆盖的文档 ID（单条 documentId 与批量 documentIds 均解析） */
+    private Set<Long> loadPendingDeleteIds(long tenantId, long userId) {
+        List<ConfirmationMapper.PendingDocumentDelete> pending =
+                confirmationMapper.selectPendingDocumentDeletes(tenantId, userId);
+        if (pending == null || pending.isEmpty()) {
+            return Set.of();
+        }
+        Set<Long> result = new HashSet<>();
+        for (ConfirmationMapper.PendingDocumentDelete item : pending) {
+            if (item == null || !StringUtils.hasText(item.getPayload())) {
+                continue;
+            }
+            try {
+                JsonNode root = objectMapper.readTree(item.getPayload());
+                JsonNode single = root.get("documentId");
+                if (single != null && StringUtils.hasText(single.asText())) {
+                    result.add(Long.parseLong(single.asText().trim()));
+                }
+                JsonNode batch = root.get("documentIds");
+                if (batch != null && batch.isArray()) {
+                    for (JsonNode node : batch) {
+                        if (node != null && StringUtils.hasText(node.asText())) {
+                            result.add(Long.parseLong(node.asText().trim()));
+                        }
+                    }
+                }
+            } catch (Exception e) {
+                log.warn("failed to parse pending delete payload, confirmationId={}", item.getId(), e);
+            }
+        }
+        return result;
+    }
+
+    // ------------------------------------------------------------------ 8.6 文档最新摘要（详情弹窗查看）
+
+    @Override
+    public DocumentSummaryDetailView latestSummary(String documentIdRaw) {
+        UserPrincipal user = docAccess.requireUser();
+        docAccess.requirePermission(user, "document:read");
+        long tenantId = KbIds.parseId(user.tenantId(), "tenantId");
+        long documentId = docAccess.parseId(documentIdRaw, "documentId");
+        Document doc = documentMapper.selectActive(documentId, tenantId);
+        if (doc == null) {
+            throw new BizException(ErrorCode.NOT_FOUND, "document not found: " + documentId);
+        }
+        docAccess.requireReadable(doc, user);
+        DocumentSummary row = documentSummaryMapper.selectByDocument(tenantId, documentId);
+        OffsetDateTime staleBefore = OffsetDateTime.now(ZoneOffset.UTC).minusMinutes(SUMMARY_GENERATING_STALE_MINUTES);
+        boolean generating = isGenerating(row, staleBefore);
+        String generatingTaskId = generating && row != null && row.getGeneratingTaskId() != null
+                ? String.valueOf(row.getGeneratingTaskId()) : "";
+        if (row == null || !StringUtils.hasText(row.getSummary())) {
+            return new DocumentSummaryDetailView(String.valueOf(documentId), false, "", List.of(),
+                    "", "", "", generating, generatingTaskId, "", "");
+        }
+        boolean mask = docAccess.requiresSensitivityMask(doc, user);
+        String summary = mask ? SensitivityMasker.mask(row.getSummary()) : row.getSummary();
+        List<Map<String, Object>> citations = parseCitations(row.getCitations());
+        if (mask) {
+            citations = SensitivityMasker.maskCitations(citations);
+        }
+        return new DocumentSummaryDetailView(
+                String.valueOf(documentId),
+                true,
+                nullToEmpty(summary),
+                citations,
+                nullToEmpty(row.getFocus()),
+                nullToEmpty(row.getTemplateId()),
+                row.getTaskId() == null ? "" : String.valueOf(row.getTaskId()),
+                generating,
+                generatingTaskId,
+                TimeFormat.gmt(row.getCreatedAt()),
+                TimeFormat.gmt(row.getUpdatedAt()));
+    }
+
+    /** 摘要生成位是否仍有效（任务进行中且未超过失效时长） */
+    private static boolean isGenerating(DocumentSummary row, OffsetDateTime staleBefore) {
+        if (row == null || row.getGeneratingTaskId() == null) {
+            return false;
+        }
+        return row.getGeneratingStartedAt() == null || row.getGeneratingStartedAt().isAfter(staleBefore);
+    }
+
+    private List<Map<String, Object>> parseCitations(String json) {
+        if (!StringUtils.hasText(json)) {
+            return List.of();
+        }
+        try {
+            List<Map<String, Object>> list = objectMapper.readValue(json,
+                    new TypeReference<List<Map<String, Object>>>() {
+                    });
+            return list == null ? List.of() : list;
+        } catch (Exception e) {
+            log.warn("failed to parse document summary citations, fallback to empty", e);
+            return List.of();
+        }
     }
 
     // ------------------------------------------------------------------ 8.5 解析结果
@@ -602,7 +806,8 @@ public class DocumentServiceImpl implements DocumentService {
                 doc.getParseTaskId() == null ? "" : String.valueOf(doc.getParseTaskId()));
     }
 
-    private DocumentSummaryView toSummary(Document doc, List<String> kbIds) {
+    private DocumentSummaryView toSummary(Document doc, List<String> kbIds, boolean hasSummary,
+                                          boolean summaryGenerating, boolean deletePending) {
         return new DocumentSummaryView(
                 String.valueOf(doc.getId()),
                 nullToEmpty(doc.getName()),
@@ -619,7 +824,10 @@ public class DocumentServiceImpl implements DocumentService {
                 nullToEmpty(doc.getOwnerName()),
                 doc.getVersion() == null ? 0 : doc.getVersion(),
                 TimeFormat.gmt(doc.getCreatedAt()),
-                TimeFormat.gmt(doc.getUpdatedAt()));
+                TimeFormat.gmt(doc.getUpdatedAt()),
+                hasSummary,
+                summaryGenerating,
+                deletePending);
     }
 
     private Map<String, Object> parseErrorMap(String json) {

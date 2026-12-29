@@ -78,6 +78,30 @@ public final class SensitivityMasker {
         return result;
     }
 
+    /** 引用列表脱敏：对 quote / sectionPath / documentName 中的敏感信息做脱敏，其余字段原样保留 */
+    public static List<java.util.Map<String, Object>> maskCitations(List<java.util.Map<String, Object>> citations) {
+        if (citations == null || citations.isEmpty()) {
+            return List.of();
+        }
+        List<java.util.Map<String, Object>> result = new ArrayList<>(citations.size());
+        for (java.util.Map<String, Object> citation : citations) {
+            java.util.Map<String, Object> copy = new java.util.LinkedHashMap<>();
+            if (citation != null) {
+                for (java.util.Map.Entry<String, Object> e : citation.entrySet()) {
+                    Object value = e.getValue();
+                    if (value instanceof String s && ("quote".equals(e.getKey())
+                            || "sectionPath".equals(e.getKey()) || "documentName".equals(e.getKey()))) {
+                        copy.put(e.getKey(), mask(s));
+                    } else {
+                        copy.put(e.getKey(), value);
+                    }
+                }
+            }
+            result.add(copy);
+        }
+        return result;
+    }
+
     private static List<List<String>> maskTable(List<List<String>> table) {
         if (table == null) {
             return null;
