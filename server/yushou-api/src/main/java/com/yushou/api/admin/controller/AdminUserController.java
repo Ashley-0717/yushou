@@ -23,7 +23,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
 
-/** 15.2 组织、用户与权限目录（9 端点）。 */
+/** 15.2 组织、用户与权限目录（11 端点）。 */
 @RestController
 @RequestMapping("/api/admin")
 @RequiredArgsConstructor
@@ -76,6 +76,25 @@ public class AdminUserController {
             @RequestParam(value = "parentId", required = false) String parentId,
             @RequestParam(value = "keyword", required = false) String keyword) {
         return ApiResponse.ok(service.departments(parentId, keyword));
+    }
+
+    /** 15.2 新建部门（最小维护；复用 admin:user:write，部门主管不可操作）。 */
+    @PostMapping("/departments")
+    @Idempotent
+    @RequirePermissions(AdminCodes.USER_WRITE)
+    public ApiResponse<AdminDtos.DepartmentVO> createDepartment(
+            @RequestBody AdminRequests.DepartmentCreateRequest request) {
+        return ApiResponse.ok(service.createDepartment(request));
+    }
+
+    /** 15.2 部门改名（最小维护；不做删除与层级调整）。 */
+    @PutMapping("/departments/{deptId}")
+    @Idempotent
+    @RequirePermissions(AdminCodes.USER_WRITE)
+    public ApiResponse<AdminDtos.DepartmentVO> updateDepartment(
+            @PathVariable String deptId,
+            @RequestBody AdminRequests.DepartmentUpdateRequest request) {
+        return ApiResponse.ok(service.updateDepartment(deptId, request));
     }
 
     @GetMapping("/users")

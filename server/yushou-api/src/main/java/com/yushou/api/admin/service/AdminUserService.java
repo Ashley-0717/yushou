@@ -23,6 +23,12 @@ public interface AdminUserService {
 
     List<AdminDtos.DepartmentVO> departments(String parentId, String keyword);
 
+    /** 15.2 新建部门（最小维护；department manager 不可操作）。 */
+    AdminDtos.DepartmentVO createDepartment(AdminRequests.DepartmentCreateRequest request);
+
+    /** 15.2 部门改名（最小维护，不支持删除与层级调整）。 */
+    AdminDtos.DepartmentVO updateDepartment(String deptId, AdminRequests.DepartmentUpdateRequest request);
+
     PageResult<AdminDtos.AdminUserVO> users(String deptId, String status, String keyword, PageQuery query);
 
     AdminDtos.AdminUserVO updateStatus(String userId, AdminRequests.UserStatusRequest request);

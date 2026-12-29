@@ -304,17 +304,124 @@ public class AdminUserServiceImpl implements AdminUserService {
                 .like(keyword != null && !keyword.isBlank(), Department::getName, keyword)
                 .orderByAsc(Department::getSortNo));
         Map<Long, Integer> memberCounts = memberCounts(tenantId);
-        return rows.stream().map(d -> {
-            AdminDtos.DepartmentVO vo = new AdminDtos.DepartmentVO();
-            vo.setDeptId(String.valueOf(d.getId()));
-            vo.setName(d.getName());
-            vo.setParentId(d.getParentId() == null ? null : String.valueOf(d.getParentId()));
-            vo.setSort(d.getSortNo());
-            vo.setLeaderId(d.getLeaderId() == null ? null : String.valueOf(d.getLeaderId()));
-            vo.setLeaderName(d.getLeaderName());
-            vo.setMemberCount(memberCounts.getOrDefault(d.getId(), 0));
-            return vo;
-        }).toList();
+        return rows.stream()
+                .map(d -> toDepartmentVO(d, memberCounts.getOrDefault(d.getId(), 0)))
+                .toList();
+    }
+
+    /** 15.2 新建部门（最小维护：可选上级，不做删除；部门主管无管理权限）。 */
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public AdminDtos.DepartmentVO createDepartment(AdminRequests.DepartmentCreateRequest request) {
+        requireDepartmentManageActor();
+        if (request == null) {
+            throw BizException.paramMissing("request body is required");
+        }
+        long tenantId = AdminAuthSupport.tenantId();
+        String name = normalizeDepartmentName(request.getName());
+        if (request.getSort() != null && (request.getSort() < 0 || request.getSort() > 9999)) {
+            throw BizException.of(ErrorCode.PARAM_OUT_OF_RANGE, "sort must be between 0 and 9999",
+                    "排序值需在 0~9999 之间。");
+        }
+        requireDepartmentNameAvailable(tenantId, name, null);
+        Department parent = null;
+        if (StringUtils.hasText(request.getParentId())) {
+            long parentId = AdminIds.require(request.getParentId(), "parentId");
+            parent = requireDepartment(parentId, tenantId);
+        }
+        long id = IdWorker.getId();
+        OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
+        Department dept = new Department();
+        dept.setId(id);
+        dept.setTenantId(tenantId);
+        dept.setParentId(parent == null ? null : parent.getId());
+        dept.setName(name);
+        dept.setSortNo(request.getSort() == null ? 0 : request.getSort());
+        dept.setLeaderName("");
+        dept.setPath(parent == null
+                ? "/" + id + "/"
+                : (parent.getPath() == null ? "" : parent.getPath()) + id + "/");
+        dept.setDepth(parent == null ? 0 : (parent.getDepth() == null ? 0 : parent.getDepth()) + 1);
+        dept.setStatus("ACTIVE");
+        dept.setCreatedAt(now);
+        dept.setUpdatedAt(now);
+        departmentMapper.insert(dept);
+        audit.record("DEPARTMENT_CREATE", "department", String.valueOf(id));
+        return toDepartmentVO(dept, 0);
+    }
+
+    /** 15.2 部门改名（最小维护，不支持删除与层级调整）。 */
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public AdminDtos.DepartmentVO updateDepartment(String deptId, AdminRequests.DepartmentUpdateRequest request) {
+        requireDepartmentManageActor();
+        if (request == null) {
+            throw BizException.paramMissing("request body is required");
+        }
+        long tenantId = AdminAuthSupport.tenantId();
+        long id = AdminIds.require(deptId, "deptId");
+        Department dept = requireDepartment(id, tenantId);
+        String name = normalizeDepartmentName(request.getName());
+        if (name.equals(dept.getName())) {
+            return toDepartmentVO(dept, memberCounts(tenantId).getOrDefault(id, 0));
+        }
+        requireDepartmentNameAvailable(tenantId, name, id);
+        dept.setName(name);
+        dept.setUpdatedAt(OffsetDateTime.now(ZoneOffset.UTC));
+        departmentMapper.updateById(dept);
+        audit.record("DEPARTMENT_UPDATE", "department", String.valueOf(id));
+        return toDepartmentVO(dept, memberCounts(tenantId).getOrDefault(id, 0));
+    }
+
+    private void requireDepartmentManageActor() {
+        if (isDeptManagerActor()) {
+            throw BizException.of(ErrorCode.DATA_FORBIDDEN,
+                    "dept manager cannot manage departments",
+                    "部门主管无权新建或修改部门，请联系租户管理员或平台管理员。");
+        }
+    }
+
+    private String normalizeDepartmentName(String raw) {
+        String name = raw == null ? "" : raw.trim();
+        if (name.isEmpty()) {
+            throw BizException.of(ErrorCode.PARAM_MISSING, "department name is required", "请填写部门名称。");
+        }
+        if (name.length() > 64) {
+            throw BizException.of(ErrorCode.PARAM_INVALID, "department name must be 1-64 characters",
+                    "部门名称不能超过 64 个字符。");
+        }
+        return name;
+    }
+
+    private void requireDepartmentNameAvailable(long tenantId, String name, Long excludeId) {
+        Long count = departmentMapper.selectCount(new LambdaQueryWrapper<Department>()
+                .eq(Department::getTenantId, tenantId)
+                .eq(Department::getName, name)
+                .ne(excludeId != null, Department::getId, excludeId));
+        if (count != null && count > 0) {
+            throw BizException.of(ErrorCode.STATE_CONFLICT, "department name already exists: " + name,
+                    "已存在同名部门，请更换部门名称。");
+        }
+    }
+
+    private Department requireDepartment(long id, long tenantId) {
+        Department dept = departmentMapper.selectById(id);
+        if (dept == null || !Objects.equals(dept.getTenantId(), tenantId)) {
+            throw BizException.notFound("department not found: " + id);
+        }
+        return dept;
+    }
+
+    private AdminDtos.DepartmentVO toDepartmentVO(Department d, int memberCount) {
+        AdminDtos.DepartmentVO vo = new AdminDtos.DepartmentVO();
+        vo.setDeptId(String.valueOf(d.getId()));
+        vo.setName(d.getName());
+        vo.setParentId(d.getParentId() == null ? null : String.valueOf(d.getParentId()));
+        vo.setSort(d.getSortNo());
+        vo.setLeaderId(d.getLeaderId() == null ? null : String.valueOf(d.getLeaderId()));
+        vo.setLeaderName(d.getLeaderName());
+        vo.setMemberCount(memberCount);
+        return vo;
     }
 
     /** 15.2 用户分页目录（邮箱/手机号脱敏）。 */
