@@ -43,17 +43,31 @@ public class SupervisorRouter {
             return RouteDecision.routed(hint, 1.0, RouteDecision.SOURCE_EXPLICIT);
         }
 
-        RouteDecision model = modelClassifier.classify(content, hasAttachments);
         RouteDecision rule = ruleClassifier.classify(content, hasAttachments);
+
+        // 空泛输入（规则一个场景关键词都没命中、也没带附件）→ 直接澄清，不再交给模型硬猜。
+        // 业务口径「要么送对、要么问清」：听不出要办哪类事时问一句，而不是被塞进知识问答/闲聊。
+        if (rule.needClarify()) {
+            return clarificationFrom(rule);
+        }
+
+        RouteDecision model = modelClassifier.classify(content, hasAttachments);
         RouteDecision best = model != null && model.confidence() >= props.getConfidenceThreshold()
                 ? model : rule;
         if (best.confidence() >= props.getConfidenceThreshold() && SupervisorScenes.isValid(best.scene())) {
             return RouteDecision.routed(best.scene(), best.confidence(), best.source());
         }
 
+        return clarificationFrom(best);
+    }
+
+    /** 把「拿不准」的判定统一转成澄清结果，候选直接取判定里已带出的前几个 */
+    private RouteDecision clarificationFrom(RouteDecision decision) {
+        List<String> candidates = decision.candidates();
         int max = Math.max(1, props.getMaxCandidates());
-        List<String> candidates = rule.candidates().size() > max
-                ? rule.candidates().subList(0, max) : rule.candidates();
+        if (candidates.size() > max) {
+            candidates = candidates.subList(0, max);
+        }
         return RouteDecision.clarification(questionOf(candidates), List.copyOf(candidates));
     }
 
