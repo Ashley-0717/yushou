@@ -69,7 +69,14 @@ public class ConversationServiceImpl implements ConversationService {
 
     @Override
     public ConversationView create(CreateConversationRequest request) {
-        UserPrincipal user = chatAccess.requireUser();
+        return createAs(chatAccess.requireUser(), request);
+    }
+
+    @Override
+    public ConversationView createAs(UserPrincipal user, CreateConversationRequest request) {
+        if (user == null) {
+            throw new BizException(ErrorCode.PARAM_MISSING, "user is required");
+        }
         long tenantId = KbIds.parseId(user.tenantId(), "tenantId");
         long userId = KbIds.parseId(user.userId(), "userId");
         String title = "新对话";

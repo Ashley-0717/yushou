@@ -130,7 +130,7 @@ yushou:
       - /api/health/**
 ```
 
-- **当前默认 `enforce=false`**：有合法 token 就写入 `AuthContext`，无 token 不拦截，保证现有 `/api/chat`、健康检查、联调脚本兼容；使用 `@RequirePermissions` 或 `AuthContext.require()` 的接口仍会返回 401。
+- **当前默认 `enforce=false`**：有合法 token 就写入 `AuthContext`，无 token 不拦截，保证现有 `/api/conversations`、健康检查、联调脚本兼容；使用 `@RequirePermissions` 或 `AuthContext.require()` 的接口仍会返回 401。
 - B1 完成第五章（正式登录/刷新/登出/me）并让前端统一带 token 后：将 `AUTH_ENFORCE=true`、`API_REQUIRE_VERSION=true` 写入部署 `.env`。
 - 旧 JWT（仅 openId/unionId/name/email）缺少 `tenantId/roles/sessionVersion` 时不会报错，按 `default` / 空角色 / 0 处理；B1 新签发的 JWT 应写入 2.8 规定的 claims（`sub`、`tenantId`、`deptId`、`roles`、`sessionVersion`、`jti`），**禁止**放权限明细和敏感信息。
 

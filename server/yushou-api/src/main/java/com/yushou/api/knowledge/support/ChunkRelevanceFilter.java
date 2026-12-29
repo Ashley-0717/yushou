@@ -19,11 +19,22 @@ import java.util.Objects;
  */
 public final class ChunkRelevanceFilter {
 
-    /** 绝对相关度下限：低于该分数的切片不再进入引用。 */
-    public static final double MIN_SCORE = 0.28d;
+    /**
+     * 绝对相关度下限：低于该分数的切片不再进入引用。
+     * B1 评测取证（2026-12-29，text-embedding-v4，30 条语义改写查询）：
+     * 相关命中余弦 p10=0.440；HYBRID 融合（向量 0.65/关键词 0.35）会把弱字面重叠的
+     * 相关切片拉低到 ~0.32，故下限取 0.30 保住 ≥90% 相关召回。
+     * 哈希回落模式分数 ≤0.16，本就低于旧阈值 0.28，行为不变。
+     */
+    public static final double MIN_SCORE = 0.30d;
 
-    /** 相对相关度下限：低于最高分该比例的切片视为弱相关。 */
-    public static final double RELATIVE_RATIO = 0.55d;
+    /**
+     * 相对相关度下限：低于最高分该比例的切片视为弱相关。
+     * B1 评测取证：非相关 Top-5 余弦 p25=0.463 / p50=0.511，相关 p50=0.599，
+     * 头部相关分通常 ~0.68；0.70×0.68≈0.476 可滤掉约三成凑数弱相关，
+     * 旧值 0.55（≈0.374）几乎放行全部非相关切片。
+     */
+    public static final double RELATIVE_RATIO = 0.70d;
 
     /** 同一文档最多保留的引用条数，避免单篇文档占满引用列表。 */
     public static final int MAX_PER_DOCUMENT = 3;

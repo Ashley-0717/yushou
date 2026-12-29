@@ -10,6 +10,9 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.yushou.api.conversation.dto.SendMessageRequest;
 import com.yushou.api.conversation.dto.SendMessageRequest.AttachmentRef;
 import com.yushou.api.conversation.dto.SendMessageResponse;
+import com.yushou.api.conversation.event.ConversationAnswerEventPublisher;
+import com.yushou.api.conversation.event.ConversationAnswerFinishedEvent;
+import com.yushou.api.conversation.support.ConversationQuerySupport;
 import com.yushou.model.entity.Conversation;
 import com.yushou.model.entity.ConversationMessage;
 import com.yushou.mapper.ConversationMapper;
@@ -61,6 +64,8 @@ public class ConversationMessageServiceImpl implements ConversationMessageServic
     private static final int MAX_CONTENT_CHARS = 4000;
     private static final int MAX_ATTACHMENTS = 10;
     private static final int PREVIEW_CHARS = 100;
+    /** 追问检索时回看的上一轮用户消息条数 */
+    private static final int PREVIOUS_USER_QUERY_LIMIT = 1;
     private static final int DELTA_CHARS = 40;
     private static final int QUOTE_CHARS = 200;
     private static final int MAX_CITATIONS = 5;
@@ -81,6 +86,7 @@ public class ConversationMessageServiceImpl implements ConversationMessageServic
     private final TaskMapper taskMapper;
     private final ObjectMapper objectMapper;
     private final ThreadPoolTaskExecutor taskExecutor;
+    private final ConversationAnswerEventPublisher answerEventPublisher;
 
     public ConversationMessageServiceImpl(ChatAccessService chatAccess,
                                       ConversationMapper conversationMapper,
@@ -91,7 +97,8 @@ public class ConversationMessageServiceImpl implements ConversationMessageServic
                                       TaskExecutionService taskExecution,
                                       TaskMapper taskMapper,
                                       ObjectMapper objectMapper,
-                                      @Qualifier(AsyncConfig.TASK_EXECUTOR) ThreadPoolTaskExecutor taskExecutor) {
+                                      @Qualifier(AsyncConfig.TASK_EXECUTOR) ThreadPoolTaskExecutor taskExecutor,
+                                      ConversationAnswerEventPublisher answerEventPublisher) {
         this.chatAccess = chatAccess;
         this.conversationMapper = conversationMapper;
         this.messageMapper = messageMapper;
@@ -102,12 +109,26 @@ public class ConversationMessageServiceImpl implements ConversationMessageServic
         this.taskMapper = taskMapper;
         this.objectMapper = objectMapper;
         this.taskExecutor = taskExecutor;
+        this.answerEventPublisher = answerEventPublisher;
     }
 
     @Override
     @Transactional
     public SendMessageResponse send(String conversationIdRaw, SendMessageRequest request) {
-        UserPrincipal user = chatAccess.requireUser();
+        return doSend(chatAccess.requireUser(), conversationIdRaw, request);
+    }
+
+    @Override
+    @Transactional
+    public SendMessageResponse sendAs(UserPrincipal user, String conversationIdRaw, SendMessageRequest request) {
+        if (user == null) {
+            throw new BizException(ErrorCode.PARAM_MISSING, "user is required");
+        }
+        return doSend(user, conversationIdRaw, request);
+    }
+
+    /** send / sendAs 共用主体；事务由入口方法上的 @Transactional 开启（sendAs 会加入通道侧外层事务） */
+    private SendMessageResponse doSend(UserPrincipal user, String conversationIdRaw, SendMessageRequest request) {
         long tenantId = KbIds.parseId(user.tenantId(), "tenantId");
         long userId = KbIds.parseId(user.userId(), "userId");
         Conversation conversation = chatAccess.requireOwned(tenantId, userId, conversationIdRaw);
@@ -163,6 +184,12 @@ public class ConversationMessageServiceImpl implements ConversationMessageServic
         long userMessageId = SnowflakeIdGenerator.nextId();
         long assistantMessageId = SnowflakeIdGenerator.nextId();
 
+        // 本会话上一轮用户问题（当前消息尚未落库，查到的是更早的 USER 消息，时间倒序取最近一条）
+        List<String> priorUserContents = messageMapper.selectRecentUserContents(
+                tenantId, conversation.getId(), PREVIOUS_USER_QUERY_LIMIT);
+        String previousUserContent = priorUserContents == null ? "" : priorUserContents.stream()
+                .filter(StringUtils::hasText).map(String::trim).findFirst().orElse("");
+
         String preview = truncate(content.isEmpty() && !attachmentsMeta.isEmpty()
                 ? "[附件] " + attachmentsMeta.get(0).get("name") : content, PREVIEW_CHARS);
         Map<String, Object> input = new LinkedHashMap<>();
@@ -212,8 +239,8 @@ public class ConversationMessageServiceImpl implements ConversationMessageServic
 
         String traceId = TraceContext.currentOrNew();
         AnswerContext ctx = new AnswerContext(taskId, tenantId, userId, conversation.getId(),
-                userMessageId, assistantMessageId, scene, content,
-                new ArrayList<>(attachmentsMeta), kbScope, user);
+                userMessageId, assistantMessageId, scene, content, previousUserContent,
+                new ArrayList<>(attachmentsMeta), kbScope, user, traceId);
         boolean docScene = "DOCUMENT_PROCESSING".equals(scene);
         submitAfterCommit(traceId, () -> runAnswer(ctx, docScene));
 
@@ -301,6 +328,7 @@ public class ConversationMessageServiceImpl implements ConversationMessageServic
             outputRefs.put("assistantMessageId", String.valueOf(ctx.assistantMessageId()));
             outputRefs.put("scene", ctx.scene());
             taskExecution.completeTask(taskId, tenantId, truncate(full, 500), outputRefs);
+            publishFinished(ctx, "COMPLETED", full, answer.citations(), "STOP", "");
         } catch (Exception e) {
             log.warn("generate chat answer failed, taskId={}", taskId, e);
             long elapsed = elapsedMs(startNanos);
@@ -318,6 +346,7 @@ public class ConversationMessageServiceImpl implements ConversationMessageServic
                             errorMessage, errorCode, errorMessage);
                 }
                 taskExecution.failTask(taskId, tenantId, errorCode, errorMessage, userTip, true);
+                publishFinished(ctx, "FAILED", "", List.of(), "ERROR", userTip);
             } catch (Exception ex) {
                 log.warn("mark chat answer failed error, taskId={}", taskId, ex);
             }
@@ -337,6 +366,23 @@ public class ConversationMessageServiceImpl implements ConversationMessageServic
         error.put("userTip", "已停止生成。");
         messageMapper.cancelMessage(ctx.assistantMessageId(), ctx.tenantId(),
                 partialContent == null ? "" : partialContent, toJson(error), elapsedMs);
+    }
+
+    /** 终态事件：供飞书等外部通道回复；任何异常只记 WARN，不影响任务/消息已落定的终态（取消路径不发布） */
+    private void publishFinished(AnswerContext ctx, String status, String content,
+                                 List<Map<String, Object>> citations, String finishReason, String userTip) {
+        try {
+            answerEventPublisher.publish(new ConversationAnswerFinishedEvent(
+                    ctx.tenantId(), ctx.userId(), ctx.conversationId(), ctx.assistantMessageId(),
+                    status,
+                    content == null ? "" : content,
+                    citations == null ? List.of() : citations,
+                    finishReason == null ? "" : finishReason,
+                    userTip == null ? "" : userTip,
+                    ctx.traceId() == null ? "" : ctx.traceId()));
+        } catch (Exception e) {
+            log.warn("publish conversation answer event failed, messageId={}", ctx.assistantMessageId(), e);
+        }
     }
 
     private Answer buildAnswer(AnswerContext ctx, boolean docScene) {
@@ -384,33 +430,24 @@ public class ConversationMessageServiceImpl implements ConversationMessageServic
     }
 
     private Answer buildKnowledgeAnswer(AnswerContext ctx) {
-        String query = ctx.content();
-        if (!StringUtils.hasText(query)) {
+        String query = ctx.content() == null ? "" : ctx.content().trim();
+        if (query.isEmpty()) {
             String text = "已收到你上传的 " + ctx.attachments().size()
                     + " 个附件。请在消息中补充具体问题，我会基于可访问的知识库内容作答。";
             return new Answer(text, List.of());
         }
         List<KnowledgeBase> kbs = resolveSearchKbs(ctx);
-        Map<String, SearchChunk> merged = new LinkedHashMap<>();
-        for (KnowledgeBase kb : kbs) {
-            List<SearchChunk> chunks;
-            try {
-                chunks = kbSearchService.searchForUser(ctx.user(), kb, query, SEARCH_TOP_K_PER_KB);
-            } catch (Exception e) {
-                log.warn("kb search failed in chat, kbId={}", kb.getId(), e);
-                continue;
-            }
-            for (SearchChunk chunk : chunks) {
-                if (chunk == null || !StringUtils.hasText(chunk.content())) {
-                    continue;
-                }
-                if (chunk.chunkId() == null) {
-                    continue;
-                }
-                merged.putIfAbsent(chunk.chunkId(), chunk);
+        String previous = ctx.previousUserContent() == null ? "" : ctx.previousUserContent().trim();
+        List<SearchChunk> ranked = List.of();
+        boolean usedContext = false;
+        // 追问优先合并上一轮用户问题检索（无结果再用当前问题兜底）；普通问题先当前问题，无结果再合并兜底
+        for (String candidate : ConversationQuerySupport.searchCandidates(query, previous)) {
+            ranked = searchKnowledgeChunks(ctx, kbs, candidate);
+            if (!ranked.isEmpty()) {
+                usedContext = !candidate.equals(query);
+                break;
             }
         }
-        List<SearchChunk> ranked = ChunkRelevanceFilter.filterAndRank(query, merged.values(), MAX_CITATIONS);
 
         if (ranked.isEmpty()) {
             String text = "未在可检索的知识库范围内找到与该问题直接相关的内容。建议：\n"
@@ -421,7 +458,9 @@ public class ConversationMessageServiceImpl implements ConversationMessageServic
         }
 
         List<Map<String, Object>> citations = new ArrayList<>();
-        StringBuilder sb = new StringBuilder("根据知识库检索结果，整理如下：\n");
+        StringBuilder sb = new StringBuilder(usedContext
+                ? "结合上文「" + truncate(previous, 30) + "」理解你的追问，整理如下：\n"
+                : "根据知识库检索结果，整理如下：\n");
         int index = 1;
         for (SearchChunk chunk : ranked) {
             String quote = truncate(normalizeSpace(chunk.content()), QUOTE_CHARS);
@@ -446,6 +485,30 @@ public class ConversationMessageServiceImpl implements ConversationMessageServic
         }
         sb.append("\n以上内容均来自你可访问的知识库文档，请以原文为准。");
         return new Answer(sb.toString(), citations);
+    }
+
+    /** 按给定检索词在可访问知识库内召回、合并、过滤排序（单个库检索失败跳过，不影响其他库） */
+    private List<SearchChunk> searchKnowledgeChunks(AnswerContext ctx, List<KnowledgeBase> kbs, String query) {
+        Map<String, SearchChunk> merged = new LinkedHashMap<>();
+        for (KnowledgeBase kb : kbs) {
+            List<SearchChunk> chunks;
+            try {
+                chunks = kbSearchService.searchForUser(ctx.user(), kb, query, SEARCH_TOP_K_PER_KB);
+            } catch (Exception e) {
+                log.warn("kb search failed in chat, kbId={}", kb.getId(), e);
+                continue;
+            }
+            for (SearchChunk chunk : chunks) {
+                if (chunk == null || !StringUtils.hasText(chunk.content())) {
+                    continue;
+                }
+                if (chunk.chunkId() == null) {
+                    continue;
+                }
+                merged.putIfAbsent(chunk.chunkId(), chunk);
+            }
+        }
+        return ChunkRelevanceFilter.filterAndRank(query, merged.values(), MAX_CITATIONS);
     }
 
     private List<KnowledgeBase> resolveSearchKbs(AnswerContext ctx) {
@@ -633,7 +696,8 @@ public class ConversationMessageServiceImpl implements ConversationMessageServic
 
     private record AnswerContext(long taskId, long tenantId, long userId, long conversationId,
                                  long userMessageId, long assistantMessageId, String scene,
-                                 String content, List<Map<String, Object>> attachments,
-                                 List<Long> kbScope, UserPrincipal user) {
+                                 String content, String previousUserContent,
+                                 List<Map<String, Object>> attachments,
+                                 List<Long> kbScope, UserPrincipal user, String traceId) {
     }
 }
