@@ -148,11 +148,22 @@ export function submitFeedback(messageId: string, payload: FeedbackPayload): Pro
   return api.post<FeedbackResult>(`/messages/${encodeURIComponent(messageId)}/feedbacks`, payload, true)
 }
 
-/** 13.7 停止生成：任务状态流转到 CANCELLED（写接口需幂等键） */
-export function cancelTask(taskId: string): Promise<Record<string, any>> {
+/** 9.8 重新生成最后一条助手回答（HTTP 202，异步生成；messageId 不变，复用原提问） */
+export function regenerateMessage(messageId: string): Promise<SendMessageResult> {
+  return api.post<SendMessageResult>(
+    `/messages/${encodeURIComponent(messageId)}/regenerations`,
+    {},
+    true,
+  )
+}
+
+/** 13.7 停止生成：任务状态流转到 CANCELLED（写接口需幂等键）；silent=true 时不弹全局错误提示 */
+export function cancelTask(taskId: string, silent = false): Promise<Record<string, any>> {
   return api.post<Record<string, any>>(
     `/tasks/${encodeURIComponent(taskId)}/status_transitions`,
     { targetStatus: 'CANCELLED', reason: 'user_stop' },
     true,
+    undefined,
+    silent ? { silent: true } : undefined,
   )
 }

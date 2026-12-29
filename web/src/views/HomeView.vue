@@ -9,6 +9,7 @@ import { priorityClass, priorityLabel, workStatusLabel } from '../utils/labels'
 import { useConversationChat, type ChatMessage } from '../composables/useConversationChat'
 import { formatLocalTime } from '../utils/time'
 import { useI18n } from '../composables/useI18n'
+import ConfirmDialog from '../components/ConfirmDialog.vue'
 
 const router = useRouter()
 const { t } = useI18n()
@@ -48,6 +49,8 @@ const activeConversationId = chat.conversationId
 const activeMessageId = chat.activeMessageId
 const retryableKey = chat.retryableKey
 const chatScrollEl = ref<HTMLElement | null>(null)
+/** 待确认删除的历史会话（应用内确认弹窗，替代原生 confirm） */
+const deleteTarget = ref<{ conversationId: string; title: string } | null>(null)
 const avatarChar = computed(() => (rawName.value || t('home.me')).slice(0, 1))
 
 const recentTasks = ref<Array<{ taskId: string; name: string; scene: string; sceneClass: string; status: string; statusClass: string }>>([])
@@ -391,8 +394,8 @@ async function sendChat() {
   scrollChatBottom()
 }
 
+/** 新对话：生成中也可随时开始新对话；未完成的回答在后台继续，之后可在历史/知识问答页找到 */
 function clearChat() {
-  if (streaming.value) return
   chat.newConversation()
 }
 
@@ -404,8 +407,19 @@ function openHistory(cid: string) {
   void chat.openConversation(cid)
 }
 
-function deleteHistory(cid: string) {
-  void chat.removeConversation(cid)
+function askDeleteHistory(c: { conversationId: string; title?: string }) {
+  if (!c?.conversationId) return
+  deleteTarget.value = { conversationId: c.conversationId, title: c.title || t('home.newChat') }
+}
+
+function cancelDeleteHistory() {
+  deleteTarget.value = null
+}
+
+function confirmDeleteHistory() {
+  const target = deleteTarget.value
+  deleteTarget.value = null
+  if (target) void chat.removeConversation(target.conversationId)
 }
 
 async function stopGenerating() {
@@ -496,7 +510,7 @@ onBeforeUnmount(() => {
           <span class="home-history-title">{{ c.title || t('home.newChat') }}</span>
           <span class="home-history-preview">{{ c.lastMessagePreview || t('home.emptyPreview') }}</span>
           <span class="home-history-time">{{ formatLocalTime(c.updatedAt) }}</span>
-          <span class="home-history-del" :title="t('common.delete')" @click.stop="deleteHistory(c.conversationId)">×</span>
+          <span class="home-history-del" :title="t('common.delete')" @click.stop="askDeleteHistory(c)">×</span>
         </button>
         <div v-if="!conversations.length" class="empty-hint">{{ t('home.noHistory') }}</div>
       </div>
@@ -706,6 +720,15 @@ onBeforeUnmount(() => {
         </div>
       </motion.div>
     </div>
+    <ConfirmDialog
+      :open="!!deleteTarget"
+      :title="t('home.deleteTitle')"
+      :message="t('home.deleteConfirm', { title: deleteTarget?.title || '' })"
+      :confirm-text="t('common.delete')"
+      danger
+      @confirm="confirmDeleteHistory"
+      @cancel="cancelDeleteHistory"
+    />
   </section>
 </template>
 

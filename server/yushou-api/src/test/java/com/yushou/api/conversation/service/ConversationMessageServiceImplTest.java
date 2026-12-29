@@ -1,7 +1,9 @@
 package com.yushou.api.conversation.service;
 
 import com.yushou.api.config.QwenProperties;
+import com.yushou.common.exception.BizException;
 import com.yushou.api.conversation.dto.SendMessageRequest;
+import com.yushou.api.conversation.dto.SendMessageResponse;
 import com.yushou.api.conversation.event.ConversationAnswerEventPublisher;
 import com.yushou.api.conversation.service.impl.ConversationMessageServiceImpl;
 import com.yushou.api.conversation.support.KnowledgeQaGenerator;
@@ -17,6 +19,7 @@ import com.yushou.mapper.FileObjectMapper;
 import com.yushou.mapper.KnowledgeBaseMapper;
 import com.yushou.mapper.TaskMapper;
 import com.yushou.model.entity.Conversation;
+import com.yushou.model.entity.ConversationMessage;
 import com.yushou.model.entity.KnowledgeBase;
 import com.yushou.model.entity.Task;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -31,12 +34,15 @@ import java.util.Set;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -100,6 +106,8 @@ class ConversationMessageServiceImplTest {
         conversation.setUserId(200L);
         when(chatAccess.requireUser()).thenReturn(ACTOR);
         when(chatAccess.requireOwned(TENANT_ID, 200L, "900")).thenReturn(conversation);
+        when(chatAccess.parseId(anyString(), eq("messageId")))
+                .thenAnswer(inv -> Long.parseLong(inv.getArgument(0)));
         when(chatAccess.validateKbs(anyLong(), any(), any())).thenReturn(List.of());
         when(chatAccess.normalizeScene(any(), eq(true))).thenReturn(null);
 
@@ -263,5 +271,144 @@ class ConversationMessageServiceImplTest {
         verify(qwenService).chat(captor.capture());
         String userPrompt = String.valueOf(captor.getValue().get(1).get("content"));
         assertThat(userPrompt).contains("（上文问题：住宿标准是多少）那它的报销上限呢");
+    }
+
+    // ------------------------------------------------------------------ 9.8 重新生成回答
+
+    private ConversationMessage assistantMessage(long id, String status) {
+        ConversationMessage m = new ConversationMessage();
+        m.setId(id);
+        m.setTenantId(TENANT_ID);
+        m.setConversationId(900L);
+        m.setUserId(200L);
+        m.setRole("ASSISTANT");
+        m.setStatus(status);
+        m.setContent("旧回答");
+        m.setTaskId(1001L);
+        return m;
+    }
+
+    private ConversationMessage userMessage(long id) {
+        ConversationMessage m = new ConversationMessage();
+        m.setId(id);
+        m.setTenantId(TENANT_ID);
+        m.setConversationId(900L);
+        m.setUserId(200L);
+        m.setRole("USER");
+        m.setStatus("COMPLETED");
+        m.setContent("住宿标准是多少");
+        m.setAttachments("[]");
+        return m;
+    }
+
+    private void stubRegenerateOk() {
+        ConversationMessage assistant = assistantMessage(502L, "COMPLETED");
+        ConversationMessage user = userMessage(501L);
+        when(messageMapper.selectById(502L, TENANT_ID)).thenReturn(assistant);
+        when(messageMapper.selectLastMessage(TENANT_ID, 900L)).thenReturn(assistant);
+        when(messageMapper.selectPreviousUserMessage(TENANT_ID, 900L, 502L)).thenReturn(user);
+        when(messageMapper.resetAssistantForRegenerate(eq(502L), eq(TENANT_ID), anyLong())).thenReturn(1);
+        when(messageMapper.selectPreviousUserContent(TENANT_ID, 900L, 501L)).thenReturn("");
+    }
+
+    @Test
+    void regenerateReusesExistingMessagesAndRunsNewTask() {
+        stubRegenerateOk();
+        stubSearchHit();
+
+        SendMessageResponse res = service.regenerate("502");
+
+        assertThat(res.userMessageId()).isEqualTo("501");
+        assertThat(res.assistantMessageId()).isEqualTo("502");
+        assertThat(res.taskId()).isNotBlank();
+        assertThat(res.status()).isEqualTo("CREATED");
+        verify(messageMapper).resetAssistantForRegenerate(eq(502L), eq(TENANT_ID), anyLong());
+        verify(messageMapper).updateTaskId(eq(501L), eq(TENANT_ID), anyLong());
+        verify(messageMapper, never()).insertMessage(any());
+        verify(conversationMapper).touchAfterRegenerate(eq(900L), eq(TENANT_ID), anyString(), eq("KNOWLEDGE_QA"));
+        verify(taskExecution).createTask(anyLong(), eq(TENANT_ID), eq(200L), eq("KNOWLEDGE_QA"), anyString(),
+                eq(900L), eq(501L), any(), any());
+        assertThat(submitted.get()).isNotNull();
+        submitted.get().run();
+        verify(messageMapper).completeMessage(eq(502L), eq(TENANT_ID), anyString(), anyString(),
+                eq("STOP"), anyLong(), anyString());
+    }
+
+    @Test
+    void regenerateRejectsMessageStillGenerating() {
+        when(messageMapper.selectById(502L, TENANT_ID)).thenReturn(assistantMessage(502L, "GENERATING"));
+
+        assertThatThrownBy(() -> service.regenerate("502"))
+                .isInstanceOf(BizException.class)
+                .extracting(e -> ((BizException) e).getErrorCode())
+                .isEqualTo("A0430");
+        verify(messageMapper, never()).resetAssistantForRegenerate(anyLong(), anyLong(), anyLong());
+    }
+
+    @Test
+    void regenerateRejectsNonLastMessage() {
+        when(messageMapper.selectById(502L, TENANT_ID)).thenReturn(assistantMessage(502L, "COMPLETED"));
+        when(messageMapper.selectLastMessage(TENANT_ID, 900L)).thenReturn(assistantMessage(602L, "COMPLETED"));
+
+        assertThatThrownBy(() -> service.regenerate("502"))
+                .isInstanceOf(BizException.class)
+                .extracting(e -> ((BizException) e).getErrorCode())
+                .isEqualTo("A0430");
+        verify(messageMapper, never()).resetAssistantForRegenerate(anyLong(), anyLong(), anyLong());
+    }
+
+    @Test
+    void regenerateRejectsMissingMessage() {
+        when(messageMapper.selectById(404L, TENANT_ID)).thenReturn(null);
+
+        assertThatThrownBy(() -> service.regenerate("404"))
+                .isInstanceOf(BizException.class)
+                .extracting(e -> ((BizException) e).getErrorCode())
+                .isEqualTo("A0420");
+    }
+
+    @Test
+    void regenerateRejectsOtherUsersConversation() {
+        ConversationMessage assistant = assistantMessage(502L, "COMPLETED");
+        assistant.setConversationId(901L);
+        when(messageMapper.selectById(502L, TENANT_ID)).thenReturn(assistant);
+        when(chatAccess.requireOwned(TENANT_ID, 200L, "901"))
+                .thenThrow(BizException.dataForbidden("conversation is not accessible to current user: 901"));
+
+        assertThatThrownBy(() -> service.regenerate("502"))
+                .isInstanceOf(BizException.class)
+                .extracting(e -> ((BizException) e).getErrorCode())
+                .isEqualTo("A0302");
+    }
+
+    @Test
+    void regenerateConflictWhenConcurrentResetWins() {
+        when(messageMapper.selectById(502L, TENANT_ID)).thenReturn(assistantMessage(502L, "COMPLETED"));
+        when(messageMapper.selectLastMessage(TENANT_ID, 900L)).thenReturn(assistantMessage(502L, "COMPLETED"));
+        when(messageMapper.selectPreviousUserMessage(TENANT_ID, 900L, 502L)).thenReturn(userMessage(501L));
+        when(messageMapper.resetAssistantForRegenerate(eq(502L), eq(TENANT_ID), anyLong())).thenReturn(0);
+
+        assertThatThrownBy(() -> service.regenerate("502"))
+                .isInstanceOf(BizException.class)
+                .extracting(e -> ((BizException) e).getErrorCode())
+                .isEqualTo("A0430");
+        verify(taskExecution, never()).createTask(anyLong(), anyLong(), anyLong(), anyString(), anyString(),
+                any(), any(), any(), any());
+    }
+
+    @Test
+    void failureAfterCompletedDoesNotOverwriteMessage() {
+        stubSearchHit();
+        when(qwenService.chat(any())).thenReturn(new QwenChatResult(
+                "住宿标准每晚不超过 500 元[1]。", "qwen-plus", "stop", QwenChatResult.TokenUsage.ZERO, 10L, false));
+        when(messageMapper.selectById(anyLong(), eq(TENANT_ID))).thenReturn(assistantMessage(502L, "COMPLETED"));
+        doThrow(new IllegalStateException("task already cancelled")).when(taskExecution)
+                .completeTask(anyLong(), anyLong(), anyString(), any());
+
+        sendAndRun();
+
+        verify(messageMapper, never()).failMessage(anyLong(), anyLong(), anyString(), anyLong());
+        verify(taskExecution, never()).failTask(anyLong(), anyLong(), anyString(), anyString(), anyString(),
+                anyBoolean());
     }
 }

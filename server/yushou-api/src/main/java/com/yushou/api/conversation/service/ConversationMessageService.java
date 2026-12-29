@@ -15,4 +15,10 @@ public interface ConversationMessageService {
 
     /** 9.5 发送消息（无登录态通道：显式传入主体；调用方已保证会话归属该用户） */
     SendMessageResponse sendAs(UserPrincipal user, String conversationIdRaw, SendMessageRequest request);
+
+    /**
+     * 9.8 重新生成回答：仅允许会话最后一条 ASSISTANT 消息且当前不在生成中。
+     * 复用原用户消息与助手消息（messageId 不变），清空旧回答并创建新任务异步生成。
+     */
+    SendMessageResponse regenerate(String messageIdRaw);
 }

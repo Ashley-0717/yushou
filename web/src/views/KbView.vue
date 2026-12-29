@@ -4,6 +4,8 @@ import { useRoute, useRouter } from 'vue-router'
 import { toast } from '../composables/useToast'
 import { api } from '../api/http'
 import { streamTask } from '../api/taskStream'
+import { cancelTask, regenerateMessage } from '../api/conversation'
+import ConfirmDialog from '../components/ConfirmDialog.vue'
 import { t } from '../i18n'
 
 interface KbOption {
@@ -67,6 +69,8 @@ const inputEl = ref<HTMLTextAreaElement | null>(null)
 
 // 左侧对话历史
 const conversations = ref<ConversationItem[]>([])
+/** 待确认删除的会话（应用内确认弹窗，替代原生 confirm） */
+const deleteTarget = ref<ConversationItem | null>(null)
 const convLoading = ref(false)
 const convKeyword = ref('')
 const convPageNum = ref(1)
@@ -526,28 +530,38 @@ async function syncMessage(convId: string, assistantId: string, msg: ChatMessage
   }
 }
 
-/** 用户停止生成：中止流并取消任务，保留已生成的片段 */
+/**
+ * 用户停止生成：静默取消任务后中止本地流，保留已生成的片段。
+ * 若任务刚好结束（A0430）：不标记“已停止”，直接以服务端终态为准。
+ */
 async function stopGenerating() {
   const gen = activeGeneration
   if (!gen || !sending.value) return
   const { convId, assistantId, taskId, msg, seq } = gen
+  let conflict = false
+  try {
+    await cancelTask(taskId, true)
+  } catch (e) {
+    const code = (e as any)?.errorCode || (e as any)?.response?.data?.errorCode
+    conflict = code === 'A0430'
+  }
+  if (seq !== activeSeq || convId !== conversationId.value) return
+  const finishedByStream = msg.status === 'COMPLETED' || msg.status === 'FAILED'
   activeGeneration = null
   if (activeAbort) {
     activeAbort.abort()
     activeAbort = null
   }
-  msg.status = 'FAILED'
-  msg.stopped = true
-  msg.finishReason = 'CANCELLED'
-  msg.time = now()
   sending.value = false
-  try {
-    await api.post(`/tasks/${taskId}/status_transitions`, { targetStatus: 'CANCELLED', reason: 'user_stop' }, true)
-  } catch {
-    /* 任务可能已结束或被取消，下面以服务端为准 */
+  if (!conflict && !finishedByStream) {
+    msg.status = 'FAILED'
+    msg.stopped = true
+    msg.finishReason = 'CANCELLED'
+    msg.time = now()
   }
-  if (seq === activeSeq && convId === conversationId.value) {
-    await syncMessage(convId, assistantId, msg)
+  await syncMessage(convId, assistantId, msg)
+  if (seq === activeSeq && convId === conversationId.value && msg.status === 'GENERATING') {
+    void pollAnswer(convId, assistantId, msg, seq)
   }
   void loadConversations(true)
 }
@@ -639,9 +653,19 @@ function newChat() {
   void nextTick(() => inputEl.value?.focus())
 }
 
-async function deleteConversation(c: ConversationItem) {
-  const title = c.title || t('kb.untitled')
-  if (!window.confirm(t('kb.deleteConvConfirm', { title }))) return
+function askDeleteConversation(c: ConversationItem) {
+  if (!c?.conversationId) return
+  deleteTarget.value = c
+}
+
+function cancelDeleteConversation() {
+  deleteTarget.value = null
+}
+
+async function confirmDeleteConversation() {
+  const c = deleteTarget.value
+  deleteTarget.value = null
+  if (!c) return
   try {
     await api.del(`/conversations/${c.conversationId}`, true)
     conversations.value = conversations.value.filter((x) => x.conversationId !== c.conversationId)
@@ -773,29 +797,51 @@ async function submitQuestion(text: string, pending: PendingAttachment[]) {
   }
 }
 
-/** 重试某条失败回答：取它前面的用户问题重新提交 */
-async function retryMessage(m: ChatMessage, index: number) {
-  if (sending.value || m.status !== 'FAILED') return
-  let prev: ChatMessage | undefined
-  for (let j = index - 1; j >= 0; j--) {
-    if (messages.value[j].role === 'user') {
-      prev = messages.value[j]
-      break
+/** 重新回答：仅最后一条助手回答；调用 9.8 复用原提问并重置该条回答（刷新后不重复） */
+async function regenerateAnswer(m: ChatMessage, index: number) {
+  if (sending.value || !m.id || m.role !== 'assistant') return
+  if (index !== messages.value.length - 1 || m.status === 'GENERATING') return
+  const seq = activeSeq
+  const convId = conversationId.value
+  if (!convId) return
+  const snapshot = {
+    content: m.content,
+    time: m.time,
+    citations: m.citations ? m.citations.slice() : [],
+    status: m.status,
+    finishReason: m.finishReason,
+    stopped: m.stopped,
+    feedback: m.feedback,
+  }
+  m.content = ''
+  m.citations = []
+  m.status = 'GENERATING'
+  m.finishReason = ''
+  m.stopped = false
+  m.time = ''
+  sending.value = true
+  try {
+    const d = await regenerateMessage(m.id)
+    if (seq !== activeSeq || convId !== conversationId.value) return
+    const taskId = String(d?.taskId || '')
+    m.taskId = taskId
+    await consumeAnswerStream(convId, m.id, taskId, m, seq)
+  } catch {
+    if (seq === activeSeq && convId === conversationId.value) {
+      m.content = snapshot.content
+      m.time = snapshot.time
+      m.citations = snapshot.citations
+      m.status = snapshot.status
+      m.finishReason = snapshot.finishReason
+      m.stopped = snapshot.stopped
+      m.feedback = snapshot.feedback
+    }
+  } finally {
+    if (seq === activeSeq) {
+      sending.value = false
+      void loadConversations(true)
     }
   }
-  if (!prev) {
-    toast(t('kb.retryNoQuestion'))
-    return
-  }
-  const text = prev.rawContent ?? ''
-  const pending: PendingAttachment[] = (prev.attachments || [])
-    .filter((a) => !!a.fileId)
-    .map((a) => ({ fileId: a.fileId as string, name: a.name }))
-  if (!text && !pending.length) {
-    toast(t('kb.retryNoQuestion'))
-    return
-  }
-  await submitQuestion(text, pending)
 }
 
 /** 复制回答文本（优先 Clipboard API，非安全上下文降级 execCommand） */
@@ -918,7 +964,7 @@ onBeforeUnmount(() => {
               class="qa-conv-del"
               :title="t('kb.deleteConv')"
               :aria-label="t('kb.deleteConv')"
-              @click.stop="deleteConversation(c)"
+              @click.stop="askDeleteConversation(c)"
             >
               🗑
             </button>
@@ -1054,12 +1100,12 @@ onBeforeUnmount(() => {
                     {{ t('kb.notAccurate') }}
                   </button>
                   <button
-                    v-if="m.status === 'FAILED'"
+                    v-if="m.id && i === messages.length - 1"
                     class="btn btn-ghost btn-sm"
                     :disabled="sending"
-                    @click="retryMessage(m, i)"
+                    @click="regenerateAnswer(m, i)"
                   >
-                    {{ t('kb.retry') }}
+                    {{ t('kb.regenerate') }}
                   </button>
                   <span v-if="m.feedback" class="qa-sub qa-fb-state">{{ t('kb.feedbackDone') }}</span>
                 </div>
@@ -1115,6 +1161,16 @@ onBeforeUnmount(() => {
         </div>
       </div>
     </div>
+
+    <ConfirmDialog
+      :open="!!deleteTarget"
+      :title="t('kb.deleteConv')"
+      :message="t('kb.deleteConvConfirm', { title: deleteTarget?.title || t('kb.untitled') })"
+      :confirm-text="t('common.delete')"
+      danger
+      @confirm="confirmDeleteConversation"
+      @cancel="cancelDeleteConversation"
+    />
   </section>
 </template>
 
