@@ -82,11 +82,10 @@ public class RuleIntentClassifier implements IntentClassifier {
         int second = ranked.size() > 1 ? scores.getOrDefault(ranked.get(1), 0) : 0;
         List<String> candidates = candidates(ranked, scores);
 
-        // 完全没有特征：问句归知识问答、其余归日常对话，不再一律塞给知识问答
+        // 完全没有特征（空泛输入）：把握程度压到阈值以下，交由路由器转成澄清，不硬猜场景。
+        // 业务口径「要么送对、要么问清」：听不出用户要办哪类事时问一句，而不是塞给知识问答/闲聊蒙混。
         if (top == 0) {
-            String fallback = looksLikeQuestion(content == null ? "" : content)
-                    ? SupervisorScenes.KNOWLEDGE_QA : SupervisorScenes.GENERAL;
-            return new RouteDecision(fallback, 0.70, RouteDecision.SOURCE_RULE, false, "", candidates);
+            return new RouteDecision("", 0.45, RouteDecision.SOURCE_RULE, true, "", candidates);
         }
 
         double confidence;
@@ -133,16 +132,5 @@ public class RuleIntentClassifier implements IntentClassifier {
             result.add(SupervisorScenes.GENERAL);
         }
         return List.copyOf(result);
-    }
-
-    private static boolean looksLikeQuestion(String text) {
-        String lower = text.toLowerCase(Locale.ROOT);
-        for (String mark : List.of("?", "？", "吗", "呢", "如何", "怎么", "为什么", "多少", "哪些",
-                "请问", "查一下", "有没有", "能不能", "是什么")) {
-            if (lower.contains(mark)) {
-                return true;
-            }
-        }
-        return false;
     }
 }
