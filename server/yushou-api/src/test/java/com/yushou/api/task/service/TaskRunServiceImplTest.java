@@ -1,7 +1,11 @@
 package com.yushou.api.task.service;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.yushou.api.config.QwenProperties;
 import com.yushou.api.framework.auth.UserPrincipal;
+import com.yushou.api.llm.model.QwenChatResult;
+import com.yushou.api.llm.service.QwenService;
+import com.yushou.mapper.ConfirmationMapper;
 import com.yushou.api.knowledge.dto.SearchChunk;
 import com.yushou.api.knowledge.service.KbSearchService;
 import com.yushou.api.task.service.impl.TaskRunServiceImpl;
@@ -78,7 +82,7 @@ class TaskRunServiceImplTest {
             return null;
         }).when(taskExecutor).execute(any(Runnable.class));
         service = new TaskRunServiceImpl(taskExecution, taskMapper, stepMapper, documentMapper,
-                kbMapper, kbSearchService, objectMapper, taskExecutor, List.of());
+                kbMapper, kbSearchService, objectMapper, taskExecutor, List.of(), null, null, null);
 
         when(stepMapper.maxSeq(TASK_ID, TENANT_ID)).thenReturn(1);
         when(taskExecution.addStep(anyLong(), anyLong(), anyInt(), anyString(), anyString(),
@@ -804,6 +808,33 @@ class TaskRunServiceImplTest {
                 anyString(), anyString(), anyString());
         verify(stepMapper, never()).skipPendingSteps(anyLong(), anyLong());
         verify(taskExecution, never()).failTask(anyLong(), anyLong(), anyString(), anyString(), anyString(), anyBoolean());
+    }
+
+    @Test
+    void scheduleTaskWithModelAwaitsConfirmationInsteadOfCompleting() {
+        stubRunningTask(json(Map.of("text", "明天下午三点开周会")));
+        QwenService qwenService = mock(QwenService.class);
+        QwenProperties qwenProperties = new QwenProperties();
+        qwenProperties.setApiKey("test-key");
+        when(qwenService.chat(any())).thenReturn(new QwenChatResult(
+                "{\"title\":\"周会\",\"startTime\":\"2026-12-30 15:00\",\"endTime\":\"2026-12-30 15:30\","
+                        + "\"location\":\"3楼会议室\",\"attendees\":[\"张三\"],\"notes\":\"\"}",
+                "qwen-plus", "stop", QwenChatResult.TokenUsage.ZERO, 10L, false));
+        ConfirmationMapper confirmationMapper = mock(ConfirmationMapper.class);
+        TaskRunServiceImpl svc = new TaskRunServiceImpl(taskExecution, taskMapper, stepMapper, documentMapper,
+                kbMapper, kbSearchService, objectMapper, taskExecutor, List.of(), qwenService,
+                qwenProperties, confirmationMapper);
+
+        svc.submit(TASK_ID, TENANT_ID, USER_ID, ACTOR, "SCHEDULE_MANAGEMENT", null);
+        runSubmitted();
+
+        verify(confirmationMapper).insertTaskConfirmation(anyLong(), eq(TENANT_ID), eq("APPROVAL_SUBMIT"),
+                eq(TASK_ID), eq(102L), eq(USER_ID), anyString(), anyString(), anyString(), eq("LOW"), any());
+        verify(stepMapper).markWaitingConfirm(eq(102L), eq(TENANT_ID), anyLong());
+        verify(taskMapper).updateResult(eq(TASK_ID), eq(TENANT_ID), anyString(), anyString());
+        verify(taskExecution).transitionTo(TASK_ID, TENANT_ID, "WAITING_CONFIRM", 80, "PREPARE_SCHEDULE_ACTION");
+        verify(taskExecution, never()).completeTask(anyLong(), anyLong(), anyString(), any());
+        assertThat(svc.isActive(TASK_ID)).isFalse();
     }
 
     @Test

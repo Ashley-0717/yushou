@@ -27,6 +27,7 @@ import com.yushou.model.entity.Document;
 import com.yushou.model.entity.MeetingMinute;
 import com.yushou.model.entity.Notification;
 import com.yushou.model.entity.Schedule;
+import com.yushou.model.entity.Task;
 import com.yushou.model.entity.UserIdentity;
 import com.yushou.model.entity.WorkItem;
 import org.junit.jupiter.api.BeforeEach;
@@ -764,6 +765,33 @@ class ConfirmationExecutionServiceImplTest {
         ArgumentCaptor<String> attendeesCaptor = ArgumentCaptor.forClass(String.class);
         verify(scheduleMapper).updateAttendees(eq(7001L), eq(TENANT_ID), attendeesCaptor.capture(), any());
         assertThat(attendeesCaptor.getValue()).contains("\"status\":\"DECLINED\"");
+    }
+
+    @Test
+    void approvalSubmit_completesWaitingTaskAndKeepsResultSummary() {
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("scene", "SCHEDULE_MANAGEMENT");
+        payload.put("taskId", "8801");
+        Confirmation c = confirmation("APPROVAL_SUBMIT", payload);
+        c.setTaskId(8801L);
+        Task task = new Task();
+        task.setId(8801L);
+        task.setTenantId(TENANT_ID);
+        task.setStatus("WAITING_CONFIRM");
+        task.setResultSummary("日程建议（待确认）：周会");
+        task.setOutputRefs("{\"scene\":\"SCHEDULE_MANAGEMENT\"}");
+        when(taskMapper.selectTaskById(8801L, TENANT_ID)).thenReturn(task);
+
+        service.executeAsync(CONFIRMATION_ID, TENANT_ID, null);
+        String result = runAndCaptureResult("EXECUTED");
+
+        assertThat(result).contains("approved").contains("8801").contains("SCHEDULE_MANAGEMENT");
+        verify(stepMapper).finishByConfirmationSuccess(eq(TENANT_ID), eq(CONFIRMATION_ID), anyString());
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<Map<String, Object>> refsCaptor = ArgumentCaptor.forClass(Map.class);
+        verify(taskExecution).completeTask(eq(8801L), eq(TENANT_ID), eq("日程建议（待确认）：周会"), refsCaptor.capture());
+        assertThat(refsCaptor.getValue()).containsEntry("approved", true)
+                .containsEntry("confirmationId", String.valueOf(CONFIRMATION_ID));
     }
 
     @Test
