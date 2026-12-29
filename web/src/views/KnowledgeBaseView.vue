@@ -1640,9 +1640,11 @@ onMounted(() => {
                 {{ addDocsLoading ? t('kbmanage.querying') : t('common.search') }}
               </button>
             </div>
+          </div>
+          <div class="kb-add-pickrow">
             <div
-              class="kb-upload-pick"
-              :class="{ 'is-dragover': addLocalDragOver, 'is-staged': !!addLocalFile }"
+              class="kb-add-pick"
+              :class="{ 'is-dragover': addLocalDragOver, 'is-staged': !!addLocalFile, 'is-disabled': addingDocs }"
               @dragover.prevent="onAddLocalDragOver"
               @dragleave.prevent="onAddLocalDragLeave"
               @drop.prevent="onAddLocalDrop"
@@ -1654,48 +1656,45 @@ onMounted(() => {
                 :accept="ADD_LOCAL_ACCEPT"
                 @change="onAddLocalFileChange"
               />
-              <button type="button" class="kb-upload-btn" :disabled="addingDocs" @click="pickAddLocalFile">
+              <template v-if="addLocalFile">
+                <span class="kb-local-ico" :class="`tone-${addLocalTone(addLocalFile)}`">{{ addLocalBadge(addLocalFile) }}</span>
+                <span class="kb-local-name" :title="addLocalFile.name">{{ addLocalFile.name }}</span>
+                <span class="kb-local-meta">
+                  {{
+                    addingDocs && addLocalPercent > 0
+                      ? `${t('kbmanage.uploadingLocal')} ${addLocalPercent}%`
+                      : fmtSize(addLocalFile.size)
+                  }}
+                </span>
+                <button type="button" class="kb-local-act" :disabled="addingDocs" @click="pickAddLocalFile">
+                  {{ t('doc.reselectFile') }}
+                </button>
+                <button
+                  v-if="!addingDocs"
+                  type="button"
+                  class="kb-local-x"
+                  :aria-label="t('doc.removeFile')"
+                  :title="t('doc.removeFile')"
+                  @click="clearAddLocalFile"
+                >
+                  ×
+                </button>
+              </template>
+              <button v-else type="button" class="kb-upload-btn" :disabled="addingDocs" @click="pickAddLocalFile">
                 <span class="kb-upload-plus" aria-hidden="true">＋</span>
                 <span class="kb-upload-text">
                   {{ addLocalDragOver ? t('kbmanage.uploadLocalDrop') : t('kbmanage.uploadLocal') }}
                 </span>
               </button>
             </div>
-          </div>
-          <div v-if="addLocalFile" class="kb-local-stage">
-            <span class="kb-local-ico" :class="`tone-${addLocalTone(addLocalFile)}`">{{ addLocalBadge(addLocalFile) }}</span>
-            <div class="kb-local-main">
-              <div class="kb-local-name" :title="addLocalFile.name">{{ addLocalFile.name }}</div>
-              <div class="kb-local-meta">
-                {{ fmtSize(addLocalFile.size) }} ·
-                {{
-                  addingDocs && addLocalPercent > 0
-                    ? `${t('kbmanage.uploadingLocal')} ${addLocalPercent}%`
-                    : t('kbmanage.localPending')
-                }}
-              </div>
-            </div>
-            <label class="kb-local-sens">
-              <span>{{ t('doc.sensitivity') }}</span>
-              <select v-model="addLocalSensitivity" :disabled="addingDocs">
+            <div v-if="addLocalFile" class="kb-add-sens">
+              <label for="kb-add-sens-sel">{{ t('doc.sensitivity') }}</label>
+              <select id="kb-add-sens-sel" v-model="addLocalSensitivity" :disabled="addingDocs">
                 <option value="L1">{{ t('doc.sensL1') }}</option>
                 <option value="L2">{{ t('doc.sensL2') }}</option>
                 <option value="L3">{{ t('doc.sensL3') }}</option>
               </select>
-            </label>
-            <button type="button" class="kb-local-act" :disabled="addingDocs" @click="pickAddLocalFile">
-              {{ t('doc.reselectFile') }}
-            </button>
-            <button
-              v-if="!addingDocs"
-              type="button"
-              class="kb-local-x"
-              :aria-label="t('doc.removeFile')"
-              :title="t('doc.removeFile')"
-              @click="clearAddLocalFile"
-            >
-              ×
-            </button>
+            </div>
           </div>
           <div class="kb-add-listhead">
             <span class="kb-add-listtitle">{{ t('kbmanage.pickableDocs') }}</span>
@@ -2499,12 +2498,11 @@ onMounted(() => {
   display: flex;
   align-items: center;
   gap: 10px;
-  flex-wrap: wrap;
-  margin-bottom: 12px;
+  margin-bottom: 10px;
 }
 .kb-add-search {
-  flex: 1 1 320px;
-  min-width: 240px;
+  flex: 1;
+  min-width: 0;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -2535,12 +2533,19 @@ onMounted(() => {
   font-size: calc(13px * var(--fs, 1));
   justify-content: center;
 }
-.kb-upload-pick {
-  flex: 0 0 210px;
-  min-width: 180px;
+.kb-add-pickrow {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+.kb-add-pick {
+  flex: 1;
+  min-width: 0;
   height: 38px;
   display: flex;
   align-items: center;
+  gap: 8px;
   padding: 0 10px;
   border: 1px dashed #cbd5e1;
   border-radius: 10px;
@@ -2548,41 +2553,34 @@ onMounted(() => {
   color: var(--text-2);
   transition: border-color 0.15s, background 0.15s, color 0.15s;
 }
-.kb-upload-pick:hover {
+.kb-add-pick:hover {
   border-color: #9db4d6;
   background: #f8fafc;
 }
-.kb-upload-pick.is-dragover {
+.kb-add-pick.is-dragover {
   border-color: var(--primary);
   background: var(--primary-light);
   color: var(--primary);
 }
-.kb-upload-pick.is-staged {
+.kb-add-pick.is-staged {
   border-style: solid;
-  border-color: rgba(var(--primary-rgb), 0.35);
+  border-color: var(--border);
   background: #fff;
+  color: var(--text-1);
 }
-.kb-local-stage {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin-bottom: 12px;
-  padding: 9px 12px;
-  border: 1px solid #e2e8f0;
-  border-radius: 10px;
-  background: #fff;
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+.kb-add-pick.is-disabled {
+  opacity: 0.65;
 }
 .kb-local-ico {
   flex: none;
-  width: 28px;
-  height: 28px;
-  border-radius: 7px;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   color: #fff;
-  font-size: calc(10px * var(--fs, 1));
+  font-size: calc(9px * var(--fs, 1));
   font-weight: 700;
   letter-spacing: -0.2px;
   background: #64748b;
@@ -2608,53 +2606,28 @@ onMounted(() => {
 .kb-local-ico.tone-image {
   background: #0d9488;
 }
-.kb-local-main {
+.kb-local-name {
   flex: 1;
   min-width: 0;
-}
-.kb-local-name {
-  font-size: calc(13px * var(--fs, 1));
-  font-weight: 600;
+  font-size: calc(12.5px * var(--fs, 1));
+  font-weight: 500;
   color: var(--text);
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
 }
 .kb-local-meta {
-  margin-top: 2px;
+  flex: none;
   font-size: calc(11.5px * var(--fs, 1));
   color: var(--text-3);
-  font-variant-numeric: tabular-nums;
-}
-.kb-local-sens {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: calc(12px * var(--fs, 1));
-  color: var(--text-3);
   white-space: nowrap;
-}
-.kb-local-sens select {
-  height: 30px;
-  border: 1px solid #dbe2ea;
-  border-radius: 8px;
-  padding: 0 8px;
-  background: #fff;
-  color: var(--text);
-  font-size: calc(12.5px * var(--fs, 1));
-  outline: none;
-  cursor: pointer;
-}
-.kb-local-sens select:focus {
-  border-color: var(--primary);
-  box-shadow: 0 0 0 3px rgba(var(--primary-rgb), 0.12);
+  font-variant-numeric: tabular-nums;
 }
 .kb-local-act {
   flex: none;
   border: none;
   background: transparent;
-  padding: 4px 6px;
+  padding: 2px 4px;
   border-radius: 6px;
   color: var(--primary);
   font-size: calc(12px * var(--fs, 1));
@@ -2672,16 +2645,49 @@ onMounted(() => {
   flex: none;
   border: none;
   background: transparent;
-  padding: 2px 6px;
+  padding: 0 5px;
   border-radius: 6px;
   color: var(--text-3);
-  font-size: calc(16px * var(--fs, 1));
+  font-size: calc(15px * var(--fs, 1));
   line-height: 1.1;
   cursor: pointer;
 }
 .kb-local-x:hover {
   color: var(--red);
   background: #fef2f2;
+}
+.kb-add-sens {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  text-align: left;
+}
+.kb-add-sens label {
+  font-size: calc(11.5px * var(--fs, 1));
+  color: var(--text-3);
+  line-height: 1;
+}
+.kb-add-sens select {
+  height: 38px;
+  min-width: 118px;
+  border: 1px solid #dbe2ea;
+  border-radius: 10px;
+  padding: 0 10px;
+  background: #fff;
+  color: var(--text);
+  font-size: calc(13px * var(--fs, 1));
+  outline: none;
+  cursor: pointer;
+}
+.kb-add-sens select:focus {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px rgba(var(--primary-rgb), 0.12);
+}
+.kb-add-sens select:disabled {
+  background: #f8fafc;
+  color: var(--text-3);
+  cursor: not-allowed;
 }
 .kb-file-native {
   display: none;
@@ -2850,8 +2856,14 @@ onMounted(() => {
   .kb-add-foottip {
     display: none;
   }
-  .kb-upload-pick {
+  .kb-add-pickrow {
+    flex-wrap: wrap;
+  }
+  .kb-add-sens {
     flex: 1 1 100%;
+    flex-direction: row;
+    align-items: center;
+    gap: 8px;
   }
 }
 </style>
