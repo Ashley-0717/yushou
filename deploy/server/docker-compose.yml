@@ -55,6 +55,9 @@ services:
       MINIO_BUCKET: ${MINIO_BUCKET:-yushou-prod}
       MINIO_REGION: ${MINIO_REGION:-us-east-1}
       STORAGE_SIGN_SECRET: ${STORAGE_SIGN_SECRET:-}
+      # B5 内容安全统一守卫（默认关闭；灰度验收通过后在 .env 设 CONTENT_SAFETY_ENABLED=true）
+      CONTENT_SAFETY_ENABLED: ${CONTENT_SAFETY_ENABLED:-false}
+      CONTENT_SAFETY_SENSITIVE_WORDS: ${CONTENT_SAFETY_SENSITIVE_WORDS:-}
     volumes:
       # local 存储回退目录（STORAGE_TYPE=minio 时不用，保留挂载以兼容回退）
       - ./data/files:/app/data/files

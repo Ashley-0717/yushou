@@ -7,6 +7,10 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.yushou.api.config.QwenProperties;
+import com.yushou.api.safety.ContentSafetyDecision;
+import com.yushou.api.safety.ContentSafetyGuard;
+import com.yushou.api.safety.ContentSafetyVerdict;
+import com.yushou.common.api.ErrorCode;
 import com.yushou.common.exception.BizException;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
@@ -65,6 +69,7 @@ public class QwenServiceImpl implements QwenService {
     private final ObjectMapper objectMapper;
     private final HttpClient httpClient;
     private final QwenCircuitBreaker circuitBreaker;
+    private final ContentSafetyGuard contentSafetyGuard;
     private final MeterRegistry meterRegistry;
     private final Duration requestTimeout;
     private final int maxRetries;
@@ -72,9 +77,11 @@ public class QwenServiceImpl implements QwenService {
     private final String completionsUrl;
 
     @Autowired
-    public QwenServiceImpl(QwenProperties props, ObjectMapper objectMapper, MeterRegistry meterRegistry) {
+    public QwenServiceImpl(QwenProperties props, ObjectMapper objectMapper,
+                           ContentSafetyGuard contentSafetyGuard, MeterRegistry meterRegistry) {
         this.props = props;
         this.objectMapper = objectMapper;
+        this.contentSafetyGuard = contentSafetyGuard == null ? ContentSafetyGuard.NO_OP : contentSafetyGuard;
         this.meterRegistry = meterRegistry;
         this.requestTimeout = Duration.ofSeconds(clamp(props.getTimeoutSeconds(), 1, 600));
         this.maxRetries = clamp(props.getMaxRetries(), 0, 5);
@@ -90,15 +97,16 @@ public class QwenServiceImpl implements QwenService {
                 clamp(props.getCircuitBreakerOpenSeconds(), 0, 86_400) * 1000L);
     }
 
-    /** 单测/工具构造：不注入指标注册表时使用独立的 SimpleMeterRegistry（不影响业务）。 */
+    /** 单测/工具构造：内容安全直通、指标写入独立 SimpleMeterRegistry（不影响业务）。 */
     public QwenServiceImpl(QwenProperties props, ObjectMapper objectMapper) {
-        this(props, objectMapper, new SimpleMeterRegistry());
+        this(props, objectMapper, ContentSafetyGuard.NO_OP, new SimpleMeterRegistry());
     }
 
     /** 同步对话：返回完整回复、实际模型、用量与耗时。 */
     @Override
     public QwenChatResult chat(List<Map<String, Object>> messages) {
         validateMessages(messages);
+        checkInputSafety(messages);
         long callStartedNanos = System.nanoTime();
         String apiKey = requireApiKey();
         List<String> candidates = candidateModels();
@@ -116,7 +124,8 @@ public class QwenServiceImpl implements QwenService {
             for (int attempt = 0; attempt <= maxRetries; attempt++) {
                 long startedNanos = System.nanoTime();
                 try {
-                    QwenChatResult result = callSync(model, apiKey, messages, fallback, startedNanos);
+                    QwenChatResult result = applyOutputSafety(
+                            callSync(model, apiKey, messages, fallback, startedNanos));
                     circuitBreaker.recordSuccess(model);
                     logSuccess("chat", result, model, attempt + 1);
                     recordLlmMetric("chat", "success", result.model(), result.latencyMs());
@@ -152,6 +161,7 @@ public class QwenServiceImpl implements QwenService {
     public void stream(List<Map<String, Object>> messages, QwenStreamListener listener) {
         try {
             validateMessages(messages);
+            checkInputSafety(messages);
             long callStartedNanos = System.nanoTime();
             String apiKey = requireApiKey();
             List<String> candidates = candidateModels();
@@ -168,8 +178,10 @@ public class QwenServiceImpl implements QwenService {
                 }
                 for (int attempt = 0; attempt <= maxRetries; attempt++) {
                     StreamState state = new StreamState(System.nanoTime());
+                    SafetyDeltaBuffer deltaBuffer = outputMaskActive() ? new SafetyDeltaBuffer(listener) : null;
+                    QwenStreamListener upstreamListener = deltaBuffer == null ? listener : deltaBuffer.asListener();
                     try {
-                        streamOnce(model, apiKey, messages, fallback, state, listener);
+                        streamOnce(model, apiKey, messages, fallback, state, upstreamListener);
                         if (state.reply.isEmpty()) {
                             throw abnormal("qwen stream returned empty content", true, 0);
                         }
@@ -178,9 +190,13 @@ public class QwenServiceImpl implements QwenService {
                                 ? "stop" : state.finishReason;
                         String actualModel = state.usedModel == null || state.usedModel.isBlank()
                                 ? model : state.usedModel;
-                        QwenChatResult result = new QwenChatResult(
+                        QwenChatResult rawResult = new QwenChatResult(
                                 state.reply.toString(), actualModel, finishReason, state.usage,
                                 elapsedMillis(state.startedNanos), fallback);
+                        if (deltaBuffer != null) {
+                            deltaBuffer.flushPending();
+                        }
+                        QwenChatResult result = applyOutputSafety(rawResult);
                         logSuccess("stream", result, model, attempt + 1);
                         recordLlmMetric("stream", "success", result.model(), result.latencyMs());
                         try {
@@ -652,6 +668,127 @@ public class QwenServiceImpl implements QwenService {
             listener.onError(error);
         } catch (RuntimeException e) {
             log.debug("qwen stream onError listener failed: {}", e.getClass().getSimpleName());
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // B5 内容安全守卫（输入阻断 / 输出脱敏 / 流式尾部缓冲）
+    // ------------------------------------------------------------------
+
+    private void checkInputSafety(List<Map<String, Object>> messages) {
+        if (!contentSafetyGuard.isEnabled()) {
+            return;
+        }
+        String userText = collectUserText(messages);
+        if (userText.isEmpty()) {
+            return;
+        }
+        ContentSafetyDecision decision = contentSafetyGuard.checkInput("llm", userText);
+        if (decision.verdict() == ContentSafetyVerdict.BLOCK) {
+            throw BizException.of(ErrorCode.PARAM_INVALID,
+                    "input blocked by content safety policy",
+                    "内容包含不合规信息，请修改后重试。");
+        }
+    }
+
+    /** 仅检查 user 消息；system 提示词由平台控制，不参与用户输入检查。 */
+    private static String collectUserText(List<Map<String, Object>> messages) {
+        StringBuilder sb = new StringBuilder();
+        for (Map<String, Object> message : messages) {
+            if (message != null && "user".equals(message.get("role"))
+                    && message.get("content") instanceof String text) {
+                if (sb.length() > 0) {
+                    sb.append('\n');
+                }
+                sb.append(text);
+            }
+        }
+        return sb.toString();
+    }
+
+    /** 输出侧安全处理：命中规则统一替换为等长掩码（不中断业务）。 */
+    private QwenChatResult applyOutputSafety(QwenChatResult result) {
+        if (result == null || !contentSafetyGuard.isEnabled()) {
+            return result;
+        }
+        ContentSafetyDecision decision = contentSafetyGuard.checkOutput("llm", result.reply());
+        if (decision.text().equals(result.reply())) {
+            return result;
+        }
+        log.info("qwen output masked by content safety categories={}", decision.categories());
+        return new QwenChatResult(decision.text(), result.model(), result.finishReason(),
+                result.usage(), result.latencyMs(), result.fallback());
+    }
+
+    /** 输出侧存在可掩码规则时，流式增量需要尾部缓冲以避免敏感词跨分片漏检。 */
+    private boolean outputMaskActive() {
+        return contentSafetyGuard.isEnabled() && contentSafetyGuard.maxMaskKeywordLength() > 0;
+    }
+
+    /**
+     * 流式输出安全缓冲：每次先对 pending 做掩码，再只发出尾部 holdBack（最长规则长度 - 1）之外的安全前缀。
+     * 这样任何尚未完整到达的敏感词都会留在尾部，等待后续增量拼接后再判定与替换。
+     */
+    private final class SafetyDeltaBuffer {
+        private final QwenStreamListener delegate;
+        private final int holdBack;
+        private final StringBuilder pending = new StringBuilder();
+
+        private SafetyDeltaBuffer(QwenStreamListener delegate) {
+            this.delegate = delegate;
+            this.holdBack = Math.max(0, contentSafetyGuard.maxMaskKeywordLength() - 1);
+        }
+
+        private QwenStreamListener asListener() {
+            return new QwenStreamListener() {
+                @Override
+                public void onDelta(String delta) {
+                    accept(delta);
+                }
+
+                @Override
+                public void onComplete(QwenChatResult result) {
+                    delegate.onComplete(result);
+                }
+
+                @Override
+                public void onError(BizException error) {
+                    delegate.onError(error);
+                }
+            };
+        }
+
+        private void accept(String delta) {
+            if (delta == null || delta.isEmpty()) {
+                return;
+            }
+            pending.append(delta);
+            if (pending.length() <= holdBack) {
+                return;
+            }
+            String masked = contentSafetyGuard.checkOutput("llm", pending.toString()).text();
+            int cut = masked.length() - holdBack;
+            if (cut <= 0) {
+                return;
+            }
+            String segment = masked.substring(0, cut);
+            pending.setLength(0);
+            pending.append(masked.substring(cut));
+            if (!segment.isEmpty()) {
+                delegate.onDelta(segment);
+            }
+        }
+
+        private void flushPending() {
+            if (pending.length() == 0) {
+                return;
+            }
+            String rest = pending.toString();
+            pending.setLength(0);
+            String masked = contentSafetyGuard.checkOutput("llm", rest).text();
+            if (!masked.isEmpty()) {
+                delegate.onDelta(masked);
+            }
         }
     }
 
