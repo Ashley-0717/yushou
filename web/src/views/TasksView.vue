@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { AnimatePresence, motion } from 'motion-v'
 import { api } from '../api/http'
 import { toast } from '../composables/useToast'
 import { useI18n } from '../composables/useI18n'
@@ -741,33 +742,64 @@ onUnmounted(() => {
             {{ live ? t('tasks.empty') : t('tasks.loadFailed') }}
           </td>
         </tr>
-        <tr v-for="task in tasks" :key="task.taskId" style="cursor: pointer" @click="openDetail(task.taskId)">
-          <td>
-            <b>{{ task.name }}</b><br />
-            <span style="font-size:calc(11.5px * var(--fs, 1)); color: var(--text-3)">{{ task.taskId }}</span>
-          </td>
-          <td><span class="tag" :class="task.sceneClass">{{ task.sceneLabel }}</span></td>
-          <td><span class="tag" :class="task.statusClass">{{ task.statusLabel }}</span></td>
-          <td style="min-width: 92px">
-            <div class="task-progress">
-              <div class="task-progress-bar" :style="{ width: `${task.progress || 0}%` }"></div>
-            </div>
-            <span style="font-size: calc(11.5px * var(--fs, 1)); color: var(--text-3)">{{ task.progress || 0 }}%</span>
-          </td>
-          <td>{{ task.duration }}</td>
-          <td>{{ task.created }}</td>
-          <td>
-            <button class="btn btn-ghost btn-sm" @click.stop="openDetail(task.taskId)">
-              {{ t('tasks.viewDetail') }}
-            </button>
-          </td>
-        </tr>
+        <AnimatePresence>
+          <motion.tr
+            v-for="(task, idx) in tasks"
+            :key="task.taskId"
+            layout
+            :initial="{ opacity: 0, y: 8 }"
+            :animate="{ opacity: 1, y: 0 }"
+            :exit="{ opacity: 0, x: -28 }"
+            :transition="{ type: 'spring', stiffness: 420, damping: 34, delay: Math.min(idx * 0.03, 0.18) }"
+            style="cursor: pointer"
+            @click="openDetail(task.taskId)"
+          >
+            <td>
+              <b>{{ task.name }}</b><br />
+              <span style="font-size:calc(11.5px * var(--fs, 1)); color: var(--text-3)">{{ task.taskId }}</span>
+            </td>
+            <td><span class="tag" :class="task.sceneClass">{{ task.sceneLabel }}</span></td>
+            <td><span class="tag" :class="task.statusClass">{{ task.statusLabel }}</span></td>
+            <td style="min-width: 92px">
+              <div class="task-progress">
+                <div class="task-progress-bar" :style="{ width: `${task.progress || 0}%` }"></div>
+              </div>
+              <span style="font-size: calc(11.5px * var(--fs, 1)); color: var(--text-3)">{{ task.progress || 0 }}%</span>
+            </td>
+            <td>{{ task.duration }}</td>
+            <td>{{ task.created }}</td>
+            <td>
+              <button class="btn btn-ghost btn-sm" @click.stop="openDetail(task.taskId)">
+                {{ t('tasks.viewDetail') }}
+              </button>
+            </td>
+          </motion.tr>
+        </AnimatePresence>
       </table>
     </div>
 
     <!-- 详情抽屉 -->
-    <div v-if="detailOpen" class="drawer-mask" @click.self="closeDetail">
-      <div class="drawer-panel" style="width: 660px" role="dialog" aria-modal="true">
+    <AnimatePresence>
+      <motion.div
+        v-if="detailOpen"
+        key="task-drawer"
+        class="drawer-mask"
+        :initial="{ opacity: 0 }"
+        :animate="{ opacity: 1 }"
+        :exit="{ opacity: 0 }"
+        :transition="{ duration: 0.2 }"
+        @click.self="closeDetail"
+      >
+        <motion.div
+          class="drawer-panel"
+          style="width: 660px"
+          role="dialog"
+          aria-modal="true"
+          :initial="{ x: 96 }"
+          :animate="{ x: 0 }"
+          :exit="{ x: 96 }"
+          :transition="{ type: 'spring', stiffness: 340, damping: 34, mass: 0.9 }"
+        >
         <div class="drawer-head">
           <div class="drawer-title">
             {{ detail?.title || t('tasks.detailTitle') }}
@@ -939,8 +971,9 @@ onUnmounted(() => {
             </div>
           </template>
         </div>
-      </div>
-    </div>
+        </motion.div>
+      </motion.div>
+    </AnimatePresence>
 
     <!-- 新建任务弹窗 -->
     <div v-if="createOpen" class="modal-mask" @click.self="createOpen = false">
@@ -1017,7 +1050,7 @@ onUnmounted(() => {
   width: 72px;
   height: 6px;
   border-radius: 999px;
-  background: #eef2f7;
+  background: var(--line-soft);
   overflow: hidden;
   margin-bottom: 4px;
 }
@@ -1122,7 +1155,7 @@ onUnmounted(() => {
   margin: 0 0 8px;
   padding: 12px;
   border-radius: 8px;
-  background: #f8fafc;
+  background: var(--surface-sunken);
   border: 1px solid var(--border);
   font-family: inherit;
   font-size: calc(12.5px * var(--fs, 1));
@@ -1141,7 +1174,7 @@ onUnmounted(() => {
   padding: 10px 12px;
   margin-bottom: 8px;
   font-size: calc(12.5px * var(--fs, 1));
-  background: #fff;
+  background: var(--card);
 }
 .task-citation-head {
   display: flex;
@@ -1192,7 +1225,7 @@ onUnmounted(() => {
   height: 18px;
   padding: 0 6px;
   border-radius: 999px;
-  background: #eef2f7;
+  background: var(--line-soft);
   color: var(--text-2);
   font-size: calc(11px * var(--fs, 1));
   font-weight: 500;
@@ -1238,7 +1271,7 @@ onUnmounted(() => {
   border-radius: 50%;
   margin-top: 6px;
   flex-shrink: 0;
-  background: #cbd5e1;
+  background: var(--line-medium);
 }
 .task-event-dot.tag-green {
   background: var(--green);

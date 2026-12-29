@@ -1816,7 +1816,7 @@ onBeforeUnmount(() => {
 .gen-progress{background:var(--bg);border:1px solid var(--border);border-radius:10px;padding:14px 16px;margin-bottom:14px}
 .prog-head{display:flex;justify-content:space-between;align-items:center;gap:12px;font-size:calc(13px * var(--fs, 1));color:var(--text);margin-bottom:10px}
 .prog-hint{font-size:calc(12px * var(--fs, 1));color:var(--text-3);margin-top:8px;line-height:calc(1.6 * var(--lh, 1))}
-.gen-error{background:var(--orange-bg);border:1px solid #fde68a;color:var(--text-2);border-radius:8px;padding:10px 12px;font-size:calc(12.5px * var(--fs, 1));margin-bottom:12px}
+.gen-error{background:var(--orange-bg);border:1px solid var(--orange-border);color:var(--text-2);border-radius:8px;padding:10px 12px;font-size:calc(12.5px * var(--fs, 1));margin-bottom:12px}
 .audio-file-hidden{display:none}
 .audio-pick-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:2px}
 .audio-none{font-size:calc(12px * var(--fs, 1));color:var(--text-3)}

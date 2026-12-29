@@ -1,8 +1,7 @@
 <script setup lang="ts">
 import { onMounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Connection } from '@element-plus/icons-vue'
-import { ElMessage } from 'element-plus'
+import { toast } from '../composables/useToast'
 import { LOCALES, useI18n, type Locale } from '../composables/useI18n'
 
 const route = useRoute()
@@ -31,9 +30,9 @@ onMounted(() => {
     const tip = err.includes('user not provisioned in platform')
       ? t('login.errNotProvisioned')
       : err
-    ElMessage.error(tip)
+    toast(tip)
   } else if (expired) {
-    ElMessage.warning(t('login.errExpired'))
+    toast(t('login.errExpired'))
   }
   if (err || expired) {
     // 展示后仅清错误参数，保留 redirect 供重新登录后回到原页面
@@ -68,10 +67,25 @@ function login() {
       <div class="login-logo">御</div>
       <div class="login-name">{{ t('app.name') }}</div>
       <div class="login-slogan">{{ t('login.slogan') }}</div>
-      <el-button type="primary" size="large" class="login-btn" @click="login">
-        <el-icon style="margin-right: 6px"><Connection /></el-icon>
+      <button type="button" class="btn btn-primary login-btn" @click="login">
+        <svg
+          class="login-btn-ico"
+          viewBox="0 0 24 24"
+          width="16"
+          height="16"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          aria-hidden="true"
+        >
+          <path d="M9 15l6-6" />
+          <path d="M11 6l1-1a4 4 0 0 1 6 6l-1 1" />
+          <path d="M13 18l-1 1a4 4 0 0 1-6-6l1-1" />
+        </svg>
         {{ t('login.button') }}
-      </el-button>
+      </button>
       <div class="login-tip">{{ t('login.tip') }}</div>
     </div>
   </div>

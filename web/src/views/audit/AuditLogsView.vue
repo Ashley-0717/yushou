@@ -364,7 +364,7 @@ onMounted(() => {
               v-for="row in list"
               :key="row.auditId"
               class="audit-row"
-              style="border-bottom: 1px solid #f3f4f6"
+              style="border-bottom: 1px solid var(--line-muted)"
               @click="openDetail(row.auditId)"
             >
               <td class="cell-nowrap" :title="dash(row.occurredAt)">

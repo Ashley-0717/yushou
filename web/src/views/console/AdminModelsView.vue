@@ -396,7 +396,7 @@ onMounted(() => {
               </tr>
             </thead>
             <tbody>
-              <tr v-for="m in models" :key="m.modelId" style="border-bottom: 1px solid #f3f4f6">
+              <tr v-for="m in models" :key="m.modelId" style="border-bottom: 1px solid var(--line-muted)">
                 <td class="cell-nowrap">{{ m.name }}</td>
                 <td class="cell-nowrap"><span class="tag tag-gray">{{ m.provider }}</span></td>
                 <td class="cell-mono">{{ m.modelName }}</td>
@@ -444,7 +444,7 @@ onMounted(() => {
               </tr>
             </thead>
             <tbody>
-              <tr v-for="r in routes" :key="r.scene" style="border-bottom: 1px solid #f3f4f6">
+              <tr v-for="r in routes" :key="r.scene" style="border-bottom: 1px solid var(--line-muted)">
                 <td class="cell-nowrap"><span class="mono">{{ r.scene }}</span></td>
                 <td class="cell-nowrap">{{ r.primaryModelName || r.primaryModelId || '—' }}</td>
                 <td class="cell-nowrap">{{ r.fallbackModelName || r.fallbackModelId || '—' }}</td>

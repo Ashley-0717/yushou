@@ -226,9 +226,9 @@ onBeforeUnmount(() => {
   width: 100%;
   min-height: 40px;
   padding: 5px 34px 5px 10px;
-  border: 1px solid #dbe2ea;
+  border: 1px solid var(--line);
   border-radius: 10px;
-  background: #fff;
+  background: var(--card);
   color: var(--text);
   font-size: calc(13.5px * var(--fs, 1));
   text-align: left;
@@ -236,19 +236,19 @@ onBeforeUnmount(() => {
   transition: border-color 0.15s, box-shadow 0.15s;
 }
 .ms-trigger:hover {
-  border-color: #c3ccd9;
+  border-color: var(--line-strong);
 }
 .ms-root.is-open .ms-trigger {
   border-color: var(--primary);
   box-shadow: 0 0 0 3px rgba(var(--primary-rgb), 0.12);
 }
 .ms-root.is-disabled .ms-trigger {
-  background: #f8fafc;
+  background: var(--surface-sunken);
   cursor: not-allowed;
   opacity: 0.7;
 }
 .ms-placeholder {
-  color: #a8b1bd;
+  color: var(--muted-weak);
   line-height: 28px;
 }
 .ms-tag {
@@ -294,7 +294,7 @@ onBeforeUnmount(() => {
   right: 12px;
   top: 50%;
   transform: translateY(-50%);
-  color: #94a3b8;
+  color: var(--muted-light);
   font-size: 12px;
   pointer-events: none;
   transition: transform 0.15s;
@@ -303,8 +303,8 @@ onBeforeUnmount(() => {
   transform: translateY(-50%) rotate(180deg);
 }
 .ms-panel {
-  background: #fff;
-  border: 1px solid #e2e8f0;
+  background: var(--card);
+  border: 1px solid var(--line-input);
   border-radius: 10px;
   box-shadow: 0 12px 32px rgba(15, 23, 42, 0.16), 0 2px 6px rgba(15, 23, 42, 0.06);
   overflow: hidden;
@@ -312,15 +312,15 @@ onBeforeUnmount(() => {
 }
 .ms-search-wrap {
   padding: 8px;
-  border-bottom: 1px solid #eef1f6;
+  border-bottom: 1px solid var(--line-faint);
 }
 .ms-search {
   width: 100%;
   height: 34px;
-  border: 1px solid #dbe2ea;
+  border: 1px solid var(--line);
   border-radius: 8px;
   padding: 0 10px;
-  background: #fff;
+  background: var(--card);
   color: var(--text);
   font-size: calc(12.5px * var(--fs, 1));
   outline: none;
@@ -355,7 +355,7 @@ onBeforeUnmount(() => {
   cursor: pointer;
 }
 .ms-option:hover {
-  background: #f1f5f9;
+  background: var(--surface-hover);
 }
 .ms-option.is-selected {
   background: var(--primary-light);
@@ -369,10 +369,10 @@ onBeforeUnmount(() => {
   width: 16px;
   height: 16px;
   flex-shrink: 0;
-  border: 1.5px solid #cbd5e1;
+  border: 1.5px solid var(--line-medium);
   border-radius: 4px;
-  background: #fff;
-  color: #fff;
+  background: var(--card);
+  color: var(--text-inverse);
   font-size: 11px;
 }
 .ms-option.is-selected .ms-checkbox {

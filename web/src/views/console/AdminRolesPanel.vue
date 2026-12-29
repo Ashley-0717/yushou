@@ -281,7 +281,7 @@ onMounted(() => {
           </tr>
         </thead>
         <tbody>
-          <tr v-for="r in roles" :key="roleIdOf(r)" style="border-bottom: 1px solid #f3f4f6">
+          <tr v-for="r in roles" :key="roleIdOf(r)" style="border-bottom: 1px solid var(--line-muted)">
             <td class="cell-nowrap">{{ r.name }}</td>
             <td class="cell-mono">{{ r.code }}</td>
             <td class="cell-wrap">{{ r.description || '—' }}</td>

@@ -1510,9 +1510,9 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 8px;
   padding: 0 10px;
-  border: 1px dashed #cbd5e1;
+  border: 1px dashed var(--line-medium);
   border-radius: 8px;
-  background: #fafbfc;
+  background: var(--surface-soft);
   color: var(--text-2);
   transition: border-color 0.15s, background 0.15s, color 0.15s;
 }
@@ -1524,7 +1524,7 @@ onBeforeUnmount(() => {
 .docs-pick.has-file {
   border-style: solid;
   border-color: var(--border);
-  background: #fff;
+  background: var(--card);
   color: var(--text-1);
 }
 .docs-pick.is-disabled {
@@ -1615,7 +1615,7 @@ onBeforeUnmount(() => {
 }
 .pick-x:hover {
   color: var(--red);
-  background: #fef2f2;
+  background: var(--red-bg);
 }
 .pick-hint {
   overflow: hidden;
@@ -1665,7 +1665,7 @@ onBeforeUnmount(() => {
   border-radius: 8px;
   padding: 0 8px;
   font-size:calc(12.5px * var(--fs, 1));
-  background: #fff;
+  background: var(--card);
   outline: none;
 }
 .docs-input {
@@ -1679,7 +1679,7 @@ onBeforeUnmount(() => {
   border-color: var(--primary);
 }
 .docs-input:disabled {
-  background: #f8fafc;
+  background: var(--surface-sunken);
   color: var(--text-3);
 }
 .docs-upload-hint {
@@ -1732,7 +1732,7 @@ onBeforeUnmount(() => {
   height: 38px;
   font-size:calc(11.5px * var(--fs, 1));
   color: var(--text-3);
-  background: #fafbfc;
+  background: var(--surface-soft);
   border-bottom: 1px solid var(--border);
 }
 .th-sort {
@@ -1761,7 +1761,7 @@ onBeforeUnmount(() => {
   transition: background 0.15s;
 }
 .doc-row:hover {
-  background: #fafbfc;
+  background: var(--surface-soft);
 }
 .doc-row.selected {
   background: var(--primary-light);
@@ -1800,32 +1800,32 @@ onBeforeUnmount(() => {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  color: #fff;
+  color: var(--text-inverse);
   font-size:calc(10px * var(--fs, 1));
   font-weight: 700;
   letter-spacing: -0.2px;
-  background: #64748b;
+  background: var(--muted);
 }
 .tone-word {
-  background: #2b7cd3;
+  background: var(--tone-word);
 }
 .tone-excel {
-  background: #217346;
+  background: var(--tone-excel);
 }
 .tone-ppt {
-  background: #d24726;
+  background: var(--tone-ppt);
 }
 .tone-pdf {
-  background: #e0342f;
+  background: var(--tone-pdf);
 }
 .tone-md {
-  background: #7c3aed;
+  background: var(--tone-md);
 }
 .tone-txt {
-  background: #64748b;
+  background: var(--muted);
 }
 .tone-image {
-  background: #0d9488;
+  background: var(--tone-image);
 }
 .doc-name-line {
   display: flex;
@@ -1853,11 +1853,11 @@ onBeforeUnmount(() => {
   white-space: nowrap;
 }
 .summary-badge.is-generating {
-  color: #1d4ed8;
-  background: #eff6ff;
+  color: var(--primary-dark);
+  background: var(--primary-light);
 }
 .summary-badge.is-pending {
-  color: #b45309;
+  color: var(--orange-dark);
   background: var(--orange-bg);
 }
 .doc-sub {
@@ -1956,7 +1956,7 @@ onBeforeUnmount(() => {
   transition: background 0.15s, color 0.15s;
 }
 .detail-x:hover {
-  background: #f1f5f9;
+  background: var(--surface-hover);
   color: var(--text-1);
 }
 .detail-hero {
@@ -1967,7 +1967,7 @@ onBeforeUnmount(() => {
   padding: 12px 14px;
   border: 1px solid var(--border);
   border-radius: 12px;
-  background: linear-gradient(135deg, #f8fafc 0%, #f1f5f9 100%);
+  background: linear-gradient(135deg, var(--surface-sunken) 0%, var(--surface-hover) 100%);
   text-align: left;
 }
 .detail-hero-ico {
@@ -2001,7 +2001,7 @@ onBeforeUnmount(() => {
   height: 20px;
   padding: 0 8px;
   border-radius: 999px;
-  background: #fff;
+  background: var(--card);
   border: 1px solid var(--border);
   font-size: calc(11px * var(--fs, 1));
   color: var(--text-2);
@@ -2057,8 +2057,8 @@ onBeforeUnmount(() => {
   gap: 10px;
   font-size:calc(12.5px * var(--fs, 1));
   color: var(--red);
-  background: #fef2f2;
-  border: 1px solid #fecaca;
+  background: var(--red-bg);
+  border: 1px solid var(--red-border);
   border-radius: 8px;
   padding: 10px 12px;
   text-align: left;
@@ -2069,7 +2069,7 @@ onBeforeUnmount(() => {
 .summary-text {
   white-space: pre-wrap;
   word-break: break-word;
-  background: #fafbfc;
+  background: var(--surface-soft);
   border: 1px solid var(--border);
   border-radius: 8px;
   padding: 12px 14px;
@@ -2129,8 +2129,8 @@ onBeforeUnmount(() => {
   min-width: 0;
   padding: 9px 12px;
   border-radius: 8px;
-  background: #f8fafc;
-  border: 1px solid #eef2f7;
+  background: var(--surface-sunken);
+  border: 1px solid var(--line-soft);
   text-align: left;
 }
 .detail-info > span {
@@ -2166,7 +2166,7 @@ onBeforeUnmount(() => {
 .id-copy {
   flex: none;
   border: 1px solid var(--border);
-  background: #fff;
+  background: var(--card);
   color: var(--text-2);
   border-radius: 6px;
   padding: 2px 8px;
@@ -2192,16 +2192,16 @@ onBeforeUnmount(() => {
   flex: none;
 }
 .status-text.is-ok {
-  color: #15803d;
+  color: var(--green-dark);
 }
 .status-text.is-run {
-  color: #1d4ed8;
+  color: var(--primary-dark);
 }
 .status-text.is-err {
   color: var(--red);
 }
 .status-text.is-warn {
-  color: #b45309;
+  color: var(--orange-dark);
 }
 .status-text.is-idle {
   color: var(--text-3);
@@ -2213,7 +2213,7 @@ onBeforeUnmount(() => {
   margin-top: 16px;
   padding: 12px 20px;
   border-top: 1px solid var(--border);
-  background: #fbfcfd;
+  background: var(--surface-soft);
 }
 .modal-mask {
   position: fixed;
@@ -2240,7 +2240,7 @@ onBeforeUnmount(() => {
   color: var(--text-2);
   line-height:calc(1.8 * var(--lh, 1));
   background: var(--orange-bg);
-  border: 1px solid #fde68a;
+  border: 1px solid var(--orange-border);
   border-radius: 8px;
   padding: 10px 12px;
   text-align: left;
@@ -2250,7 +2250,7 @@ onBeforeUnmount(() => {
   padding: 10px 12px;
   border: 1px solid var(--border);
   border-radius: 8px;
-  background: #fafbfc;
+  background: var(--surface-soft);
   text-align: left;
   font-size:calc(12.5px * var(--fs, 1));
   max-height: 160px;
@@ -2262,10 +2262,10 @@ onBeforeUnmount(() => {
 }
 .btn-danger {
   background: var(--red);
-  color: #fff;
+  color: var(--text-inverse);
 }
 .btn-danger:hover {
-  background: #b91c1c;
+  background: var(--red-dark);
 }
 @media (max-width: 900px) {
   .docs-table-head {

@@ -1,6 +1,6 @@
 import axios from 'axios'
 import { reactive } from 'vue'
-import { ElMessage } from 'element-plus'
+import { toast } from '../composables/useToast'
 import { clearReauth } from './reauth'
 import { t } from '../i18n'
 
@@ -139,7 +139,7 @@ http.interceptors.response.use(
         clearReauth()
       }
       if (!redirectToLogin(body.errorCode, cfg.__skipRedirect) && !cfg.__silent) {
-        ElMessage.error(body.userTip || body.errorMessage || t('http.requestFailed'))
+        toast(body.userTip || body.errorMessage || t('http.requestFailed'))
       }
       return Promise.reject(new Error(body.errorMessage))
     }
@@ -164,7 +164,7 @@ http.interceptors.response.use(
       clearReauth()
     }
     if (!redirectToLogin(String(code), cfg?.__skipRedirect) && !cfg?.__silent) {
-      ElMessage.error(body?.userTip || body?.errorMessage || err.message || t('http.networkError'))
+      toast(body?.userTip || body?.errorMessage || err.message || t('http.networkError'))
     }
     return Promise.reject(err)
   },

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
+import { AnimatePresence, motion } from 'motion-v'
 import { api } from '../api/http'
 import { useI18n } from '../composables/useI18n'
 import { toast } from '../composables/useToast'
@@ -200,34 +201,62 @@ onBeforeUnmount(() => {
 <template>
   <div style="display: contents" @click.stop>
     <button class="icon-btn" :title="t('shell.notifications')" :aria-label="t('shell.notifications')" @click.stop="toggle">
-      🔔<span v-if="unreadCount > 0" class="badge-dot"></span>
+      🔔
+      <motion.span
+        v-if="unreadCount > 0"
+        class="badge-dot"
+        :initial="{ scale: 0 }"
+        :animate="{ scale: 1 }"
+        :transition="{ type: 'spring', stiffness: 600, damping: 15 }"
+      ></motion.span>
     </button>
-    <div v-if="open" class="notif-panel" @click.stop>
-      <div class="notif-head">
-        {{ t('shell.notifications') }}
-        <span class="more" style="cursor: pointer" @click.stop="markAllRead">{{ t('shell.markAllRead') }}</span>
-      </div>
-      <div class="notif-list">
-        <div v-if="!notifications.length" class="empty-hint" style="padding: 20px 16px">{{ t('shell.noNotifications') }}</div>
-        <div
-          v-for="(n, i) in notifications"
-          :key="i"
-          class="todo-item"
-          style="padding: 10px 16px"
-          :style="n.clickPath ? 'cursor: pointer' : ''"
-          @click="onItemClick(n)"
-        >
-          <span class="tag" :class="n.tagClass">{{ n.tag }}</span>
-          <div>
-            <div class="todo-title">{{ n.title }}</div>
-            <div class="todo-meta">{{ n.meta }}</div>
+    <AnimatePresence>
+      <motion.div
+        v-if="open"
+        key="notif-panel"
+        class="notif-panel"
+        @click.stop
+        :initial="{ opacity: 0, y: -10, scale: 0.95 }"
+        :animate="{ opacity: 1, y: 0, scale: 1 }"
+        :exit="{ opacity: 0, y: -8, scale: 0.97 }"
+        :transition="{ type: 'spring', stiffness: 460, damping: 30, mass: 0.8 }"
+      >
+        <div class="notif-head">
+          {{ t('shell.notifications') }}
+          <span class="more" style="cursor: pointer" @click.stop="markAllRead">{{ t('shell.markAllRead') }}</span>
+        </div>
+        <div class="notif-list">
+          <div v-if="!notifications.length" class="empty-hint" style="padding: 20px 16px">{{ t('shell.noNotifications') }}</div>
+          <div
+            v-for="(n, i) in notifications"
+            :key="i"
+            class="todo-item"
+            style="padding: 10px 16px"
+            :style="n.clickPath ? 'cursor: pointer' : ''"
+            @click="onItemClick(n)"
+          >
+            <span class="tag" :class="n.tagClass">{{ n.tag }}</span>
+            <div>
+              <div class="todo-title">{{ n.title }}</div>
+              <div class="todo-meta">{{ n.meta }}</div>
+            </div>
           </div>
         </div>
-      </div>
-    </div>
+      </motion.div>
+    </AnimatePresence>
 
-    <transition name="notif-pop">
-      <div v-if="activePopup && !open" class="notif-pop" role="status" @click.stop="onPopupClick">
+    <AnimatePresence>
+      <motion.div
+        v-if="activePopup && !open"
+        key="notif-pop"
+        class="notif-pop"
+        role="status"
+        @click.stop="onPopupClick"
+        :initial="{ opacity: 0, y: -20, scale: 0.9 }"
+        :animate="{ opacity: 1, y: 0, scale: 1 }"
+        :exit="{ opacity: 0, y: -12, scale: 0.94 }"
+        :transition="{ type: 'spring', stiffness: 420, damping: 22, mass: 0.85 }"
+      >
         <div class="notif-pop-head">
           <span class="tag" :class="activePopup.tagClass">{{ activePopup.tag }}</span>
           <span class="notif-pop-time">{{ activePopup.time }}</span>
@@ -235,7 +264,7 @@ onBeforeUnmount(() => {
         <div class="notif-pop-title">{{ activePopup.title }}</div>
         <div v-if="activePopup.content" class="notif-pop-body">{{ activePopup.content }}</div>
         <div class="notif-pop-hint">{{ t('shell.notifPopupHint') }}</div>
-      </div>
-    </transition>
+      </motion.div>
+    </AnimatePresence>
   </div>
 </template>
