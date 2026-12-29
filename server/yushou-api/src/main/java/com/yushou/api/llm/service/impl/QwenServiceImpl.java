@@ -8,7 +8,12 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.yushou.api.config.QwenProperties;
 import com.yushou.common.exception.BizException;
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.Timer;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 
@@ -60,14 +65,17 @@ public class QwenServiceImpl implements QwenService {
     private final ObjectMapper objectMapper;
     private final HttpClient httpClient;
     private final QwenCircuitBreaker circuitBreaker;
+    private final MeterRegistry meterRegistry;
     private final Duration requestTimeout;
     private final int maxRetries;
     private final long retryBackoffMillis;
     private final String completionsUrl;
 
-    public QwenServiceImpl(QwenProperties props, ObjectMapper objectMapper) {
+    @Autowired
+    public QwenServiceImpl(QwenProperties props, ObjectMapper objectMapper, MeterRegistry meterRegistry) {
         this.props = props;
         this.objectMapper = objectMapper;
+        this.meterRegistry = meterRegistry;
         this.requestTimeout = Duration.ofSeconds(clamp(props.getTimeoutSeconds(), 1, 600));
         this.maxRetries = clamp(props.getMaxRetries(), 0, 5);
         this.retryBackoffMillis = clamp(props.getRetryBackoffMillis(), 0L, 10_000L);
@@ -82,10 +90,16 @@ public class QwenServiceImpl implements QwenService {
                 clamp(props.getCircuitBreakerOpenSeconds(), 0, 86_400) * 1000L);
     }
 
+    /** 单测/工具构造：不注入指标注册表时使用独立的 SimpleMeterRegistry（不影响业务）。 */
+    public QwenServiceImpl(QwenProperties props, ObjectMapper objectMapper) {
+        this(props, objectMapper, new SimpleMeterRegistry());
+    }
+
     /** 同步对话：返回完整回复、实际模型、用量与耗时。 */
     @Override
     public QwenChatResult chat(List<Map<String, Object>> messages) {
         validateMessages(messages);
+        long callStartedNanos = System.nanoTime();
         String apiKey = requireApiKey();
         List<String> candidates = candidateModels();
         ModelCallException lastError = null;
@@ -105,6 +119,7 @@ public class QwenServiceImpl implements QwenService {
                     QwenChatResult result = callSync(model, apiKey, messages, fallback, startedNanos);
                     circuitBreaker.recordSuccess(model);
                     logSuccess("chat", result, model, attempt + 1);
+                    recordLlmMetric("chat", "success", result.model(), result.latencyMs());
                     return result;
                 } catch (ModelCallException e) {
                     lastError = e;
@@ -124,6 +139,8 @@ public class QwenServiceImpl implements QwenService {
                 }
             }
         }
+        recordLlmMetric("chat", "error", candidates.isEmpty() ? "unknown" : candidates.get(0),
+                elapsedMillis(callStartedNanos));
         throw lastError != null ? lastError.error : unavailable("no model available", false, 0).error;
     }
 
@@ -135,6 +152,7 @@ public class QwenServiceImpl implements QwenService {
     public void stream(List<Map<String, Object>> messages, QwenStreamListener listener) {
         try {
             validateMessages(messages);
+            long callStartedNanos = System.nanoTime();
             String apiKey = requireApiKey();
             List<String> candidates = candidateModels();
             ModelCallException lastError = null;
@@ -164,6 +182,7 @@ public class QwenServiceImpl implements QwenService {
                                 state.reply.toString(), actualModel, finishReason, state.usage,
                                 elapsedMillis(state.startedNanos), fallback);
                         logSuccess("stream", result, model, attempt + 1);
+                        recordLlmMetric("stream", "success", result.model(), result.latencyMs());
                         try {
                             listener.onComplete(result);
                         } catch (RuntimeException e) {
@@ -180,6 +199,7 @@ public class QwenServiceImpl implements QwenService {
                             boolean opened = circuitBreaker.recordFailure(model);
                             log.warn("qwen stream interrupted after partial output model={} code={} circuitOpened={} detail={}",
                                     model, e.error.getErrorCode(), opened, safeDetail(e.error.getMessage()));
+                            recordLlmMetric("stream", "error", model, elapsedMillis(callStartedNanos));
                             notifyError(listener, e.error);
                             return;
                         }
@@ -199,6 +219,8 @@ public class QwenServiceImpl implements QwenService {
                     }
                 }
             }
+            recordLlmMetric("stream", "error", candidates.isEmpty() ? "unknown" : candidates.get(0),
+                    elapsedMillis(callStartedNanos));
             notifyError(listener, lastError != null
                     ? lastError.error : unavailable("no model available", false, 0).error);
         } catch (BizException e) {
@@ -596,6 +618,33 @@ public class QwenServiceImpl implements QwenService {
                 mode, result.model(), requestedModel, result.fallback(), attempts, result.finishReason(),
                 result.usage().promptTokens(), result.usage().completionTokens(),
                 result.usage().totalTokens(), result.latencyMs());
+    }
+
+    /** F1：按模式与结果记录 LLM 调用次数与成功耗时（指标 yushou_llm_requests_total / yushou_llm_latency_seconds）。 */
+    private void recordLlmMetric(String mode, String outcome, String model, long latencyMs) {
+        if (meterRegistry == null) {
+            return;
+        }
+        try {
+            String modelTag = model == null || model.isBlank() ? "unknown" : model;
+            Counter.builder("yushou.llm.requests")
+                    .description("LLM gateway calls by mode and outcome")
+                    .tag("mode", mode)
+                    .tag("outcome", outcome)
+                    .tag("model", modelTag)
+                    .register(meterRegistry)
+                    .increment();
+            if ("success".equals(outcome)) {
+                Timer.builder("yushou.llm.latency")
+                        .description("LLM gateway call latency for successful calls")
+                        .tag("mode", mode)
+                        .tag("model", modelTag)
+                        .register(meterRegistry)
+                        .record(Duration.ofMillis(Math.max(0L, latencyMs)));
+            }
+        } catch (RuntimeException e) {
+            log.debug("llm metric record failed: {}", e.getClass().getSimpleName());
+        }
     }
 
     private void notifyError(QwenStreamListener listener, BizException error) {

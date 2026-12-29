@@ -1,0 +1,12 @@
+apiVersion: 1
+
+providers:
+  - name: yushou
+    orgId: 1
+    folder: 御助手
+    type: file
+    disableDeletion: false
+    allowUiUpdates: false
+    updateIntervalSeconds: 30
+    options:
+      path: /var/lib/grafana/dashboards

@@ -39,6 +39,26 @@ spring:
 server:
   port: ${SERVER_PORT:8080}
 
+# F1 监控告警：仅暴露 health / prometheus 两个端点；api 端口只在 Docker 内网（A 机未映射到宿主机），
+# nginx 仅反代 /api/ 且对 /actuator/ 直接 404，公网不可达。Prometheus 通过 compose 内网 api:8080 抓取。
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus
+  endpoint:
+    health:
+      show-details: never
+      probes:
+        enabled: true
+  metrics:
+    tags:
+      application: ${spring.application.name:yushou-api}
+  prometheus:
+    metrics:
+      export:
+        enabled: true
+
 mybatis-plus:
   configuration:
     map-underscore-to-camel-case: true

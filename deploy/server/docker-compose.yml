@@ -69,3 +69,56 @@ services:
     # 改 nginx 配置随镜像构建 + 自动部署生效，避免宿主机旧文件静默覆盖镜像新配置
     depends_on:
       - api
+
+  # ===== F1 监控告警（可选组件，仅内网可达）=====
+  # - Prometheus 通过 compose 内网抓取 api:8080/actuator/prometheus（api 端口未映射到宿主机）
+  # - 9090 / 3000 只绑定 127.0.0.1，不暴露公网；通过 SSH 隧道访问：
+  #   ssh -L 9090:127.0.0.1:9090 -L 3000:127.0.0.1:3000 root@<A机>
+  # - 首次部署需把仓库 deploy/monitoring/ 复制到 /opt/yushou/monitoring/（见 docs/监控告警运行手册.md）
+  # - 如暂不需要监控，可单独启动：docker compose up -d prometheus grafana
+  prometheus:
+    image: prom/prometheus:v2.54.1
+    container_name: yushou-prometheus
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=15d
+      - --web.enable-lifecycle
+    volumes:
+      - ./monitoring/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./monitoring/prometheus/alerts.yml:/etc/prometheus/alerts.yml:ro
+      - prometheus-data:/prometheus
+    ports:
+      - "127.0.0.1:9090:9090"
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+
+  grafana:
+    image: grafana/grafana:11.2.2
+    container_name: yushou-grafana
+    restart: unless-stopped
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-change-me-on-first-login}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_SERVER_HTTP_PORT: "3000"
+    volumes:
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    ports:
+      - "127.0.0.1:3000:3000"
+    depends_on:
+      - prometheus
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+
+volumes:
+  prometheus-data:
+  grafana-data:
