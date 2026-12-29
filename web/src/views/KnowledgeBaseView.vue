@@ -626,6 +626,8 @@ async function submitCreate() {
 
 async function openDetail(kbId: string) {
   pollSeq += 1
+  kbDocsPollGen += 1
+  kbDocsPolling = false
   detailOpen.value = true
   detailKbId.value = kbId
   detail.value = null
@@ -642,10 +644,13 @@ async function openDetail(kbId: string) {
   if (current?.indexStatus === 'REBUILDING') {
     void pollReindex()
   }
+  ensureKbDocsPolling()
 }
 
 function closeDetail() {
   pollSeq += 1
+  kbDocsPollGen += 1
+  kbDocsPolling = false
   detailOpen.value = false
 }
 
@@ -689,6 +694,40 @@ async function loadKbDocs() {
   } finally {
     docsLoading.value = false
   }
+  // 列表里还有「解析中 / 整理中」的文档时，自动轮询刷新直到全部完成
+  ensureKbDocsPolling()
+}
+
+/** 库内文档自动刷新：上传或加入文档后，解析/整理完成前按 2.5 秒轮询，无需退出重进 */
+let kbDocsPollGen = 0
+let kbDocsPolling = false
+
+function hasPendingKbDocs(): boolean {
+  return kbDocs.value.some((d) => {
+    const p = (d.parseStatus || '').toUpperCase()
+    const i = (d.indexStatus || '').toUpperCase()
+    return p === 'PARSING' || i === 'INDEXING' || i === 'NOT_INDEXED'
+  })
+}
+
+function ensureKbDocsPolling() {
+  if (kbDocsPolling || !detailOpen.value || !hasPendingKbDocs()) return
+  kbDocsPolling = true
+  const gen = kbDocsPollGen
+  const kbId = detailKbId.value
+  void (async () => {
+    try {
+      for (let i = 0; i < 120; i++) {
+        await sleep(2500)
+        if (gen !== kbDocsPollGen || !detailOpen.value || detailKbId.value !== kbId) return
+        await Promise.all([loadKbDocs(), loadDetail()])
+        if (gen !== kbDocsPollGen || !detailOpen.value || detailKbId.value !== kbId) return
+        if (!hasPendingKbDocs()) return
+      }
+    } finally {
+      if (gen === kbDocsPollGen) kbDocsPolling = false
+    }
+  })()
 }
 
 function searchDocs() {
@@ -1084,6 +1123,7 @@ async function pollReindex() {
     await loadDetail()
     if (!detail.value || detail.value.indexStatus !== 'REBUILDING') {
       await Promise.all([loadKbDocs(), load()])
+      ensureKbDocsPolling()
       if (detail.value?.indexStatus === 'FAILED') {
         reindexFailDetailOpen.value = false
         toast(t('kbmanage.reindexFailed'))
