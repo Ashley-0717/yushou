@@ -137,6 +137,12 @@ public class KbReindexJobWorker {
         if (kb == null) {
             throw new IllegalStateException("knowledge base not found: " + kbId);
         }
+        // B1：目标模型优先（模型迁移），未携带则沿用 kb 当前活跃模型（常规重建）。
+        // 新版本切片全部用该模型嵌入；成功前 kb.embeddingModel 不变，检索仍按旧模型嵌入查询。
+        String model = org.springframework.util.StringUtils.hasText(job.getTargetEmbeddingModel())
+                ? job.getTargetEmbeddingModel()
+                : (org.springframework.util.StringUtils.hasText(kb.getEmbeddingModel())
+                        ? kb.getEmbeddingModel() : com.yushou.api.knowledge.service.EmbeddingService.LOCAL_HASH_MODEL);
         // 清理目标版本可能残留的切片（上次失败回滚/重试残渣），保证任务可重入
         chunkMapper.deleteByKbVersion(tenantId, kbId, toVersion);
         int processed = 0;
@@ -150,7 +156,7 @@ public class KbReindexJobWorker {
                 if (doc == null) {
                     continue;
                 }
-                indexService.insertChunks(kb, doc, toVersion);
+                indexService.insertChunks(kb, doc, toVersion, model);
                 processed++;
             }
         }
@@ -159,6 +165,9 @@ public class KbReindexJobWorker {
         int docs = Math.toIntExact(linkMapper.countActiveDocuments(tenantId, kbId));
         int chunks = Math.toIntExact(chunkMapper.countByKb(tenantId, kbId, toVersion));
         kbMapper.updateCounters(kbId, tenantId, docs, chunks);
+        // B1：模型标识与 index_version 同事务原子切换——此后检索按新模型嵌入查询，
+        // 任何时刻查询向量与切片向量同模型；失败路径（markFailed）不触碰模型标识。
+        kbMapper.updateEmbeddingModel(kbId, tenantId, model);
         kbMapper.updateIndexState(kbId, tenantId, "READY", toVersion,
                 OffsetDateTime.now(ZoneOffset.UTC), "");
         reindexJobMapper.finish(job.getId(), "SUCCEEDED", processed, "",

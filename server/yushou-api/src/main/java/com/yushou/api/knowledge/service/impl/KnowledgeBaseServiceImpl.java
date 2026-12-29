@@ -74,7 +74,6 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
     private static final int MAX_PAGE_SIZE = 100;
     private static final int MAX_ACL_ITEMS = 100;
     private static final int MAX_DOCUMENT_IDS = 50;
-    private static final String DEFAULT_EMBEDDING_MODEL = "text-embedding-v4";
     private static final int DEFAULT_EMBEDDING_DIM = 1024;
 
     private final KbAccessService access;
@@ -90,6 +89,7 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
     private final ReauthGuard reauthGuard;
     private final ObjectMapper objectMapper;
     private final DocAccessService docAccess;
+    private final com.yushou.api.knowledge.service.EmbeddingService embeddingService;
 
     public KnowledgeBaseServiceImpl(KbAccessService access,
                                 KnowledgeBaseMapper kbMapper,
@@ -103,7 +103,8 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
                                 KbIndexService indexService,
                                 ReauthGuard reauthGuard,
                                 ObjectMapper objectMapper,
-                                DocAccessService docAccess) {
+                                DocAccessService docAccess,
+                                com.yushou.api.knowledge.service.EmbeddingService embeddingService) {
         this.access = access;
         this.kbMapper = kbMapper;
         this.aclMapper = aclMapper;
@@ -117,6 +118,7 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
         this.reauthGuard = reauthGuard;
         this.objectMapper = objectMapper;
         this.docAccess = docAccess;
+        this.embeddingService = embeddingService;
     }
 
     // ------------------------------------------------------------------ 7.1 列表
@@ -207,7 +209,7 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
         String description = validateDescription(request.description());
         String sensitivity = validateSensitivity(request.sensitivityLevel());
         ValidatedAcl acl = validateAcl(request.acl());
-        String embeddingModel = validateEmbeddingModel(request.embeddingModel(), DEFAULT_EMBEDDING_MODEL);
+        String embeddingModel = validateEmbeddingModel(request.embeddingModel(), embeddingService.activeModelId());
         boolean enabled = request.enabled() == null || request.enabled();
 
         KnowledgeBase kb = new KnowledgeBase();
@@ -304,8 +306,14 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
         if (request.sensitivityLevel() != null) {
             kb.setSensitivityLevel(validateSensitivity(request.sensitivityLevel()));
         }
+        // B1：模型变更不直接写标识——标识是「当前活跃索引模型」的真值，
+        // 迁移经重建任务用目标模型写新版本切片、成功后原子切换（失败保留旧模型旧索引）。
+        String targetModel = null;
         if (request.embeddingModel() != null) {
-            kb.setEmbeddingModel(validateEmbeddingModel(request.embeddingModel(), null));
+            String validated = validateEmbeddingModel(request.embeddingModel(), null);
+            if (!validated.equals(kb.getEmbeddingModel())) {
+                targetModel = validated;
+            }
         }
         if (request.enabled() != null) {
             kb.setEnabled(request.enabled());
@@ -332,6 +340,11 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
                 && !Objects.equals(previousSensitivity, kb.getSensitivityLevel())) {
             // 密级变更立即生效：同步重算本库已有切片的有效密级，保证检索脱敏与库密级一致
             chunkMapper.updateSensitivityByKb(tenantId, kbId, kb.getSensitivityLevel());
+        }
+        if (targetModel != null) {
+            // 模型迁移与本次编辑同事务：活跃任务存在则 A0430 整体回滚（行锁+countActive 口径与 7.9 一致）
+            long userId = KbIds.parseId(user.userId(), "userId");
+            enqueueReindexJob(tenantId, kbId, userId, "embedding model migration: " + targetModel, targetModel);
         }
         KnowledgeBase saved = kbMapper.selectActive(kbId, tenantId);
         return toView(saved, aclMapper.selectByKb(tenantId, kbId));
@@ -549,8 +562,31 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
         if (reason.length() > 200) {
             throw new BizException(ErrorCode.PARAM_OUT_OF_RANGE, "reason must be at most 200 characters");
         }
-        // 行锁串行化同一知识库的并发重建请求：活跃任务检查与任务创建在同一事务内完成，
-        // 提交时任务仍为 PENDING（真正异步执行），后续请求的 countActive 可稳定命中 A0430。
+        // B1 目标模型解析：显式值校验白名单；未传时——配置了密钥 → 全局活跃模型（顺带迁移），
+        // 无密钥 → 沿用 kb 当前模型（哈希重建，行为与 V1.0 一致）。
+        String requested = request == null ? null : request.embeddingModel();
+        String targetModel;
+        if (StringUtils.hasText(requested)) {
+            targetModel = validateEmbeddingModel(requested, null);
+        } else {
+            String active = embeddingService.activeModelId();
+            String kbModel = StringUtils.hasText(kb.getEmbeddingModel())
+                    ? kb.getEmbeddingModel() : com.yushou.api.knowledge.service.EmbeddingService.LOCAL_HASH_MODEL;
+            targetModel = com.yushou.api.knowledge.service.EmbeddingService.LOCAL_HASH_MODEL.equals(active)
+                    ? kbModel : active;
+        }
+        long jobId = enqueueReindexJob(tenantId, kbId, userId, reason, targetModel);
+        return new ReindexResponse(String.valueOf(jobId), String.valueOf(kbId), "PENDING");
+    }
+
+    /**
+     * 7.9 重建任务创建（reindex 与 7.4 模型迁移共用）：
+     * 行锁串行化同一知识库的并发重建请求，活跃任务检查与任务创建在同一事务内完成，
+     * 提交时任务仍为 PENDING（真正异步执行），后续请求的 countActive 可稳定命中 A0430。
+     * 重建由 KbReindexJobWorker 异步执行：期间 indexVersion 不变，检索继续使用旧索引；
+     * 完成后原子切换版本与模型标识并清理旧切片。
+     */
+    private long enqueueReindexJob(long tenantId, long kbId, long userId, String reason, String targetModel) {
         KnowledgeBase locked = kbMapper.lockActive(kbId, tenantId);
         if (locked == null) {
             throw new BizException(ErrorCode.NOT_FOUND, "knowledge base not found: " + kbId);
@@ -572,16 +608,14 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
         job.setStatus("PENDING");
         job.setFromIndexVersion(fromVersion);
         job.setToIndexVersion(toVersion);
+        job.setTargetEmbeddingModel(targetModel == null ? "" : targetModel);
         job.setTotalDocs(totalDocs);
         job.setProcessedDocs(0);
         job.setErrorMessage("");
         job.setCreatedBy(userId);
         reindexJobMapper.insert(job);
         kbMapper.updateIndexStatus(kbId, tenantId, "REBUILDING");
-
-        // 重建由 KbReindexJobWorker 异步执行（PENDING → RUNNING → SUCCEEDED/FAILED）：
-        // 期间 indexVersion 不变，检索继续使用旧索引；完成后原子切换版本并清理旧切片。
-        return new ReindexResponse(String.valueOf(jobId), String.valueOf(kbId), "PENDING");
+        return jobId;
     }
 
     // ------------------------------------------------------------------ 内部校验与组装
@@ -632,6 +666,11 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
         }
         if (trimmed.length() > 64) {
             throw new BizException(ErrorCode.PARAM_OUT_OF_RANGE, "embeddingModel must be at most 64 characters");
+        }
+        // B1 白名单：仅本地哈希或 DashScope text-embedding 系列，非法模型写库前拦截
+        if (!com.yushou.api.knowledge.service.EmbeddingService.LOCAL_HASH_MODEL.equals(trimmed)
+                && !trimmed.startsWith("text-embedding-")) {
+            throw new BizException(ErrorCode.PARAM_INVALID, "invalid embeddingModel: " + trimmed);
         }
         return trimmed;
     }

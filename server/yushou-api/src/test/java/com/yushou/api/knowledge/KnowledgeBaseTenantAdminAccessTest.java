@@ -140,6 +140,7 @@ class KnowledgeBaseTenantAdminAccessTest {
                 mock(DocumentChunkMapper.class), mock(KnowledgeBaseReindexJobMapper.class),
                 mock(TaskMapper.class), mock(AuditLogMapper.class), mock(KbIndexService.class),
                 mock(ReauthGuard.class), new ObjectMapper(),
-                mock(com.yushou.api.document.service.DocAccessService.class));
+                mock(com.yushou.api.document.service.DocAccessService.class),
+                mock(com.yushou.api.knowledge.service.EmbeddingService.class));
     }
 }

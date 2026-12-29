@@ -29,6 +29,9 @@ public class KnowledgeBaseReindexJob {
 
     private Integer toIndexVersion;
 
+    /** B1：本次重建的目标嵌入模型（local-hash-1.0 或 text-embedding-*）；空串 = 沿用 kb 当前活跃模型 */
+    private String targetEmbeddingModel;
+
     private Integer totalDocs;
 
     private Integer processedDocs;
