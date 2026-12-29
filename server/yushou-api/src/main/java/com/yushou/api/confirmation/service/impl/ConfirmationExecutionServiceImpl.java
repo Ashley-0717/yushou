@@ -254,7 +254,6 @@ public class ConfirmationExecutionServiceImpl implements ConfirmationExecutionSe
 
     private ExecutionOutcome executeCalendarCreate(Confirmation record, Map<String, Object> payload) {
         long tenantId = tenant(record);
-        long organizerId = record.getRequestedBy() == null ? 0L : record.getRequestedBy();
         String title = stringValue(payload.get("title")).trim();
         OffsetDateTime start = parseTime(payload.get("startTime"));
         OffsetDateTime end = parseTime(payload.get("endTime"));
@@ -266,6 +265,15 @@ public class ConfirmationExecutionServiceImpl implements ConfirmationExecutionSe
         String roomId = stringValue(payload.get("roomId"));
         String roomName = stringValue(payload.get("roomName"));
         List<String> attendeeIds = stringList(payload.get("attendeeUserIds"));
+        // 实际负责人取参会人中的第一位（无参会人时回落创建者），避免创建者被固定当作占用者
+        long organizerId = record.getRequestedBy() == null ? 0L : record.getRequestedBy();
+        for (String attendeeId : attendeeIds) {
+            Long parsed = parseLong(attendeeId);
+            if (parsed != null && parsed > 0) {
+                organizerId = parsed;
+                break;
+            }
+        }
         List<Integer> reminderMinutes = intList(payload.get("reminderMinutes"));
         String priority = normalizeSchedulePriority(payload.get("priority"));
         String description = truncate(stringValue(payload.get("description")), 1000);

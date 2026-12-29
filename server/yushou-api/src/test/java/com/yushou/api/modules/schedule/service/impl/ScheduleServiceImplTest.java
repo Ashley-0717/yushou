@@ -335,12 +335,12 @@ class ScheduleServiceImplTest {
         assertThat(auditCaptor.getValue().resourceType()).isEqualTo("SCHEDULE");
         assertThat(auditCaptor.getValue().result()).isEqualTo("SUCCESS");
 
-        verify(feishuCalendarPort).listFreeBusy(eq(List.of(USER, ATTENDEE)), eq(DEC30_START), eq(DEC30_END));
+        verify(feishuCalendarPort).listFreeBusy(eq(List.of(ATTENDEE)), eq(DEC30_START), eq(DEC30_END));
         ArgumentCaptor<ScheduleOverlapQuery> overlapCaptor = ArgumentCaptor.forClass(ScheduleOverlapQuery.class);
         verify(scheduleMapper).selectOverlappingForUsers(overlapCaptor.capture());
         ScheduleOverlapQuery overlapQuery = overlapCaptor.getValue();
         assertThat(overlapQuery.tenantId()).isEqualTo(TENANT_ID);
-        assertThat(overlapQuery.userIds()).containsExactly(USER, ATTENDEE);
+        assertThat(overlapQuery.userIds()).containsExactly(ATTENDEE);
         assertThat(overlapQuery.excludeScheduleId()).isNull();
         assertThat(overlapQuery.startTime()).isEqualTo(DEC30_START);
         assertThat(overlapQuery.endTime()).isEqualTo(DEC30_END);
@@ -467,7 +467,7 @@ class ScheduleServiceImplTest {
 
     @Test
     void createDraft_organizerOwnOverlapProducesTimeOverlapAndAlternatives() {
-        Schedule busy = overlap(1L, USER_ID, "张三", DEC30_START, DEC30_END, "[]");
+        Schedule busy = overlap(1L, ATTENDEE_ID, "陈默", DEC30_START, DEC30_END, "[]");
         when(scheduleMapper.selectOverlappingForUsers(any()))
                 .thenReturn(List.of(busy));
 
@@ -481,7 +481,7 @@ class ScheduleServiceImplTest {
         assertThat(conflict.getStartTime()).isEqualTo("2026-12-30 06:00:00");
         assertThat(conflict.getEndTime()).isEqualTo("2026-12-30 07:00:00");
         assertThat(conflict.getDescription()).isNotBlank();
-        assertThat(vo.getAttendees().get(0).getBusyFlag()).isFalse();
+        assertThat(vo.getAttendees().get(0).getBusyFlag()).isTrue();
         assertThat(vo.getAlternatives()).hasSize(3);
         // 当前为 12-25 14:00 Asia/Shanghai，最早不早于当前且在工作时间内的候选：今天 14:00、14:30、15:00（步长 30 分钟）
         assertThat(vo.getAlternatives()).extracting(ScheduleAlternativeVO::getStartTime,
@@ -505,8 +505,9 @@ class ScheduleServiceImplTest {
         assertThat(vo.getStatus()).isEqualTo("CONFLICT");
         assertThat(vo.getConflicts()).hasSize(1);
         ScheduleConflictVO conflict = vo.getConflicts().get(0);
-        assertThat(conflict.getConflictType()).isEqualTo("ATTENDEE_BUSY");
-        assertThat(conflict.getAttendeeName()).isEqualTo("陈默");
+        assertThat(conflict.getConflictType()).isEqualTo("TIME_OVERLAP");
+        assertThat(conflict.getAttendeeName()).isEmpty();
+        assertThat(conflict.getDescription()).contains("陈默");
         assertThat(conflict.getStartTime()).isEqualTo("2026-12-30 06:00:00");
         assertThat(conflict.getEndTime()).isEqualTo("2026-12-30 07:00:00");
         assertThat(vo.getAttendees().get(0).getBusyFlag()).isTrue();
@@ -525,8 +526,9 @@ class ScheduleServiceImplTest {
         assertThat(vo.getStatus()).isEqualTo("CONFLICT");
         assertThat(vo.getConflicts()).hasSize(1);
         ScheduleConflictVO conflict = vo.getConflicts().get(0);
-        assertThat(conflict.getConflictType()).isEqualTo("ATTENDEE_BUSY");
-        assertThat(conflict.getAttendeeName()).isEqualTo("陈默");
+        assertThat(conflict.getConflictType()).isEqualTo("TIME_OVERLAP");
+        assertThat(conflict.getAttendeeName()).isEmpty();
+        assertThat(conflict.getDescription()).contains("陈默");
         assertThat(conflict.getStartTime()).isEqualTo("2026-12-30 06:15:00");
         assertThat(conflict.getEndTime()).isEqualTo("2026-12-30 06:45:00");
         assertThat(vo.getAttendees().get(0).getBusyFlag()).isTrue();
@@ -544,12 +546,67 @@ class ScheduleServiceImplTest {
     }
 
     @Test
+    void createDraft_creatorNotAttendeeSameTimeDifferentPersonHasNoConflict() {
+        // 创建者 USER 在同时段已有日程，但本次安排的是 ATTENDEE，创建者不占用
+        Schedule creatorBusy = overlap(9L, USER_ID, "张三", DEC30_START, DEC30_END, "[]");
+        when(scheduleMapper.selectOverlappingForUsers(any())).thenReturn(List.of(creatorBusy));
+
+        ScheduleDraftVO vo = service.createDraft(structuredRequest());
+
+        ArgumentCaptor<ScheduleOverlapQuery> overlapCaptor = ArgumentCaptor.forClass(ScheduleOverlapQuery.class);
+        verify(scheduleMapper).selectOverlappingForUsers(overlapCaptor.capture());
+        assertThat(overlapCaptor.getValue().userIds()).containsExactly(ATTENDEE);
+        assertThat(vo.getStatus()).isEqualTo("READY");
+        assertThat(vo.getConflicts()).isEmpty();
+    }
+
+    @Test
+    void createDraft_sameRoomSameTimeProducesRoomBusyWithRoomAndScheduleTitle() {
+        MeetingRoom room = new MeetingRoom();
+        room.setId(101L);
+        room.setTenantId(TENANT_ID);
+        room.setName("会议室A");
+        room.setStatus("ACTIVE");
+        when(meetingRoomMapper.selectActiveById(TENANT_ID, 101L)).thenReturn(room);
+        Schedule roomBusy = overlap(10L, USER_ID, "张三", DEC30_START, DEC30_END, "[]");
+        roomBusy.setTitle("答辩");
+        roomBusy.setRoomId("101");
+        roomBusy.setRoomName("会议室A");
+        when(scheduleMapper.selectOverlappingForRoom(eq(TENANT_ID), eq("101"),
+                eq(DEC30_START), eq(DEC30_END), isNull())).thenReturn(List.of(roomBusy));
+
+        CreateScheduleDraftRequest request = structuredRequest();
+        request.setRoomId("101");
+        ScheduleDraftVO vo = service.createDraft(request);
+
+        assertThat(vo.getStatus()).isEqualTo("CONFLICT");
+        assertThat(vo.getConflicts()).hasSize(1);
+        ScheduleConflictVO conflict = vo.getConflicts().get(0);
+        assertThat(conflict.getConflictType()).isEqualTo("ROOM_BUSY");
+        assertThat(conflict.getAttendeeName()).isEqualTo("会议室A");
+        assertThat(conflict.getDescription()).contains("会议室A").contains("答辩");
+    }
+
+    @Test
+    void createDraft_personConflictDescriptionNamesPersonAndSchedule() {
+        Schedule busy = overlap(11L, ATTENDEE_ID, "陈默", DEC30_START, DEC30_END, "[]");
+        busy.setTitle("产品评审会");
+        when(scheduleMapper.selectOverlappingForUsers(any())).thenReturn(List.of(busy));
+
+        ScheduleDraftVO vo = service.createDraft(structuredRequest());
+
+        assertThat(vo.getConflicts()).hasSize(1);
+        ScheduleConflictVO conflict = vo.getConflicts().get(0);
+        assertThat(conflict.getConflictType()).isEqualTo("TIME_OVERLAP");
+        assertThat(conflict.getDescription()).contains("陈默").contains("产品评审会");
+    }
+
+    @Test
     void createDraft_busyRangesAreClampedAndMergedPerUser() {
         when(feishuCalendarPort.listFreeBusy(anyList(), any(), any()))
-                .thenReturn(Map.of(USER, List.of(
-                        new FeishuCalendarPort.BusyRange(DEC30_START.minusHours(1), DEC30_START.plusMinutes(30))),
-                        ATTENDEE, List.of()));
-        Schedule internal = overlap(3L, USER_ID, "张三", DEC30_START.plusMinutes(15), DEC30_END.plusHours(1), "[]");
+                .thenReturn(Map.of(ATTENDEE, List.of(
+                        new FeishuCalendarPort.BusyRange(DEC30_START.minusHours(1), DEC30_START.plusMinutes(30)))));
+        Schedule internal = overlap(3L, ATTENDEE_ID, "陈默", DEC30_START.plusMinutes(15), DEC30_END.plusHours(1), "[]");
         when(scheduleMapper.selectOverlappingForUsers(any()))
                 .thenReturn(List.of(internal));
 
@@ -564,7 +621,7 @@ class ScheduleServiceImplTest {
     @Test
     void createDraft_alternativesPreferFullyAvailableSlotsWithinWorkingHours() {
         // 原始时段冲突：组织者内部日程占用原时段
-        Schedule busy = overlap(1L, USER_ID, "张三", DEC30_START, DEC30_END, "[]");
+        Schedule busy = overlap(1L, ATTENDEE_ID, "陈默", DEC30_START, DEC30_END, "[]");
         when(scheduleMapper.selectOverlappingForUsers(any()))
                 .thenReturn(List.of(busy));
         // 参会人 1 从今天 00:00（Asia/Shanghai）忙到明天 12:00（Asia/Shanghai）= 2026-12-25 16:00Z ~ 2026-12-26 04:00Z
@@ -749,7 +806,7 @@ class ScheduleServiceImplTest {
 
         assertThat(vo.getStatus()).isEqualTo("CONFLICT");
         assertThat(vo.getConflicts()).hasSize(1);
-        assertThat(vo.getConflicts().get(0).getConflictType()).isEqualTo("ATTENDEE_BUSY");
+        assertThat(vo.getConflicts().get(0).getConflictType()).isEqualTo("TIME_OVERLAP");
         assertThat(vo.getAttendees().get(0).getBusyFlag()).isTrue();
         assertThat(vo.getAlternatives()).hasSize(3);
         verify(draftMapper).updateWithVersion(any(), eq(0));
@@ -1265,7 +1322,7 @@ class ScheduleServiceImplTest {
         verify(scheduleMapper).selectOverlappingForUsers(overlapCaptor.capture());
         ScheduleOverlapQuery overlapQuery = overlapCaptor.getValue();
         assertThat(overlapQuery.tenantId()).isEqualTo(TENANT_ID);
-        assertThat(overlapQuery.userIds()).containsExactly(USER, ATTENDEE);
+        assertThat(overlapQuery.userIds()).containsExactly(ATTENDEE);
         assertThat(overlapQuery.excludeScheduleId()).isEqualTo(7001L);
         assertThat(overlapQuery.startTime())
                 .isEqualTo(OffsetDateTime.of(2026, 12, 30, 7, 0, 0, 0, ZoneOffset.UTC));
@@ -1299,8 +1356,9 @@ class ScheduleServiceImplTest {
         @SuppressWarnings("unchecked")
         List<ScheduleConflictVO> conflicts = (List<ScheduleConflictVO>) command.payload().get("conflicts");
         assertThat(conflicts).hasSize(1);
-        assertThat(conflicts.get(0).getConflictType()).isEqualTo("ATTENDEE_BUSY");
-        assertThat(conflicts.get(0).getAttendeeName()).isEqualTo("陈默");
+        assertThat(conflicts.get(0).getConflictType()).isEqualTo("TIME_OVERLAP");
+        assertThat(conflicts.get(0).getAttendeeName()).isEmpty();
+        assertThat(conflicts.get(0).getDescription()).contains("陈默");
     }
 
     @Test
@@ -1628,7 +1686,7 @@ class ScheduleServiceImplTest {
         ArgumentCaptor<AuditPort.AuditEvent> auditCaptor = ArgumentCaptor.forClass(AuditPort.AuditEvent.class);
         verify(auditPort).record(auditCaptor.capture());
         assertThat(auditCaptor.getValue().detail()).contains("attendees=1/2,unmatched=1,ambiguous=0");
-        verify(feishuCalendarPort).listFreeBusy(eq(List.of(USER, ATTENDEE)), eq(DEC30_START), eq(DEC30_END));
+        verify(feishuCalendarPort).listFreeBusy(eq(List.of(ATTENDEE)), eq(DEC30_START), eq(DEC30_END));
     }
 
     @Test
