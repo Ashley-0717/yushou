@@ -1,12 +1,13 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { motion } from 'motion-v'
 import { toast } from '../composables/useToast'
 import { useUser } from '../composables/useUser'
 import { api } from '../api/http'
 import { priorityClass, priorityLabel, workStatusLabel } from '../utils/labels'
-import { streamChat } from '../api/chat'
+import { useConversationChat, type ChatMessage } from '../composables/useConversationChat'
+import { formatLocalTime } from '../utils/time'
 import { useI18n } from '../composables/useI18n'
 
 const router = useRouter()
@@ -35,9 +36,16 @@ const heroLine = computed(() => {
   return t('home.heroLine', heroCounts)
 })
 
-const chatMessages = ref<{ role: 'user' | 'assistant'; content: string; time: string }[]>([])
-const streaming = ref(false)
-const modelLabel = ref('Qwen')
+const chat = useConversationChat()
+const chatMessages = chat.messages
+const streaming = chat.streaming
+const generating = chat.generating
+const historyOpen = chat.historyOpen
+const conversations = chat.conversations
+const hasMore = chat.hasMore
+const loadingOlder = chat.loadingOlder
+const activeConversationId = chat.conversationId
+const activeMessageId = chat.activeMessageId
 const chatScrollEl = ref<HTMLElement | null>(null)
 const avatarChar = computed(() => (rawName.value || t('home.me')).slice(0, 1))
 
@@ -356,70 +364,70 @@ function go(path: string) {
   router.push(path)
 }
 
-function nowTime() {
-  const d = new Date()
-  const hh = String(d.getHours()).padStart(2, '0')
-  const mm = String(d.getMinutes()).padStart(2, '0')
-  return `${hh}:${mm}`
+function scrollChatBottom() {
+  void nextTick(() => {
+    if (chatScrollEl.value) chatScrollEl.value.scrollTop = chatScrollEl.value.scrollHeight
+  })
 }
 
-async function scrollChatBottom() {
-  await nextTick()
-  if (chatScrollEl.value) chatScrollEl.value.scrollTop = chatScrollEl.value.scrollHeight
-}
+/** 消息数量变化或流式内容增长时滚到底部 */
+watch(
+  () => [chatMessages.value.length, chatMessages.value[chatMessages.value.length - 1]?.content?.length ?? 0],
+  () => scrollChatBottom(),
+)
 
-/** 工作台直接对话：流式输出，不再跳转独立对话页 */
+/** 工作台直接对话：走 9.5 会话体系（发送 → 202 → SSE 跟随 → 终态回查兜底） */
 async function sendChat() {
   const text = homeInput.value.trim()
   if (!text || streaming.value) return
   homeInput.value = ''
-
-  const history = chatMessages.value.slice(-20).map(m => ({
-    role: m.role,
-    content: m.content,
-  }))
-  chatMessages.value.push({ role: 'user', content: text, time: nowTime() })
-  const idx = chatMessages.value.length
-  chatMessages.value.push({ role: 'assistant', content: '', time: '' })
-  streaming.value = true
-  await scrollChatBottom()
-
-  try {
-    await streamChat(text, history, {
-      onDelta: delta => {
-        chatMessages.value[idx].content += delta
-        void scrollChatBottom()
-      },
-      onDone: meta => {
-        if (meta.model) {
-          modelLabel.value = `Qwen · ${meta.model}${meta.fallback ? t('home.modelFallback') : ''}`
-        }
-      },
-    })
-    if (!chatMessages.value[idx].content) {
-      chatMessages.value[idx].content = t('home.noReply')
-    }
-  } catch (e) {
-    const message = (e as Error).message || t('home.chatFail')
-    if (!chatMessages.value[idx].content) {
-      chatMessages.value[idx].content = `（${message}）`
-    }
-    toast(message)
-  } finally {
-    chatMessages.value[idx].time = `${modelLabel.value} · ${nowTime()}`
-    streaming.value = false
-    await scrollChatBottom()
+  const outcome = await chat.send(text)
+  if (outcome === 'failed') {
+    // 发送失败把内容还给输入框，便于重试；错误提示由拦截器统一给出
+    if (!homeInput.value) homeInput.value = text
   }
+  await nextTick()
+  scrollChatBottom()
 }
 
 function clearChat() {
   if (streaming.value) return
-  chatMessages.value = []
+  chat.newConversation()
+}
+
+function toggleHistory() {
+  chat.toggleHistory()
+}
+
+function openHistory(cid: string) {
+  void chat.openConversation(cid)
+}
+
+function deleteHistory(cid: string) {
+  void chat.removeConversation(cid)
+}
+
+async function stopGenerating() {
+  await chat.stop()
+}
+
+async function retryMessage(m: ChatMessage) {
+  const outcome = await chat.retry(m)
+  if (outcome === 'busy') toast(t('home.sending'))
+}
+
+function likeMessage(m: ChatMessage) {
+  void chat.feedback(m, 'LIKE')
+}
+
+function dislikeMessage(m: ChatMessage) {
+  void chat.feedback(m, 'DISLIKE')
 }
 
 onMounted(async () => {
   const name = localStorage.getItem('yushou_user')
   if (name) rawName.value = name
+  void chat.init()
   try {
     await loadOverview()
   } catch {
@@ -436,6 +444,7 @@ onBeforeUnmount(() => {
   window.removeEventListener('focus', refreshOverview)
   document.removeEventListener('visibilitychange', onVisibilityChange)
   if (clockTimer) window.clearInterval(clockTimer)
+  chat.dispose()
 })
 </script>
 
@@ -465,25 +474,85 @@ onBeforeUnmount(() => {
       </div>
     </div>
 
-    <div v-if="chatMessages.length" class="card card-pad" style="margin-top: 12px">
-      <div class="card-title">
-        {{ t('home.chatTitle') }}
-        <span style="font-size:calc(12px * var(--fs, 1)); font-weight: 400; color: var(--text-3)">{{ modelLabel }}</span>
-        <span class="more" @click="clearChat">{{ t('home.clearChat') }}</span>
+    <div v-if="chatMessages.length" class="card card-pad home-chat-card" style="margin-top: 12px">
+      <div class="card-title home-chat-title">
+        <span>{{ t('home.chatTitle') }}</span>
+        <span class="home-chat-actions">
+          <span class="more" @click="toggleHistory">{{ t('home.history') }}</span>
+          <span class="more" @click="clearChat">{{ t('home.newChat') }}</span>
+        </span>
       </div>
-      <div ref="chatScrollEl" class="chat-scroll" style="max-height: 420px; padding: 0 4px; max-width: none">
+
+      <div v-if="historyOpen" class="home-history">
+        <button
+          v-for="c in conversations"
+          :key="c.conversationId"
+          type="button"
+          class="home-history-item"
+          :class="{ active: c.conversationId === activeConversationId }"
+          @click="openHistory(c.conversationId)"
+        >
+          <span class="home-history-title">{{ c.title || t('home.newChat') }}</span>
+          <span class="home-history-preview">{{ c.lastMessagePreview || t('home.emptyPreview') }}</span>
+          <span class="home-history-time">{{ formatLocalTime(c.updatedAt) }}</span>
+          <span class="home-history-del" :title="t('common.delete')" @click.stop="deleteHistory(c.conversationId)">×</span>
+        </button>
+        <div v-if="!conversations.length" class="empty-hint">{{ t('home.noHistory') }}</div>
+      </div>
+
+      <div ref="chatScrollEl" class="chat-scroll home-chat-scroll">
+        <div v-if="hasMore" class="home-older">
+          <button type="button" class="btn btn-ghost home-older-btn" :disabled="loadingOlder" @click="chat.loadOlder()">
+            {{ loadingOlder ? t('home.loadingOlder') : t('home.loadOlder') }}
+          </button>
+        </div>
         <div
-          v-for="(m, i) in chatMessages"
-          :key="i"
+          v-for="m in chatMessages"
+          :key="m.key"
           class="msg"
           :class="m.role === 'user' ? 'user' : 'ai'"
         >
           <div class="msg-avatar">{{ m.role === 'user' ? avatarChar : '御' }}</div>
           <div class="msg-body">
-            <div class="msg-bubble" style="white-space: pre-wrap">{{ m.content || '…' }}</div>
-            <div v-if="m.time" class="msg-meta">{{ m.time }}</div>
+            <div class="msg-bubble" style="white-space: pre-wrap">{{ m.content || (m.status === 'GENERATING' ? t('home.thinking') : '—') }}</div>
+
+            <div v-if="m.role === 'assistant' && m.citations.length" class="home-citations">
+              <div class="home-citations-title">{{ t('home.sources') }}</div>
+              <div v-for="(c, ci) in m.citations" :key="c.chunkId || `cite-${ci}`" class="home-citation">
+                <span class="home-citation-index">[{{ c.index ?? ci + 1 }}]</span>
+                <span class="home-citation-name">《{{ c.documentName || t('home.unknownDoc') }}》</span>
+                <span v-if="c.pageNo !== null && c.pageNo !== undefined" class="home-citation-page">{{ t('home.pageNo', { page: c.pageNo }) }}</span>
+                <div v-if="c.quote" class="home-citation-quote">{{ c.quote }}</div>
+              </div>
+            </div>
+
+            <div class="home-chat-meta">
+              <span v-if="m.time" class="msg-meta">{{ m.time }}</span>
+              <span v-if="m.role === 'assistant' && m.messageId === activeMessageId" class="home-msg-state">{{ t('home.sending') }}</span>
+              <template v-if="m.role === 'assistant' && m.messageId && m.status !== 'GENERATING'">
+                <button
+                  type="button"
+                  class="home-msg-act"
+                  :class="{ active: m.feedback.feedbackType === 'LIKE' }"
+                  @click="likeMessage(m)"
+                >{{ t('home.like') }}</button>
+                <button
+                  type="button"
+                  class="home-msg-act"
+                  :class="{ active: m.feedback.feedbackType === 'DISLIKE' }"
+                  @click="dislikeMessage(m)"
+                >{{ t('home.dislike') }}</button>
+                <button type="button" class="home-msg-act" @click="retryMessage(m)">{{ t('home.retry') }}</button>
+              </template>
+            </div>
+
+            <div v-if="m.role === 'assistant' && m.status === 'FAILED' && m.errorTip" class="home-msg-error">{{ m.errorTip }}</div>
           </div>
         </div>
+      </div>
+
+      <div v-if="generating" class="home-stop-row">
+        <button type="button" class="btn btn-ghost home-stop-btn" @click="stopGenerating">{{ t('home.stop') }}</button>
       </div>
     </div>
 
@@ -633,3 +702,171 @@ onBeforeUnmount(() => {
     </div>
   </section>
 </template>
+
+<style scoped>
+.home-chat-title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.home-chat-actions {
+  display: inline-flex;
+  gap: 12px;
+  margin-left: auto;
+  font-size: calc(12px * var(--fs, 1));
+}
+.home-history {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 220px;
+  overflow-y: auto;
+  margin: 4px 0 10px;
+  padding: 6px;
+  border: 1px solid var(--border, #e5e7eb);
+  border-radius: 10px;
+  background: var(--bg-2, #fafafa);
+}
+.home-history-item {
+  position: relative;
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  grid-template-areas: 'title time del' 'preview preview preview';
+  gap: 2px 8px;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  color: inherit;
+}
+.home-history-item:hover {
+  background: var(--hover, #f0f0f0);
+}
+.home-history-item.active {
+  background: var(--active, #e8f0ff);
+}
+.home-history-title {
+  grid-area: title;
+  font-size: calc(13px * var(--fs, 1));
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.home-history-time {
+  grid-area: time;
+  font-size: calc(11px * var(--fs, 1));
+  color: var(--text-3, #999);
+  white-space: nowrap;
+}
+.home-history-del {
+  grid-area: del;
+  width: 16px;
+  color: var(--text-3, #999);
+  text-align: center;
+  line-height: 16px;
+}
+.home-history-del:hover {
+  color: var(--danger, #e5484d);
+}
+.home-history-preview {
+  grid-area: preview;
+  font-size: calc(12px * var(--fs, 1));
+  color: var(--text-3, #999);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.home-chat-scroll {
+  max-height: 420px;
+  padding: 0 4px;
+  max-width: none;
+}
+.home-older {
+  display: flex;
+  justify-content: center;
+  padding: 4px 0;
+}
+.home-older-btn {
+  font-size: calc(12px * var(--fs, 1));
+  padding: 2px 10px;
+}
+.home-citations {
+  margin-top: 6px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: var(--bg-2, #fafafa);
+  border: 1px solid var(--border, #eee);
+}
+.home-citations-title {
+  font-size: calc(12px * var(--fs, 1));
+  font-weight: 600;
+  color: var(--text-2, #666);
+  margin-bottom: 4px;
+}
+.home-citation {
+  font-size: calc(12px * var(--fs, 1));
+  color: var(--text-2, #666);
+  line-height: 1.5;
+}
+.home-citation-index {
+  color: var(--primary, #2563eb);
+  margin-right: 4px;
+}
+.home-citation-page {
+  margin-left: 6px;
+  color: var(--text-3, #999);
+}
+.home-citation-quote {
+  color: var(--text-3, #999);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.home-chat-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 4px;
+}
+.home-msg-state {
+  font-size: calc(11px * var(--fs, 1));
+  color: var(--text-3, #999);
+}
+.home-msg-act {
+  border: 1px solid var(--border, #e5e7eb);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-2, #666);
+  font-size: calc(11px * var(--fs, 1));
+  padding: 1px 8px;
+  cursor: pointer;
+}
+.home-msg-act:hover {
+  border-color: var(--primary, #2563eb);
+  color: var(--primary, #2563eb);
+}
+.home-msg-act.active {
+  background: var(--primary, #2563eb);
+  border-color: var(--primary, #2563eb);
+  color: #fff;
+}
+.home-msg-error {
+  margin-top: 4px;
+  font-size: calc(12px * var(--fs, 1));
+  color: var(--danger, #e5484d);
+}
+.home-stop-row {
+  display: flex;
+  justify-content: center;
+  margin-top: 8px;
+}
+.home-stop-btn {
+  font-size: calc(12px * var(--fs, 1));
+  padding: 3px 14px;
+}
+</style>
