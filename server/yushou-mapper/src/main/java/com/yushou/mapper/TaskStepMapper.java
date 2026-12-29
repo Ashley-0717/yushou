@@ -123,4 +123,30 @@ public interface TaskStepMapper {
 
     @Select("SELECT COALESCE(MAX(seq), 0) FROM task_step WHERE task_id = #{taskId} AND tenant_id = #{tenantId}")
     int maxSeq(@Param("taskId") long taskId, @Param("tenantId") long tenantId);
+
+    /** 步骤进入等待确认：记录状态与关联确认单 */
+    @Update("""
+            UPDATE task_step
+               SET status = 'WAITING_CONFIRM',
+                   confirmation_id = #{confirmationId},
+                   updated_at = now()
+             WHERE id = #{id} AND tenant_id = #{tenantId} AND status = 'RUNNING'
+            """)
+    int markWaitingConfirm(@Param("id") long id, @Param("tenantId") long tenantId,
+                           @Param("confirmationId") long confirmationId);
+
+    /** 任务被暂停/取消/接管时，把仍在执行的步骤标记为跳过并记录原因 */
+    @Update("""
+            UPDATE task_step
+               SET status = 'SKIPPED',
+                   output_summary = #{outputSummary},
+                   error_code = '',
+                   error_message = #{errorMessage},
+                   finished_at = now(),
+                   elapsed_ms = GREATEST(0, CAST(EXTRACT(EPOCH FROM (now() - COALESCE(started_at, created_at))) * 1000 AS BIGINT)),
+                   updated_at = now()
+             WHERE task_id = #{taskId} AND tenant_id = #{tenantId} AND status = 'RUNNING'
+            """)
+    int skipRunningSteps(@Param("taskId") long taskId, @Param("tenantId") long tenantId,
+                         @Param("outputSummary") String outputSummary, @Param("errorMessage") String errorMessage);
 }

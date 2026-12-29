@@ -209,6 +209,7 @@ public class DashboardServiceImpl implements DashboardService {
         List<Task> tasks = taskMapper.selectList(new LambdaQueryWrapper<Task>()
                 .eq(Task::getTenantId, tenantId)
                 .eq(Task::getUserId, userId)
+                .isNull(Task::getConversationId)
                 .orderByDesc(Task::getUpdatedAt)
                 .orderByDesc(Task::getId)
                 .last("LIMIT 5"));
