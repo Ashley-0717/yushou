@@ -1,5 +1,6 @@
--- V19（B1 真实 embedding）：模型标识真值化 + 重建任务携带目标模型
--- 编号说明：原稿为 V18，合并 origin/dev 时 V18 已被 content_safety_rule 占用，重编号为 V19。
+-- V20（B1 真实 embedding）：模型标识真值化 + 重建任务携带目标模型
+-- 编号说明：原稿为 V18；合并 origin/dev 时 V18 已被 content_safety_rule 占用，重编号为 V19；
+--           随后 dev 统一对话入口占用 V19（conversation_channel），再重编号为 V20。
 -- 口径：knowledge_base.embedding_model 定义为「当前活跃索引的模型」（真值）——
 --       检索按它嵌入查询、索引按它嵌入切片，任何时刻查询向量与切片向量同模型。
 --       模型迁移经 7.9 重建索引携带目标模型完成：worker 用目标模型写新版本切片，
