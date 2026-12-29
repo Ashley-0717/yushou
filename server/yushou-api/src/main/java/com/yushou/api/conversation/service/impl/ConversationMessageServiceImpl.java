@@ -2,6 +2,7 @@ package com.yushou.api.conversation.service.impl;
 
 import com.yushou.api.conversation.service.ChatAccessService;
 import com.yushou.api.conversation.service.ConversationMessageService;
+import com.yushou.api.conversation.support.KnowledgeQaGenerator;
 
 import com.yushou.common.api.TraceContext;
 
@@ -54,7 +55,8 @@ import java.util.Set;
 
 /**
  * 第九章 9.5 发送消息：校验附件与知识库范围 → 同一事务内写入用户消息与 GENERATING 助手消息（共享 taskId）
- * → 事务提交后异步生成回答（本地抽取式：知识问答走 KbSearchService 检索并带引用；其他场景给出场景提示）
+ * → 事务提交后异步生成回答（知识问答走 KbSearchService 检索 + KnowledgeQaGenerator LLM 生成，
+ * 无密钥/模型失败降级本地抽取式；其他场景给出场景提示）
  * → 生成过程写 message.delta / message.completed 事件并增量更新消息内容。
  */
 @Service
@@ -67,11 +69,10 @@ public class ConversationMessageServiceImpl implements ConversationMessageServic
     /** 追问检索时回看的上一轮用户消息条数 */
     private static final int PREVIOUS_USER_QUERY_LIMIT = 1;
     private static final int DELTA_CHARS = 40;
-    private static final int QUOTE_CHARS = 200;
     private static final int MAX_CITATIONS = 5;
     private static final int SEARCH_TOP_K_PER_KB = 5;
     private static final int MAX_KBS = 50;
-    private static final String MODEL_NAME = "local-extractive-1.0";
+    private static final String MODEL_NAME = KnowledgeQaGenerator.LOCAL_MODEL;
     private static final Set<String> ALLOWED_EXT = Set.of(
             "doc", "docx", "pdf", "ppt", "pptx", "xls", "xlsx", "txt", "md",
             "png", "jpg", "jpeg", "webp", "m4a", "mp3", "wav");
@@ -87,6 +88,7 @@ public class ConversationMessageServiceImpl implements ConversationMessageServic
     private final ObjectMapper objectMapper;
     private final ThreadPoolTaskExecutor taskExecutor;
     private final ConversationAnswerEventPublisher answerEventPublisher;
+    private final KnowledgeQaGenerator qaGenerator;
 
     public ConversationMessageServiceImpl(ChatAccessService chatAccess,
                                       ConversationMapper conversationMapper,
@@ -98,7 +100,8 @@ public class ConversationMessageServiceImpl implements ConversationMessageServic
                                       TaskMapper taskMapper,
                                       ObjectMapper objectMapper,
                                       @Qualifier(AsyncConfig.TASK_EXECUTOR) ThreadPoolTaskExecutor taskExecutor,
-                                      ConversationAnswerEventPublisher answerEventPublisher) {
+                                      ConversationAnswerEventPublisher answerEventPublisher,
+                                      KnowledgeQaGenerator qaGenerator) {
         this.chatAccess = chatAccess;
         this.conversationMapper = conversationMapper;
         this.messageMapper = messageMapper;
@@ -110,6 +113,7 @@ public class ConversationMessageServiceImpl implements ConversationMessageServic
         this.objectMapper = objectMapper;
         this.taskExecutor = taskExecutor;
         this.answerEventPublisher = answerEventPublisher;
+        this.qaGenerator = qaGenerator;
     }
 
     @Override
@@ -310,7 +314,7 @@ public class ConversationMessageServiceImpl implements ConversationMessageServic
             long elapsed = elapsedMs(startNanos);
             String citationsJson = toJson(answer.citations());
             messageMapper.completeMessage(ctx.assistantMessageId(), tenantId, full, citationsJson,
-                    "STOP", elapsed, MODEL_NAME);
+                    "STOP", elapsed, answer.modelName());
 
             Map<String, Object> completedData = new LinkedHashMap<>();
             completedData.put("taskId", String.valueOf(taskId));
@@ -318,6 +322,8 @@ public class ConversationMessageServiceImpl implements ConversationMessageServic
             completedData.put("content", full);
             completedData.put("finishReason", "STOP");
             completedData.put("citations", answer.citations());
+            completedData.put("modelName", answer.modelName());
+            completedData.put("answerMode", answer.answerMode());
             taskExecution.appendEvent(tenantId, taskId, "message.completed", completedData);
 
             taskExecution.completeStep(tenantId, taskId, stepId, stepCode, agentCode,
@@ -327,6 +333,8 @@ public class ConversationMessageServiceImpl implements ConversationMessageServic
             outputRefs.put("userMessageId", String.valueOf(ctx.userMessageId()));
             outputRefs.put("assistantMessageId", String.valueOf(ctx.assistantMessageId()));
             outputRefs.put("scene", ctx.scene());
+            outputRefs.put("answerMode", answer.answerMode());
+            outputRefs.put("modelName", answer.modelName());
             taskExecution.completeTask(taskId, tenantId, truncate(full, 500), outputRefs);
             publishFinished(ctx, "COMPLETED", full, answer.citations(), "STOP", "");
         } catch (Exception e) {
@@ -402,7 +410,7 @@ public class ConversationMessageServiceImpl implements ConversationMessageServic
                     + "当前对话已记录你的需求描述。";
             default -> text = "已收到你的消息，但暂未匹配到可处理的场景。请补充更具体的描述，或从对应功能入口发起操作。";
         }
-        return new Answer(text, List.of());
+        return new Answer(text, List.of(), MODEL_NAME, "LOCAL");
     }
 
     private Answer buildDocumentSceneAnswer(AnswerContext ctx) {
@@ -426,7 +434,7 @@ public class ConversationMessageServiceImpl implements ConversationMessageServic
                 sb.append("\n需求描述：").append(truncate(ctx.content(), 300));
             }
         }
-        return new Answer(sb.toString(), List.of());
+        return new Answer(sb.toString(), List.of(), MODEL_NAME, "LOCAL");
     }
 
     private Answer buildKnowledgeAnswer(AnswerContext ctx) {
@@ -434,7 +442,7 @@ public class ConversationMessageServiceImpl implements ConversationMessageServic
         if (query.isEmpty()) {
             String text = "已收到你上传的 " + ctx.attachments().size()
                     + " 个附件。请在消息中补充具体问题，我会基于可访问的知识库内容作答。";
-            return new Answer(text, List.of());
+            return new Answer(text, List.of(), MODEL_NAME, "LOCAL");
         }
         List<KnowledgeBase> kbs = resolveSearchKbs(ctx);
         String previous = ctx.previousUserContent() == null ? "" : ctx.previousUserContent().trim();
@@ -454,37 +462,14 @@ public class ConversationMessageServiceImpl implements ConversationMessageServic
                     + "1. 补充更具体的关键词或换一种问法；\n"
                     + "2. 确认相关文档已上传到知识库并完成解析入索引；\n"
                     + "3. 如需调整检索范围，可在提问时指定 knowledgeBaseIds 或联系知识库管理员确认访问权限。";
-            return new Answer(text, List.of());
+            return new Answer(text, List.of(), MODEL_NAME, "LOCAL");
         }
 
-        List<Map<String, Object>> citations = new ArrayList<>();
-        StringBuilder sb = new StringBuilder(usedContext
-                ? "结合上文「" + truncate(previous, 30) + "」理解你的追问，整理如下：\n"
-                : "根据知识库检索结果，整理如下：\n");
-        int index = 1;
-        for (SearchChunk chunk : ranked) {
-            String quote = truncate(normalizeSpace(chunk.content()), QUOTE_CHARS);
-            Map<String, Object> citation = new LinkedHashMap<>();
-            citation.put("index", index);
-            citation.put("documentId", nullToEmpty(chunk.documentId()));
-            citation.put("documentName", nullToEmpty(chunk.documentName()));
-            citation.put("chunkId", nullToEmpty(chunk.chunkId()));
-            citation.put("pageNo", chunk.pageNo());
-            citation.put("sectionPath", nullToEmpty(chunk.sectionPath()));
-            citation.put("quote", quote);
-            citation.put("effectiveDate", nullToEmpty(chunk.effectiveDate()));
-            citations.add(citation);
-
-            String section = normalizeSpace(chunk.sectionPath());
-            sb.append(index).append(". ").append(quote)
-                    .append("（来源：《").append(nullToEmpty(chunk.documentName())).append("》第 ")
-                    .append(chunk.pageNo()).append(" 页")
-                    .append(section.isEmpty() ? "" : " " + section)
-                    .append(" [").append(index).append("]）\n");
-            index++;
-        }
-        sb.append("\n以上内容均来自你可访问的知识库文档，请以原文为准。");
-        return new Answer(sb.toString(), citations);
+        // A3：生成段委托 KnowledgeQaGenerator（LLM 生成 + 引用校验 + 拒答边界；失败降级抽取式 LOCAL）。
+        // 追问经上下文合并检索命中时（usedContext），把上一轮用户问题一并交给生成器，便于理解指代。
+        String question = usedContext ? "（上文问题：" + previous + "）" + query : query;
+        KnowledgeQaGenerator.QaResult generated = qaGenerator.generate(question, ranked);
+        return new Answer(generated.content(), generated.citations(), generated.modelName(), generated.answerMode());
     }
 
     /** 按给定检索词在可访问知识库内召回、合并、过滤排序（单个库检索失败跳过，不影响其他库） */
@@ -672,13 +657,6 @@ public class ConversationMessageServiceImpl implements ConversationMessageServic
         return Math.max(0L, (System.nanoTime() - startNanos) / 1_000_000L);
     }
 
-    private static String normalizeSpace(String text) {
-        if (text == null) {
-            return "";
-        }
-        return text.replaceAll("\\s+", " ").trim();
-    }
-
     private static String truncate(String value, int max) {
         if (value == null) {
             return "";
@@ -691,7 +669,7 @@ public class ConversationMessageServiceImpl implements ConversationMessageServic
         return value == null ? "" : value;
     }
 
-    private record Answer(String content, List<Map<String, Object>> citations) {
+    private record Answer(String content, List<Map<String, Object>> citations, String modelName, String answerMode) {
     }
 
     private record AnswerContext(long taskId, long tenantId, long userId, long conversationId,
