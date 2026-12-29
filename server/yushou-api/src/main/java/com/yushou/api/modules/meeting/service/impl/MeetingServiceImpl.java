@@ -1463,32 +1463,6 @@ public class MeetingServiceImpl implements MeetingService {
         }
     }
 
-    private static List<String> normalizeIdList(List<String> values, String field) {
-        LinkedHashSet<String> result = new LinkedHashSet<>();
-        if (values != null) {
-            for (String raw : values) {
-                if (!StringUtils.hasText(raw)) {
-                    throw BizException.of(ErrorCode.PARAM_INVALID, field + " must not contain blank items");
-                }
-                result.add(String.valueOf(parseId(raw, field)));
-            }
-        }
-        return new ArrayList<>(result);
-    }
-
-    private static List<String> normalizeStringList(List<String> values, String field) {
-        LinkedHashSet<String> result = new LinkedHashSet<>();
-        if (values != null) {
-            for (String raw : values) {
-                if (!StringUtils.hasText(raw)) {
-                    throw BizException.of(ErrorCode.PARAM_INVALID, field + " must not contain blank items");
-                }
-                result.add(raw.trim());
-            }
-        }
-        return new ArrayList<>(result);
-    }
-
     private static OffsetDateTime toUtc(LocalDateTime value) {
         return value == null ? null : value.atOffset(ZoneOffset.UTC);
     }
