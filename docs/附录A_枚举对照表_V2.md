@@ -1,11 +1,11 @@
-# 附录 A 枚举对照表（57 枚举 · V2 基线，对齐 Flyway V1~V15 / 接口设计文档 V1.5）
+# 附录 A 枚举对照表（57 枚举 · V2 基线，对齐 Flyway V1~V17 / 接口设计文档 V1.5）
 
-> 依据：`server/yushou-api/src/main/resources/db/migration/V1__init_schema.sql` 及 `V4~V15` 增量脚本（与线上库一致）
+> 依据：`server/yushou-api/src/main/resources/db/migration/V1__init_schema.sql` 及 `V4~V17` 增量脚本（与线上库一致）
 > 对应实体包：`com.yushou.model.enums`（每枚举一个独立类）
-> 上一版：`附录A_枚举对照表.md`（新 V1 基线，2026-12-24）；本版生成时间：2026-12-28
+> 上一版：`附录A_枚举对照表.md`（新 V1 基线，2026-12-24）；本版生成时间：2026-12-28（2026-12-29 补充 V16/V17 新表）
 > 语义准绳：`docs/08_御助手接口设计文档_V1.5.md` 附录 A 与 1.5 节数据库变更
 
-共 **57 个枚举类**（与 V1 基线一致，未新增枚举类），命名规则为「表名驼峰 + 列名驼峰」；取值与库内 CHECK 约束一一对应。V2 相对 V1 的**枚举取值变更 2 处**、**库级新增枚举列 3 处**（尚无独立枚举类）、**新增表 2 张**、**新增数值列 1 个**，详见文末「V2 变更清单」。
+共 **57 个枚举类**（与 V1 基线一致，未新增枚举类），命名规则为「表名驼峰 + 列名驼峰」；取值与库内 CHECK 约束一一对应。V2 相对 V1 的**枚举取值变更 2 处**、**库级新增枚举列 3 处**（尚无独立枚举类）、**新增表 2 张**、**新增数值列 1 个**，详见文末「V2 变更清单」。2026-12-29 补充：V16/V17 新增 `document_summary` 表（摘要正文/JSONB 引用/生成位），无枚举列、无 CHECK，枚举类数量不变。
 
 ## 枚举总表
 
@@ -92,6 +92,7 @@
 | `schedule.description` / `schedule_draft.description` | V4 | VARCHAR(1000) NOT NULL DEFAULT ''，非枚举 |
 | `meeting_minute.progress` | V12 | SMALLINT NOT NULL DEFAULT 0，CHECK 0~100，非枚举；见 10.7/10.8 |
 | `schedule.reminder_minutes` 存量回填 `[20]` | V8 | JSONB 数组，非枚举；新建日程默认提前 10 分钟 |
+| `document_summary` 新表 | V16 / V17 | `id, tenant_id, document_id, summary, citations JSONB, focus, template_id, task_id, created_by, created_at, updated_at`，V17 增加 `generating_task_id`/`generating_started_at`；唯一索引 `(tenant_id, document_id)`；无枚举列、无 CHECK（`citations` 为 JSONB 引用列表）；摘要原文落库、读取按查看者密级脱敏；见 8.2/8.6/8.6.1 |
 | `schedule.attendees[].status` | V6 语义 | INVITED / ACCEPTED / DECLINED（JSONB 内状态，库无独立 CHECK 约束）；见 11.14 `inviteStatus` |
 
 ## V2 变更清单（对照 V1 基线）
@@ -106,12 +107,14 @@
 | `V9`~`V11` | 角色权限码口径与废弃权限清理（`permission`/`role` 数据），**不改枚举类** | 1.5、2.8、15.x |
 | `V12__meeting_minute_progress.sql` | `meeting_minute.progress` CHECK 0~100，非枚举 | 1.5、10.7/10.8 |
 | `V13`/`V14`/`V15` | 恢复/补齐角色授权与授予矩阵（数据脚本），**不改枚举类** | 1.5、2.8、12.x |
+| `V16__document_summary.sql` | 新表 `document_summary`（无枚举列/CHECK，非枚举） | 1.5、8.6/8.6.1 |
+| `V17__document_summary_generating.sql` | `document_summary` 增加 `generating_task_id`、`generating_started_at`（非枚举） | 1.5、8.6/8.6.1 |
 
 ---
 
 ## 说明
 
-1. **枚举类仍是 57 个**：V2 未新增独立枚举类。已知差异：`FileObjectBizType.java` 当前仍为 5 值（缺 `AVATAR`），而库 CHECK 已为 6 值；`ConfirmationConfirmationType.java` 已含 `CALENDAR_INVITE`。若后续需要以枚举类约束上传 `bizType=AVATAR`，应补 `AVATAR` 到 `FileObjectBizType` 并同步本表（不需要新迁移脚本）。
+1. **枚举类仍是 57 个**：V2 未新增独立枚举类（V16/V17 的 `document_summary` 也无枚举列）。已知差异：`FileObjectBizType.java` 当前仍为 5 值（缺 `AVATAR`），而库 CHECK 已为 6 值；`ConfirmationConfirmationType.java` 已含 `CALENDAR_INVITE`。若后续需要以枚举类约束上传 `bizType=AVATAR`，应补 `AVATAR` 到 `FileObjectBizType` 并同步本表（不需要新迁移脚本）。
 2. **取值以脚本为准**：任何枚举值变更，须新建 `V<N>__...` 迁移脚本修改 CHECK 约束，并同步更新对应枚举类与本表；已执行脚本禁止修改。
 3. **注意敏感字段**：`ToolRegistryRiskLevel`（READ / WRITE_SENSITIVE）用于工具注册表的风险等级，与 `ConfirmationRiskLevel`（LOW / MEDIUM / HIGH）是两个不同的枚举，勿混用。
 4. **接口层与库层命名差异**：接口文档用业务名（如 `FileBizType`、`confirmationType`、`ScheduleInviteStatus`、`CalendarView`、`MeetingRoomStatus`），库层枚举类用「表名驼峰 + 列名驼峰」，本表以库层为准；主文档 V1.5 附录 A 为接口语义准绳。
