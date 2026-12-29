@@ -39,6 +39,26 @@ spring:
 server:
   port: ${SERVER_PORT:8080}
 
+# F1 监控告警：仅暴露 health / prometheus 两个端点；api 端口只在 Docker 内网（A 机未映射到宿主机），
+# nginx 仅反代 /api/ 且对 /actuator/ 直接 404，公网不可达。Prometheus 通过 compose 内网 api:8080 抓取。
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus
+  endpoint:
+    health:
+      show-details: never
+      probes:
+        enabled: true
+  metrics:
+    tags:
+      application: ${spring.application.name:yushou-api}
+  prometheus:
+    metrics:
+      export:
+        enabled: true
+
 mybatis-plus:
   configuration:
     map-underscore-to-camel-case: true
@@ -145,6 +165,17 @@ yushou:
       # 7.9 重建索引异步任务：接口创建 PENDING 任务后由 worker 轮询认领执行；测试/无库环境可设 false 关闭
       enabled: ${KB_REINDEX_ENABLED:true}
       poll-interval-ms: ${KB_REINDEX_POLL_INTERVAL_MS:1000}
+  content-safety:
+    # B5 内容安全统一守卫开关：默认 false（关闭）；灰度验收时设 CONTENT_SAFETY_ENABLED=true 打开
+    enabled: ${CONTENT_SAFETY_ENABLED:false}
+    # 内置 Prompt 注入检测（仅输入侧；中英文窄口径模式）
+    prompt-injection-enabled: ${CONTENT_SAFETY_PROMPT_INJECTION_ENABLED:true}
+    # 额外敏感词（逗号分隔；与表 content_safety_rule 启用规则合并；默认动作 BLOCK）
+    sensitive-words: ${CONTENT_SAFETY_SENSITIVE_WORDS:}
+    # 敏感词表刷新间隔（毫秒）
+    rule-refresh-interval-ms: ${CONTENT_SAFETY_RULE_REFRESH_INTERVAL_MS:60000}
+    # 输出脱敏替换字符（单字符）
+    mask-char: "*"
   qwen:
     api-key: ${QWEN_API_KEY:}
     base-url: ${QWEN_BASE_URL:https://dashscope.aliyuncs.com/compatible-mode/v1}

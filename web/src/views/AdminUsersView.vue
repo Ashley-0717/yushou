@@ -13,7 +13,7 @@ import AdminRolesPanel from './console/AdminRolesPanel.vue'
 
 const props = withDefaults(defineProps<{ scope?: 'admin' | 'tenant' }>(), { scope: 'admin' })
 
-interface Dept { deptId: string; name: string }
+interface Dept { deptId: string; name: string; parentId?: string | null; sort?: number; memberCount?: number }
 interface Role { roleId?: string; code: string; name: string }
 interface AdminUser {
   userId: string
@@ -41,13 +41,19 @@ interface RoleDialogState {
   roleIds: string[]
   saving: boolean
 }
+interface DeptDialogState {
+  mode: 'create' | 'rename'
+  deptId?: string
+  name: string
+  saving: boolean
+}
 interface RoleUpdateResult {
   userId: string
   roleCodes: string[]
   sessionVersion: number
 }
 
-type Tab = 'requests' | 'manual' | 'directory' | 'roles'
+type Tab = 'requests' | 'manual' | 'directory' | 'departments' | 'roles'
 
 const route = useRoute()
 const { t } = useI18n()
@@ -71,6 +77,8 @@ const viewerIsDeptManagerOnly = computed(
     !viewerRoles.value.includes('EXECUTIVE') &&
     !viewerRoles.value.includes('PLATFORM_ADMIN'),
 )
+/** 部门最小维护（新建/改名）：需要 admin:user:write，且部门主管仅能管理本部门成员，不允许维护部门 */
+const canManageDepts = computed(() => canWrite.value && !viewerIsDeptManagerOnly.value)
 /** 当前登录人可授予的角色编码集合；null 表示平台管理员（可授予全部角色） */
 const grantableRoleCodes = computed<Set<string> | null>(() => {
   if (viewerIsPlatformAdmin.value) return null
@@ -94,6 +102,7 @@ const tabs = computed<Array<{ key: Tab; label: string }>>(() => {
   }
   if (canWrite.value && !viewerIsDeptManagerOnly.value) list.push({ key: 'manual', label: t('admin.tabManual') })
   if (canRead.value || canWrite.value) list.push({ key: 'directory', label: t('admin.tabDirectory') })
+  if (canManageDepts.value) list.push({ key: 'departments', label: t('admin.tabDepartments') })
   if (canRoleManage.value) list.push({ key: 'roles', label: t('admin.tabRoles') })
   return list
 })
@@ -110,6 +119,7 @@ function switchTab(key: Tab) {
   activeTab.value = key
   if (key === 'requests') void loadRequests()
   if (key === 'directory') void loadUsers()
+  if (key === 'departments') void loadDepartments()
 }
 
 const form = ref({
@@ -128,6 +138,7 @@ const submitting = ref(false)
 const approving = ref('')
 const lastResult = ref<AdminUser | null>(null)
 const roleDialog = ref<RoleDialogState | null>(null)
+const deptDialog = ref<DeptDialogState | null>(null)
 
 function roleIdOf(role: Role): string {
   return role.roleId || ''
@@ -181,6 +192,55 @@ async function loadUsers() {
     users.value = page?.list || []
   } catch {
     /* 拦截器已提示 */
+  }
+}
+
+async function loadDepartments() {
+  try {
+    departments.value = (await api.get('/admin/departments')) || []
+  } catch {
+    /* 拦截器已提示 */
+  }
+}
+
+function openCreateDept() {
+  if (!canManageDepts.value) return
+  deptDialog.value = { mode: 'create', name: '', saving: false }
+}
+
+function openRenameDept(d: Dept) {
+  if (!canManageDepts.value) return
+  deptDialog.value = { mode: 'rename', deptId: d.deptId, name: d.name, saving: false }
+}
+
+/** 15.2 部门最小维护：POST /api/admin/departments、PUT /api/admin/departments/{deptId} */
+async function submitDept() {
+  const dlg = deptDialog.value
+  if (!dlg || dlg.saving) return
+  const name = dlg.name.trim()
+  if (!name) {
+    toast(t('admin.deptNameRequired'))
+    return
+  }
+  if (name.length > 64) {
+    toast(t('admin.deptNameTooLong'))
+    return
+  }
+  dlg.saving = true
+  try {
+    if (dlg.mode === 'create') {
+      await api.post('/admin/departments', { name }, true)
+      toast(t('admin.deptCreated', { name }))
+    } else {
+      await api.put(`/admin/departments/${encodeURIComponent(dlg.deptId || '')}`, { name }, true)
+      toast(t('admin.deptRenamed', { name }))
+    }
+    deptDialog.value = null
+    await Promise.all([loadDepartments(), loadUsers()])
+  } catch {
+    /* 拦截器已提示 */
+  } finally {
+    dlg.saving = false
   }
 }
 
@@ -530,6 +590,38 @@ onMounted(() => {
         <div v-else class="adm-empty">{{ t('admin.emptyUsers') }}</div>
       </div>
 
+      <!-- 部门管理（最小维护：新建 / 改名；不提供删除与层级树） -->
+      <div v-else-if="viewTab === 'departments'">
+        <div class="adm-toolbar">
+          <button type="button" class="btn btn-primary btn-sm" @click="openCreateDept">{{ t('admin.deptNewBtn') }}</button>
+          <div class="adm-toolbar-spacer"></div>
+          <button type="button" class="btn btn-ghost btn-sm" @click="loadDepartments">{{ t('admin.refresh') }}</button>
+        </div>
+        <div v-if="departments.length" class="adm-table-wrap">
+          <table style="width: 100%; border-collapse: collapse">
+            <thead>
+              <tr style="text-align: left; color: var(--text-3); border-bottom: 1px solid var(--border)">
+                <th>{{ t('admin.thDeptName') }}</th>
+                <th>{{ t('admin.thMemberCount') }}</th>
+                <th>{{ t('admin.thActions') }}</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="d in departments" :key="d.deptId" style="border-bottom: 1px solid var(--line-muted)">
+                <td>{{ d.name }}</td>
+                <td>{{ d.memberCount ?? '—' }}</td>
+                <td class="cell-nowrap">
+                  <button type="button" class="btn btn-ghost btn-sm" @click="openRenameDept(d)">
+                    {{ t('admin.deptRenameBtn') }}
+                  </button>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <div v-else class="adm-empty">{{ t('admin.emptyDepartments') }}</div>
+      </div>
+
       <!-- 角色管理（仅平台管理后台 + admin:role:manage） -->
       <AdminRolesPanel v-else-if="viewTab === 'roles'" />
     </div>
@@ -565,6 +657,37 @@ onMounted(() => {
           <button type="button" class="btn btn-ghost" :disabled="roleDialog.saving" @click="roleDialog = null">{{ t('common.cancel') }}</button>
           <button type="button" class="btn btn-primary" :disabled="roleDialog.saving" @click="submitRoles">
             {{ roleDialog.saving ? t('common.saving') : t('admin.saveRoles') }}
+          </button>
+        </div>
+      </div>
+    </div>
+    <!-- 新建/重命名部门弹窗：POST /api/admin/departments、PUT /api/admin/departments/{deptId} -->
+    <div v-if="deptDialog" class="modal-mask" @click.self="deptDialog = null">
+      <div class="modal-card" role="dialog" aria-modal="true">
+        <div class="modal-head">
+          <div class="modal-title">
+            {{ deptDialog.mode === 'create' ? t('admin.deptNewTitle') : t('admin.deptRenameTitle') }}
+          </div>
+          <button type="button" class="modal-close" :aria-label="t('common.close')" @click="deptDialog = null">×</button>
+        </div>
+        <div class="modal-body">
+          <div class="form-item">
+            <label>{{ t('admin.thDeptName') }} *</label>
+            <input
+              v-model="deptDialog.name"
+              maxlength="64"
+              :placeholder="t('admin.deptNamePh')"
+              @keyup.enter="submitDept"
+            />
+          </div>
+          <div class="adm-hint" style="margin-top: 8px">{{ t('admin.deptDialogHint') }}</div>
+        </div>
+        <div class="modal-foot">
+          <button type="button" class="btn btn-ghost" :disabled="deptDialog.saving" @click="deptDialog = null">
+            {{ t('common.cancel') }}
+          </button>
+          <button type="button" class="btn btn-primary" :disabled="deptDialog.saving" @click="submitDept">
+            {{ deptDialog.saving ? t('common.saving') : t('admin.deptSave') }}
           </button>
         </div>
       </div>

@@ -178,6 +178,10 @@ class AdminEndpointContractTest {
                 .andExpect(status().isOk()).andExpect(jsonPath("$.errorCode").value("00000"));
         users.perform(get("/api/admin/departments"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data").isArray());
+        users.perform(post("/api/admin/departments").contentType(MediaType.APPLICATION_JSON).content(json()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.errorCode").value("00000"));
+        users.perform(put("/api/admin/departments/1").contentType(MediaType.APPLICATION_JSON).content(json()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.errorCode").value("00000"));
         users.perform(get("/api/admin/users"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data.list").isArray());
         users.perform(put("/api/admin/users/1/status").contentType(MediaType.APPLICATION_JSON).content(json()))

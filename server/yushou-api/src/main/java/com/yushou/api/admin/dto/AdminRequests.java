@@ -71,6 +71,20 @@ public final class AdminRequests {
         private Integer version;
     }
 
+    /** 15.2 新建部门（最小维护：名称必填，parentId 选填，缺省为根部门）。 */
+    @Data
+    public static class DepartmentCreateRequest {
+        private String name;
+        private String parentId;
+        private Integer sort;
+    }
+
+    /** 15.2 部门改名（最小维护，不支持删除与层级调整）。 */
+    @Data
+    public static class DepartmentUpdateRequest {
+        private String name;
+    }
+
     /** 15.3 新建/修改角色（PUT 时 code 忽略、version 必填）。 */
     @Data
     public static class RoleUpsertRequest {
