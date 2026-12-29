@@ -16,6 +16,8 @@ import org.springframework.transaction.support.TransactionOperations;
 import java.util.List;
 
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
@@ -70,6 +72,7 @@ class KbReindexJobWorkerTest {
         kb.setId(KB_ID);
         kb.setTenantId(TENANT_ID);
         kb.setIndexVersion(0);
+        kb.setEmbeddingModel("local-hash-1.0");
 
         doc = new Document();
         doc.setId(DOC_ID);
@@ -87,10 +90,11 @@ class KbReindexJobWorkerTest {
         worker.runOne(job);
 
         verify(chunkMapper).deleteByKbVersion(TENANT_ID, KB_ID, 1);
-        verify(indexService).insertChunks(kb, doc, 1);
+        verify(indexService).insertChunks(kb, doc, 1, "local-hash-1.0");
         verify(chunkMapper).deleteByKbExceptVersion(TENANT_ID, KB_ID, 1);
         verify(linkMapper).refreshIndexedCounts(TENANT_ID, KB_ID, 1);
         verify(kbMapper).updateCounters(KB_ID, TENANT_ID, 1, 3);
+        verify(kbMapper).updateEmbeddingModel(KB_ID, TENANT_ID, "local-hash-1.0");
         verify(kbMapper).updateIndexState(eq(KB_ID), eq(TENANT_ID), eq("READY"), eq(1), any(), eq(""));
         verify(reindexJobMapper).finish(eq(JOB_ID), eq("SUCCEEDED"), eq(1), eq(""), any());
     }
@@ -102,7 +106,7 @@ class KbReindexJobWorkerTest {
         when(linkMapper.selectDocumentIds(TENANT_ID, KB_ID)).thenReturn(List.of(DOC_ID));
         when(documentMapper.selectActive(DOC_ID, TENANT_ID)).thenReturn(doc);
         doThrow(new RuntimeException("embedding failed"))
-                .when(indexService).insertChunks(kb, doc, 1);
+                .when(indexService).insertChunks(kb, doc, 1, "local-hash-1.0");
 
         worker.runOne(job);
 
@@ -111,6 +115,45 @@ class KbReindexJobWorkerTest {
         verify(kbMapper).updateIndexState(eq(KB_ID), eq(TENANT_ID), eq("READY"), eq(0),
                 isNull(), eq("embedding failed"));
         verify(kbMapper, never()).updateCounters(eq(KB_ID), eq(TENANT_ID), eq(0), eq(0));
+        verify(kbMapper, never()).updateEmbeddingModel(anyLong(), anyLong(), anyString());
+    }
+
+    @Test
+    void workerSuccessSwitchesModel() {
+        job.setTargetEmbeddingModel("text-embedding-v4");
+        when(reindexJobMapper.claim(eq(JOB_ID), any())).thenReturn(1);
+        when(kbMapper.selectActive(KB_ID, TENANT_ID)).thenReturn(kb);
+        when(linkMapper.selectDocumentIds(TENANT_ID, KB_ID)).thenReturn(List.of(DOC_ID));
+        when(documentMapper.selectActive(DOC_ID, TENANT_ID)).thenReturn(doc);
+        when(linkMapper.countActiveDocuments(TENANT_ID, KB_ID)).thenReturn(1L);
+        when(chunkMapper.countByKb(TENANT_ID, KB_ID, 1)).thenReturn(3L);
+
+        worker.runOne(job);
+
+        // 目标模型写新版本切片，成功事务内模型标识与 index_version 一起原子切换
+        verify(indexService).insertChunks(kb, doc, 1, "text-embedding-v4");
+        verify(kbMapper).updateEmbeddingModel(KB_ID, TENANT_ID, "text-embedding-v4");
+        verify(kbMapper).updateIndexState(eq(KB_ID), eq(TENANT_ID), eq("READY"), eq(1), any(), eq(""));
+        verify(reindexJobMapper).finish(eq(JOB_ID), eq("SUCCEEDED"), eq(1), eq(""), any());
+    }
+
+    @Test
+    void workerFailureKeepsOldModel() {
+        job.setTargetEmbeddingModel("text-embedding-v4");
+        when(reindexJobMapper.claim(eq(JOB_ID), any())).thenReturn(1);
+        when(kbMapper.selectActive(KB_ID, TENANT_ID)).thenReturn(kb);
+        when(linkMapper.selectDocumentIds(TENANT_ID, KB_ID)).thenReturn(List.of(DOC_ID));
+        when(documentMapper.selectActive(DOC_ID, TENANT_ID)).thenReturn(doc);
+        doThrow(new RuntimeException("embedding failed"))
+                .when(indexService).insertChunks(kb, doc, 1, "text-embedding-v4");
+
+        worker.runOne(job);
+
+        // 失败不触碰模型标识：旧索引（哈希）继续服务，可重试
+        verify(kbMapper, never()).updateEmbeddingModel(anyLong(), anyLong(), anyString());
+        verify(kbMapper).updateIndexState(eq(KB_ID), eq(TENANT_ID), eq("READY"), eq(0),
+                isNull(), eq("embedding failed"));
+        verify(reindexJobMapper).finish(eq(JOB_ID), eq("FAILED"), eq(0), eq("embedding failed"), any());
     }
 
     @Test

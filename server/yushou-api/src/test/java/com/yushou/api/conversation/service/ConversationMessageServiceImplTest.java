@@ -1,0 +1,267 @@
+package com.yushou.api.conversation.service;
+
+import com.yushou.api.config.QwenProperties;
+import com.yushou.api.conversation.dto.SendMessageRequest;
+import com.yushou.api.conversation.event.ConversationAnswerEventPublisher;
+import com.yushou.api.conversation.service.impl.ConversationMessageServiceImpl;
+import com.yushou.api.conversation.support.KnowledgeQaGenerator;
+import com.yushou.api.framework.auth.UserPrincipal;
+import com.yushou.api.knowledge.dto.SearchChunk;
+import com.yushou.api.knowledge.service.KbSearchService;
+import com.yushou.api.llm.model.QwenChatResult;
+import com.yushou.api.llm.service.QwenService;
+import com.yushou.api.task.service.TaskExecutionService;
+import com.yushou.mapper.ConversationMapper;
+import com.yushou.mapper.ConversationMessageMapper;
+import com.yushou.mapper.FileObjectMapper;
+import com.yushou.mapper.KnowledgeBaseMapper;
+import com.yushou.mapper.TaskMapper;
+import com.yushou.model.entity.Conversation;
+import com.yushou.model.entity.KnowledgeBase;
+import com.yushou.model.entity.Task;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
+
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.atomic.AtomicReference;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+/**
+ * A3 Task 2：9.5 会话知识问答接入 LLM 生成段后的接线契约。
+ * 覆盖：QWEN/LOCAL 模型标识透传（completeMessage/completed 事件/outputRefs）、
+ * 未找到文案不变、取消保留片段、非知识场景文案不变。
+ */
+class ConversationMessageServiceImplTest {
+
+    private static final UserPrincipal ACTOR = new UserPrincipal("200", "100", "300", "林晓彤",
+            "a@example.com", Set.of("EMPLOYEE"), Set.of(), 0);
+    private static final long TENANT_ID = 100L;
+
+    private ChatAccessService chatAccess;
+    private ConversationMapper conversationMapper;
+    private ConversationMessageMapper messageMapper;
+    private FileObjectMapper fileObjectMapper;
+    private KnowledgeBaseMapper kbMapper;
+    private KbSearchService kbSearchService;
+    private TaskExecutionService taskExecution;
+    private TaskMapper taskMapper;
+    private ThreadPoolTaskExecutor taskExecutor;
+    private QwenService qwenService;
+    private QwenProperties qwenProperties;
+    private ConversationAnswerEventPublisher answerEventPublisher;
+    private ConversationMessageServiceImpl service;
+    private final AtomicReference<Runnable> submitted = new AtomicReference<>();
+
+    @BeforeEach
+    void setUp() {
+        chatAccess = mock(ChatAccessService.class);
+        conversationMapper = mock(ConversationMapper.class);
+        messageMapper = mock(ConversationMessageMapper.class);
+        fileObjectMapper = mock(FileObjectMapper.class);
+        kbMapper = mock(KnowledgeBaseMapper.class);
+        kbSearchService = mock(KbSearchService.class);
+        taskExecution = mock(TaskExecutionService.class);
+        taskMapper = mock(TaskMapper.class);
+        taskExecutor = mock(ThreadPoolTaskExecutor.class);
+        answerEventPublisher = mock(ConversationAnswerEventPublisher.class);
+        qwenService = mock(QwenService.class);
+        qwenProperties = new QwenProperties();
+        qwenProperties.setApiKey("test-key");
+        submitted.set(null);
+        doAnswer(inv -> {
+            submitted.set(inv.getArgument(0));
+            return null;
+        }).when(taskExecutor).execute(any(Runnable.class));
+
+        KnowledgeQaGenerator generator = new KnowledgeQaGenerator(qwenService, qwenProperties);
+        service = new ConversationMessageServiceImpl(chatAccess, conversationMapper, messageMapper,
+                fileObjectMapper, kbMapper, kbSearchService, taskExecution, taskMapper,
+                new ObjectMapper(), taskExecutor, answerEventPublisher, generator);
+
+        Conversation conversation = new Conversation();
+        conversation.setId(900L);
+        conversation.setTenantId(TENANT_ID);
+        conversation.setUserId(200L);
+        when(chatAccess.requireUser()).thenReturn(ACTOR);
+        when(chatAccess.requireOwned(TENANT_ID, 200L, "900")).thenReturn(conversation);
+        when(chatAccess.validateKbs(anyLong(), any(), any())).thenReturn(List.of());
+        when(chatAccess.normalizeScene(any(), eq(true))).thenReturn(null);
+
+        KnowledgeBase kb = new KnowledgeBase();
+        kb.setId(1L);
+        kb.setTenantId(TENANT_ID);
+        kb.setEnabled(true);
+        when(kbMapper.selectVisible(anyLong(), anyLong(), any(), any(), any(), any(), any(),
+                any(), any(), any(), anyInt(), anyLong())).thenReturn(List.of(kb));
+
+        Task running = new Task();
+        running.setStatus("RUNNING");
+        when(taskMapper.selectTaskById(anyLong(), eq(TENANT_ID))).thenReturn(running);
+        when(taskExecution.addStep(anyLong(), anyLong(), anyInt(), anyString(), anyString(),
+                anyString(), anyString())).thenReturn(101L);
+    }
+
+    private void stubSearchHit() {
+        SearchChunk chunk = new SearchChunk("c1", "d1", "差旅管理办法", 3, "第二章 住宿",
+                "住宿标准：每晚不超过 500 元，凭票报销。", "0.9", "2026-01-01", "L2", "2026-01-02");
+        when(kbSearchService.searchForUser(eq(ACTOR), any(KnowledgeBase.class), anyString(), eq(5)))
+                .thenReturn(List.of(chunk));
+    }
+
+    private void sendAndRun() {
+        service.send("900", new SendMessageRequest("住宿标准是多少", null, null, null));
+        assertThat(submitted.get()).isNotNull();
+        submitted.get().run();
+    }
+
+    private Map<String, Object> captureOutputRefs() {
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<Map<String, Object>> captor = ArgumentCaptor.forClass(Map.class);
+        verify(taskExecution).completeTask(anyLong(), eq(TENANT_ID), anyString(), captor.capture());
+        return captor.getValue();
+    }
+
+    private Map<String, Object> captureCompletedData() {
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<Map<String, Object>> captor = ArgumentCaptor.forClass(Map.class);
+        verify(taskExecution).appendEvent(eq(TENANT_ID), anyLong(), eq("message.completed"), captor.capture());
+        return captor.getValue();
+    }
+
+    private String captureCompletedContent() {
+        ArgumentCaptor<String> content = ArgumentCaptor.forClass(String.class);
+        verify(messageMapper).completeMessage(anyLong(), eq(TENANT_ID), content.capture(), anyString(),
+                eq("STOP"), anyLong(), anyString());
+        return content.getValue();
+    }
+
+    @Test
+    void qwenPathPropagatesModelAndMode() {
+        stubSearchHit();
+        when(qwenService.chat(any())).thenReturn(new QwenChatResult(
+                "住宿标准每晚不超过 500 元[1]。", "qwen-plus", "stop", QwenChatResult.TokenUsage.ZERO, 10L, false));
+
+        sendAndRun();
+
+        verify(messageMapper).completeMessage(anyLong(), eq(TENANT_ID), anyString(), anyString(),
+                eq("STOP"), anyLong(), eq("qwen-plus"));
+        // 正文即模型回答（含合法引用标记），不再追加「参考来源」文本块
+        assertThat(captureCompletedContent()).isEqualTo("住宿标准每晚不超过 500 元[1]。");
+        assertThat(captureOutputRefs()).containsEntry("answerMode", "QWEN").containsEntry("modelName", "qwen-plus");
+        assertThat(captureCompletedData()).containsEntry("answerMode", "QWEN").containsEntry("modelName", "qwen-plus");
+    }
+
+    @Test
+    void noKeyLocalPathKeepsExtractiveModel() {
+        stubSearchHit();
+        qwenProperties.setApiKey("");
+
+        sendAndRun();
+
+        verify(messageMapper).completeMessage(anyLong(), eq(TENANT_ID), anyString(), anyString(),
+                eq("STOP"), anyLong(), eq("local-extractive-1.0"));
+        assertThat(captureCompletedContent()).startsWith("根据知识库检索结果，整理如下：");
+        assertThat(captureOutputRefs()).containsEntry("answerMode", "LOCAL")
+                .containsEntry("modelName", "local-extractive-1.0");
+        verify(qwenService, never()).chat(any());
+    }
+
+    @Test
+    void emptyRankedKeepsNotFoundText() {
+        when(kbSearchService.searchForUser(eq(ACTOR), any(KnowledgeBase.class), anyString(), eq(5)))
+                .thenReturn(List.of());
+
+        sendAndRun();
+
+        assertThat(captureCompletedContent()).contains("未在可检索的知识库范围内找到");
+        verify(messageMapper).completeMessage(anyLong(), eq(TENANT_ID), anyString(), eq("[]"),
+                eq("STOP"), anyLong(), eq("local-extractive-1.0"));
+        assertThat(captureOutputRefs()).containsEntry("answerMode", "LOCAL");
+        verify(qwenService, never()).chat(any());
+    }
+
+    @Test
+    void cancelledBeforeGenerationMarksCancelled() {
+        stubSearchHit();
+        Task cancelled = new Task();
+        cancelled.setStatus("CANCELLED");
+        when(taskMapper.selectTaskById(anyLong(), eq(TENANT_ID))).thenReturn(cancelled);
+
+        sendAndRun();
+
+        verify(messageMapper).cancelMessage(anyLong(), eq(TENANT_ID), anyString(), anyString(), anyLong());
+        verify(messageMapper, never()).completeMessage(anyLong(), anyLong(), anyString(), anyString(),
+                anyString(), anyLong(), anyString());
+    }
+
+    @Test
+    void cancelledDuringModelCallMarksCancelledWithoutCompleting() {
+        stubSearchHit();
+        Task cancelled = new Task();
+        cancelled.setStatus("CANCELLED");
+        when(qwenService.chat(any())).thenAnswer(inv -> {
+            // 模拟模型调用耗时期间用户取消：调用返回后任务已变为 CANCELLED
+            when(taskMapper.selectTaskById(anyLong(), eq(TENANT_ID))).thenReturn(cancelled);
+            return new QwenChatResult("住宿标准每晚不超过 500 元[1]。", "qwen-plus", "stop",
+                    QwenChatResult.TokenUsage.ZERO, 10L, false);
+        });
+
+        sendAndRun();
+
+        // 生成后检查点：保留已输出片段为空、消息标记取消，不得 completeMessage / message.completed / completeTask
+        verify(messageMapper).cancelMessage(anyLong(), eq(TENANT_ID), eq(""), anyString(), anyLong());
+        verify(messageMapper, never()).completeMessage(anyLong(), anyLong(), anyString(), anyString(),
+                anyString(), anyLong(), anyString());
+        verify(taskExecution, never()).appendEvent(anyLong(), anyLong(), eq("message.completed"), any());
+        verify(taskExecution, never()).completeTask(anyLong(), anyLong(), anyString(), any());
+    }
+
+    @Test
+    void scheduleSceneCannedTextUnchanged() {
+        when(chatAccess.normalizeScene(any(), eq(true))).thenReturn("SCHEDULE_MANAGEMENT");
+
+        sendAndRun();
+
+        assertThat(captureCompletedContent()).isEqualTo("已识别为日程管理场景。日程/会议安排、提醒与冲突检查需要通过日程管理入口提交，"
+                + "系统会在后台创建对应任务并在需要确认时通过确认单完成。");
+        verify(messageMapper).completeMessage(anyLong(), eq(TENANT_ID), anyString(), eq("[]"),
+                eq("STOP"), anyLong(), eq("local-extractive-1.0"));
+        assertThat(captureOutputRefs()).containsEntry("answerMode", "LOCAL");
+        verify(qwenService, never()).chat(any());
+    }
+
+    @Test
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    void followUpQueryPassesPreviousQuestionToGenerator() {
+        when(messageMapper.selectRecentUserContents(eq(TENANT_ID), eq(900L), anyInt()))
+                .thenReturn(List.of("住宿标准是多少"));
+        stubSearchHit();
+        when(qwenService.chat(any())).thenReturn(new QwenChatResult(
+                "报销上限为每晚 500 元[1]。", "qwen-plus", "stop", QwenChatResult.TokenUsage.ZERO, 10L, false));
+
+        service.send("900", new SendMessageRequest("那它的报销上限呢", null, null, null));
+        assertThat(submitted.get()).isNotNull();
+        submitted.get().run();
+
+        ArgumentCaptor<List<Map<String, Object>>> captor = ArgumentCaptor.forClass((Class) List.class);
+        verify(qwenService).chat(captor.capture());
+        String userPrompt = String.valueOf(captor.getValue().get(1).get("content"));
+        assertThat(userPrompt).contains("（上文问题：住宿标准是多少）那它的报销上限呢");
+    }
+}
