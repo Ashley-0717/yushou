@@ -57,6 +57,19 @@ public interface ConversationMessageMapper {
     @Select("SELECT COUNT(*) FROM conversation_message WHERE tenant_id = #{tenantId} AND conversation_id = #{conversationId}")
     long countByConversation(@Param("tenantId") long tenantId, @Param("conversationId") long conversationId);
 
+    /** 会话内最近若干条用户消息内容（按时间倒序，供追问时结合上一轮问题检索） */
+    @Select("""
+            SELECT content
+            FROM conversation_message
+            WHERE tenant_id = #{tenantId} AND conversation_id = #{conversationId}
+              AND role = 'USER' AND status = 'COMPLETED'
+            ORDER BY created_at DESC, id DESC
+            LIMIT #{limit}
+            """)
+    List<String> selectRecentUserContents(@Param("tenantId") long tenantId,
+                                          @Param("conversationId") long conversationId,
+                                          @Param("limit") int limit);
+
     /** 流式生成中：增量更新已生成内容 */
     @Update("""
             UPDATE conversation_message

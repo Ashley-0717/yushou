@@ -12,6 +12,7 @@ import com.yushou.api.conversation.dto.SendMessageRequest.AttachmentRef;
 import com.yushou.api.conversation.dto.SendMessageResponse;
 import com.yushou.api.conversation.event.ConversationAnswerEventPublisher;
 import com.yushou.api.conversation.event.ConversationAnswerFinishedEvent;
+import com.yushou.api.conversation.support.ConversationQuerySupport;
 import com.yushou.model.entity.Conversation;
 import com.yushou.model.entity.ConversationMessage;
 import com.yushou.mapper.ConversationMapper;
@@ -63,6 +64,8 @@ public class ConversationMessageServiceImpl implements ConversationMessageServic
     private static final int MAX_CONTENT_CHARS = 4000;
     private static final int MAX_ATTACHMENTS = 10;
     private static final int PREVIEW_CHARS = 100;
+    /** 追问检索时回看的上一轮用户消息条数 */
+    private static final int PREVIOUS_USER_QUERY_LIMIT = 1;
     private static final int DELTA_CHARS = 40;
     private static final int QUOTE_CHARS = 200;
     private static final int MAX_CITATIONS = 5;
@@ -181,6 +184,12 @@ public class ConversationMessageServiceImpl implements ConversationMessageServic
         long userMessageId = SnowflakeIdGenerator.nextId();
         long assistantMessageId = SnowflakeIdGenerator.nextId();
 
+        // 本会话上一轮用户问题（当前消息尚未落库，查到的是更早的 USER 消息，时间倒序取最近一条）
+        List<String> priorUserContents = messageMapper.selectRecentUserContents(
+                tenantId, conversation.getId(), PREVIOUS_USER_QUERY_LIMIT);
+        String previousUserContent = priorUserContents == null ? "" : priorUserContents.stream()
+                .filter(StringUtils::hasText).map(String::trim).findFirst().orElse("");
+
         String preview = truncate(content.isEmpty() && !attachmentsMeta.isEmpty()
                 ? "[附件] " + attachmentsMeta.get(0).get("name") : content, PREVIEW_CHARS);
         Map<String, Object> input = new LinkedHashMap<>();
@@ -230,7 +239,7 @@ public class ConversationMessageServiceImpl implements ConversationMessageServic
 
         String traceId = TraceContext.currentOrNew();
         AnswerContext ctx = new AnswerContext(taskId, tenantId, userId, conversation.getId(),
-                userMessageId, assistantMessageId, scene, content,
+                userMessageId, assistantMessageId, scene, content, previousUserContent,
                 new ArrayList<>(attachmentsMeta), kbScope, user, traceId);
         boolean docScene = "DOCUMENT_PROCESSING".equals(scene);
         submitAfterCommit(traceId, () -> runAnswer(ctx, docScene));
@@ -421,33 +430,24 @@ public class ConversationMessageServiceImpl implements ConversationMessageServic
     }
 
     private Answer buildKnowledgeAnswer(AnswerContext ctx) {
-        String query = ctx.content();
-        if (!StringUtils.hasText(query)) {
+        String query = ctx.content() == null ? "" : ctx.content().trim();
+        if (query.isEmpty()) {
             String text = "已收到你上传的 " + ctx.attachments().size()
                     + " 个附件。请在消息中补充具体问题，我会基于可访问的知识库内容作答。";
             return new Answer(text, List.of());
         }
         List<KnowledgeBase> kbs = resolveSearchKbs(ctx);
-        Map<String, SearchChunk> merged = new LinkedHashMap<>();
-        for (KnowledgeBase kb : kbs) {
-            List<SearchChunk> chunks;
-            try {
-                chunks = kbSearchService.searchForUser(ctx.user(), kb, query, SEARCH_TOP_K_PER_KB);
-            } catch (Exception e) {
-                log.warn("kb search failed in chat, kbId={}", kb.getId(), e);
-                continue;
-            }
-            for (SearchChunk chunk : chunks) {
-                if (chunk == null || !StringUtils.hasText(chunk.content())) {
-                    continue;
-                }
-                if (chunk.chunkId() == null) {
-                    continue;
-                }
-                merged.putIfAbsent(chunk.chunkId(), chunk);
+        String previous = ctx.previousUserContent() == null ? "" : ctx.previousUserContent().trim();
+        List<SearchChunk> ranked = List.of();
+        boolean usedContext = false;
+        // 追问优先合并上一轮用户问题检索（无结果再用当前问题兜底）；普通问题先当前问题，无结果再合并兜底
+        for (String candidate : ConversationQuerySupport.searchCandidates(query, previous)) {
+            ranked = searchKnowledgeChunks(ctx, kbs, candidate);
+            if (!ranked.isEmpty()) {
+                usedContext = !candidate.equals(query);
+                break;
             }
         }
-        List<SearchChunk> ranked = ChunkRelevanceFilter.filterAndRank(query, merged.values(), MAX_CITATIONS);
 
         if (ranked.isEmpty()) {
             String text = "未在可检索的知识库范围内找到与该问题直接相关的内容。建议：\n"
@@ -458,7 +458,9 @@ public class ConversationMessageServiceImpl implements ConversationMessageServic
         }
 
         List<Map<String, Object>> citations = new ArrayList<>();
-        StringBuilder sb = new StringBuilder("根据知识库检索结果，整理如下：\n");
+        StringBuilder sb = new StringBuilder(usedContext
+                ? "结合上文「" + truncate(previous, 30) + "」理解你的追问，整理如下：\n"
+                : "根据知识库检索结果，整理如下：\n");
         int index = 1;
         for (SearchChunk chunk : ranked) {
             String quote = truncate(normalizeSpace(chunk.content()), QUOTE_CHARS);
@@ -483,6 +485,30 @@ public class ConversationMessageServiceImpl implements ConversationMessageServic
         }
         sb.append("\n以上内容均来自你可访问的知识库文档，请以原文为准。");
         return new Answer(sb.toString(), citations);
+    }
+
+    /** 按给定检索词在可访问知识库内召回、合并、过滤排序（单个库检索失败跳过，不影响其他库） */
+    private List<SearchChunk> searchKnowledgeChunks(AnswerContext ctx, List<KnowledgeBase> kbs, String query) {
+        Map<String, SearchChunk> merged = new LinkedHashMap<>();
+        for (KnowledgeBase kb : kbs) {
+            List<SearchChunk> chunks;
+            try {
+                chunks = kbSearchService.searchForUser(ctx.user(), kb, query, SEARCH_TOP_K_PER_KB);
+            } catch (Exception e) {
+                log.warn("kb search failed in chat, kbId={}", kb.getId(), e);
+                continue;
+            }
+            for (SearchChunk chunk : chunks) {
+                if (chunk == null || !StringUtils.hasText(chunk.content())) {
+                    continue;
+                }
+                if (chunk.chunkId() == null) {
+                    continue;
+                }
+                merged.putIfAbsent(chunk.chunkId(), chunk);
+            }
+        }
+        return ChunkRelevanceFilter.filterAndRank(query, merged.values(), MAX_CITATIONS);
     }
 
     private List<KnowledgeBase> resolveSearchKbs(AnswerContext ctx) {
@@ -670,7 +696,8 @@ public class ConversationMessageServiceImpl implements ConversationMessageServic
 
     private record AnswerContext(long taskId, long tenantId, long userId, long conversationId,
                                  long userMessageId, long assistantMessageId, String scene,
-                                 String content, List<Map<String, Object>> attachments,
+                                 String content, String previousUserContent,
+                                 List<Map<String, Object>> attachments,
                                  List<Long> kbScope, UserPrincipal user, String traceId) {
     }
 }
