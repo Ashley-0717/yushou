@@ -245,4 +245,23 @@ class ConversationMessageServiceImplTest {
         assertThat(captureOutputRefs()).containsEntry("answerMode", "LOCAL");
         verify(qwenService, never()).chat(any());
     }
+
+    @Test
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    void followUpQueryPassesPreviousQuestionToGenerator() {
+        when(messageMapper.selectRecentUserContents(eq(TENANT_ID), eq(900L), anyInt()))
+                .thenReturn(List.of("住宿标准是多少"));
+        stubSearchHit();
+        when(qwenService.chat(any())).thenReturn(new QwenChatResult(
+                "报销上限为每晚 500 元[1]。", "qwen-plus", "stop", QwenChatResult.TokenUsage.ZERO, 10L, false));
+
+        service.send("900", new SendMessageRequest("那它的报销上限呢", null, null, null));
+        assertThat(submitted.get()).isNotNull();
+        submitted.get().run();
+
+        ArgumentCaptor<List<Map<String, Object>>> captor = ArgumentCaptor.forClass((Class) List.class);
+        verify(qwenService).chat(captor.capture());
+        String userPrompt = String.valueOf(captor.getValue().get(1).get("content"));
+        assertThat(userPrompt).contains("（上文问题：住宿标准是多少）那它的报销上限呢");
+    }
 }
