@@ -335,11 +335,11 @@ class TaskRunServiceImplTest {
 
     @Test
     void knowledgeQaUsesVisibleKbsSkipsSearchFailuresAndRanksCitations() {
-        stubRunningTask(json(Map.of("text", " 出差 住宿 ")));
+        stubRunningTask(json(Map.of("text", "内容")));
         when(kbMapper.selectVisible(eq(TENANT_ID), eq(USER_ID), eq("200"), eq("300"),
                 eq(List.of("EMPLOYEE")), any(), any(), eq(true), eq("updatedAt"), eq("DESC"), eq(50), eq(0L)))
                 .thenReturn(Arrays.asList(kb(1L, true), kb(2L, true), kb(3L, false), null));
-        when(kbSearchService.searchForUser(eq(ACTOR), any(KnowledgeBase.class), eq(" 出差 住宿 "), eq(5)))
+        when(kbSearchService.searchForUser(eq(ACTOR), any(KnowledgeBase.class), eq("内容"), eq(5)))
                 .thenAnswer(inv -> {
                     KnowledgeBase k = inv.getArgument(1);
                     if (k.getId() == 1L) {
@@ -410,11 +410,11 @@ class TaskRunServiceImplTest {
     }
 
     @Test
-    void knowledgeQaCapsCitationsAtEight() {
+    void knowledgeQaCapsCitationsAtFive() {
         stubRunningTask(json(Map.of("text", "问题")));
         List<SearchChunk> chunks = new ArrayList<>();
         for (int i = 1; i <= 12; i++) {
-            chunks.add(chunk("c" + i, "内容" + i, String.format("0.%02d", 50 + i), ""));
+            chunks.add(chunk("c" + i, "问题内容" + i, String.format("0.%02d", 50 + i), ""));
         }
         when(kbMapper.selectVisible(anyLong(), anyLong(), anyString(), anyString(), any(),
                 any(), any(), any(), anyString(), anyString(), anyInt(), anyLong()))
@@ -427,11 +427,11 @@ class TaskRunServiceImplTest {
 
         @SuppressWarnings("unchecked")
         List<Map<String, Object>> citations = (List<Map<String, Object>>) captureOutputRefs().get("citations");
-        assertThat(citations).hasSize(8);
+        assertThat(citations).hasSize(5);
         assertThat(citations).extracting(c -> c.get("chunkId"))
-                .containsExactly("c12", "c11", "c10", "c9", "c8", "c7", "c6", "c5");
+                .containsExactly("c12", "c11", "c10", "c9", "c8");
         assertThat(citations.get(0)).containsEntry("index", 1);
-        assertThat(citations.get(7)).containsEntry("index", 8);
+        assertThat(citations.get(4)).containsEntry("index", 5);
     }
 
     @Test
@@ -469,12 +469,12 @@ class TaskRunServiceImplTest {
 
     @Test
     void knowledgeQaLongContentIsNormalizedAndTruncatedTo200Chars() {
-        stubRunningTask(json(Map.of("text", "问题")));
+        stubRunningTask(json(Map.of("text", "段")));
         when(kbMapper.selectVisible(anyLong(), anyLong(), anyString(), anyString(), any(),
                 any(), any(), any(), anyString(), anyString(), anyInt(), anyLong()))
                 .thenReturn(List.of(kb(1L, true)));
         String longContent = "段".repeat(250);
-        when(kbSearchService.searchForUser(eq(ACTOR), any(KnowledgeBase.class), eq("问题"), eq(5)))
+        when(kbSearchService.searchForUser(eq(ACTOR), any(KnowledgeBase.class), eq("段"), eq(5)))
                 .thenReturn(List.of(new SearchChunk("c1", null, null, 2, null, longContent + "   \n 尾巴",
                         "1.0", null, "L2", null)));
 

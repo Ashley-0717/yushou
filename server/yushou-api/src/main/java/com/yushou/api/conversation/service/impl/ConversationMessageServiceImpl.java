@@ -63,7 +63,7 @@ public class ConversationMessageServiceImpl implements ConversationMessageServic
     private static final int PREVIEW_CHARS = 100;
     private static final int DELTA_CHARS = 40;
     private static final int QUOTE_CHARS = 200;
-    private static final int MAX_CITATIONS = 8;
+    private static final int MAX_CITATIONS = 5;
     private static final int SEARCH_TOP_K_PER_KB = 5;
     private static final int MAX_KBS = 50;
     private static final String MODEL_NAME = "local-extractive-1.0";
@@ -410,7 +410,7 @@ public class ConversationMessageServiceImpl implements ConversationMessageServic
                 merged.putIfAbsent(chunk.chunkId(), chunk);
             }
         }
-        List<SearchChunk> ranked = ChunkRelevanceFilter.filterAndRank(merged.values(), MAX_CITATIONS);
+        List<SearchChunk> ranked = ChunkRelevanceFilter.filterAndRank(query, merged.values(), MAX_CITATIONS);
 
         if (ranked.isEmpty()) {
             String text = "未在可检索的知识库范围内找到与该问题直接相关的内容。建议：\n"
