@@ -5,6 +5,7 @@ import com.yushou.api.conversation.dto.CreateConversationRequest;
 import com.yushou.api.conversation.dto.FeedbackRequest;
 import com.yushou.api.conversation.dto.FeedbackResponse;
 import com.yushou.api.conversation.dto.MessageView;
+import com.yushou.api.framework.auth.UserPrincipal;
 import com.yushou.common.api.PageResult;
 
 import java.util.Map;
@@ -17,6 +18,9 @@ public interface ConversationService {
     // ------------------------------------------------------------------ 9.1 创建会话
 
     ConversationView create(CreateConversationRequest request);
+
+    /** 9.1 创建会话（无登录态通道：显式传入主体，供飞书等调用；调用方负责主体与权限） */
+    ConversationView createAs(UserPrincipal user, CreateConversationRequest request);
 
     // ------------------------------------------------------------------ 9.2 会话列表
 

@@ -2,6 +2,7 @@ package com.yushou.api.conversation.service;
 
 import com.yushou.api.conversation.dto.SendMessageRequest;
 import com.yushou.api.conversation.dto.SendMessageResponse;
+import com.yushou.api.framework.auth.UserPrincipal;
 
 /**
  * 第九章 9.5 发送消息：校验附件与知识库范围 → 同一事务内写入用户消息与 GENERATING 助手消息（共享 taskId）
@@ -11,4 +12,7 @@ import com.yushou.api.conversation.dto.SendMessageResponse;
 public interface ConversationMessageService {
 
     SendMessageResponse send(String conversationIdRaw, SendMessageRequest request);
+
+    /** 9.5 发送消息（无登录态通道：显式传入主体；调用方已保证会话归属该用户） */
+    SendMessageResponse sendAs(UserPrincipal user, String conversationIdRaw, SendMessageRequest request);
 }

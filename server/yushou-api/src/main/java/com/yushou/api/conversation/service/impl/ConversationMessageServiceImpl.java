@@ -10,6 +10,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.yushou.api.conversation.dto.SendMessageRequest;
 import com.yushou.api.conversation.dto.SendMessageRequest.AttachmentRef;
 import com.yushou.api.conversation.dto.SendMessageResponse;
+import com.yushou.api.conversation.event.ConversationAnswerEventPublisher;
+import com.yushou.api.conversation.event.ConversationAnswerFinishedEvent;
 import com.yushou.model.entity.Conversation;
 import com.yushou.model.entity.ConversationMessage;
 import com.yushou.mapper.ConversationMapper;
@@ -81,6 +83,7 @@ public class ConversationMessageServiceImpl implements ConversationMessageServic
     private final TaskMapper taskMapper;
     private final ObjectMapper objectMapper;
     private final ThreadPoolTaskExecutor taskExecutor;
+    private final ConversationAnswerEventPublisher answerEventPublisher;
 
     public ConversationMessageServiceImpl(ChatAccessService chatAccess,
                                       ConversationMapper conversationMapper,
@@ -91,7 +94,8 @@ public class ConversationMessageServiceImpl implements ConversationMessageServic
                                       TaskExecutionService taskExecution,
                                       TaskMapper taskMapper,
                                       ObjectMapper objectMapper,
-                                      @Qualifier(AsyncConfig.TASK_EXECUTOR) ThreadPoolTaskExecutor taskExecutor) {
+                                      @Qualifier(AsyncConfig.TASK_EXECUTOR) ThreadPoolTaskExecutor taskExecutor,
+                                      ConversationAnswerEventPublisher answerEventPublisher) {
         this.chatAccess = chatAccess;
         this.conversationMapper = conversationMapper;
         this.messageMapper = messageMapper;
@@ -102,12 +106,26 @@ public class ConversationMessageServiceImpl implements ConversationMessageServic
         this.taskMapper = taskMapper;
         this.objectMapper = objectMapper;
         this.taskExecutor = taskExecutor;
+        this.answerEventPublisher = answerEventPublisher;
     }
 
     @Override
     @Transactional
     public SendMessageResponse send(String conversationIdRaw, SendMessageRequest request) {
-        UserPrincipal user = chatAccess.requireUser();
+        return doSend(chatAccess.requireUser(), conversationIdRaw, request);
+    }
+
+    @Override
+    @Transactional
+    public SendMessageResponse sendAs(UserPrincipal user, String conversationIdRaw, SendMessageRequest request) {
+        if (user == null) {
+            throw new BizException(ErrorCode.PARAM_MISSING, "user is required");
+        }
+        return doSend(user, conversationIdRaw, request);
+    }
+
+    /** send / sendAs 共用主体；事务由入口方法上的 @Transactional 开启（sendAs 会加入通道侧外层事务） */
+    private SendMessageResponse doSend(UserPrincipal user, String conversationIdRaw, SendMessageRequest request) {
         long tenantId = KbIds.parseId(user.tenantId(), "tenantId");
         long userId = KbIds.parseId(user.userId(), "userId");
         Conversation conversation = chatAccess.requireOwned(tenantId, userId, conversationIdRaw);
@@ -213,7 +231,7 @@ public class ConversationMessageServiceImpl implements ConversationMessageServic
         String traceId = TraceContext.currentOrNew();
         AnswerContext ctx = new AnswerContext(taskId, tenantId, userId, conversation.getId(),
                 userMessageId, assistantMessageId, scene, content,
-                new ArrayList<>(attachmentsMeta), kbScope, user);
+                new ArrayList<>(attachmentsMeta), kbScope, user, traceId);
         boolean docScene = "DOCUMENT_PROCESSING".equals(scene);
         submitAfterCommit(traceId, () -> runAnswer(ctx, docScene));
 
@@ -301,6 +319,7 @@ public class ConversationMessageServiceImpl implements ConversationMessageServic
             outputRefs.put("assistantMessageId", String.valueOf(ctx.assistantMessageId()));
             outputRefs.put("scene", ctx.scene());
             taskExecution.completeTask(taskId, tenantId, truncate(full, 500), outputRefs);
+            publishFinished(ctx, "COMPLETED", full, answer.citations(), "STOP", "");
         } catch (Exception e) {
             log.warn("generate chat answer failed, taskId={}", taskId, e);
             long elapsed = elapsedMs(startNanos);
@@ -318,6 +337,7 @@ public class ConversationMessageServiceImpl implements ConversationMessageServic
                             errorMessage, errorCode, errorMessage);
                 }
                 taskExecution.failTask(taskId, tenantId, errorCode, errorMessage, userTip, true);
+                publishFinished(ctx, "FAILED", "", List.of(), "ERROR", userTip);
             } catch (Exception ex) {
                 log.warn("mark chat answer failed error, taskId={}", taskId, ex);
             }
@@ -337,6 +357,23 @@ public class ConversationMessageServiceImpl implements ConversationMessageServic
         error.put("userTip", "已停止生成。");
         messageMapper.cancelMessage(ctx.assistantMessageId(), ctx.tenantId(),
                 partialContent == null ? "" : partialContent, toJson(error), elapsedMs);
+    }
+
+    /** 终态事件：供飞书等外部通道回复；任何异常只记 WARN，不影响任务/消息已落定的终态（取消路径不发布） */
+    private void publishFinished(AnswerContext ctx, String status, String content,
+                                 List<Map<String, Object>> citations, String finishReason, String userTip) {
+        try {
+            answerEventPublisher.publish(new ConversationAnswerFinishedEvent(
+                    ctx.tenantId(), ctx.userId(), ctx.conversationId(), ctx.assistantMessageId(),
+                    status,
+                    content == null ? "" : content,
+                    citations == null ? List.of() : citations,
+                    finishReason == null ? "" : finishReason,
+                    userTip == null ? "" : userTip,
+                    ctx.traceId() == null ? "" : ctx.traceId()));
+        } catch (Exception e) {
+            log.warn("publish conversation answer event failed, messageId={}", ctx.assistantMessageId(), e);
+        }
     }
 
     private Answer buildAnswer(AnswerContext ctx, boolean docScene) {
@@ -634,6 +671,6 @@ public class ConversationMessageServiceImpl implements ConversationMessageServic
     private record AnswerContext(long taskId, long tenantId, long userId, long conversationId,
                                  long userMessageId, long assistantMessageId, String scene,
                                  String content, List<Map<String, Object>> attachments,
-                                 List<Long> kbScope, UserPrincipal user) {
+                                 List<Long> kbScope, UserPrincipal user, String traceId) {
     }
 }
