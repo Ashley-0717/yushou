@@ -33,6 +33,7 @@ import com.yushou.mapper.AppUserMapper;
 import com.yushou.mapper.ConfirmationMapper;
 import com.yushou.mapper.NotificationMapper;
 import com.yushou.mapper.ScheduleMapper;
+import com.yushou.mapper.condition.ScheduleListCondition;
 import com.yushou.model.dto.TaskCompletionStats;
 import com.yushou.mapper.TaskMapper;
 import com.yushou.mapper.WorkItemMapper;
@@ -102,9 +103,12 @@ public class DashboardServiceImpl implements DashboardService {
         OffsetDateTime dayEnd = day.plusDays(1).atStartOfDay(zone).toOffsetDateTime().withOffsetSameInstant(ZoneOffset.UTC);
         OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
 
-        String roleView = resolveRoleView(user);
+        EffectiveDataScope scope = dataScopeService.resolve(user);
+        String roleView = resolveRoleView(scope);
 
-        List<TodayScheduleItem> todaySchedules = loadTodaySchedules(tenantId, userId, dayStart, dayEnd);
+        // 今日日程与 11.4 日历列表共用可见性口径：全租户数据范围看全部，普通角色看本人组织或参会
+        List<TodayScheduleItem> todaySchedules = loadTodaySchedules(tenantId, userId, scope.isAll(),
+                dayStart, dayEnd);
         List<PendingConfirmationItem> pendingConfirmations = loadPendingConfirmations(tenantId, userId, now);
         WorkItemsSummary workItems = loadWorkItems(tenantId, userId, dayStart, dayEnd, now);
         List<RecentTaskItem> recentTasks = loadRecentTasks(tenantId, userId);
@@ -133,16 +137,14 @@ public class DashboardServiceImpl implements DashboardService {
                 .toList();
     }
 
-    private List<TodayScheduleItem> loadTodaySchedules(long tenantId, long userId,
+    private List<TodayScheduleItem> loadTodaySchedules(long tenantId, long userId, boolean allScope,
                                                        OffsetDateTime dayStart, OffsetDateTime dayEnd) {
-        List<Schedule> schedules = scheduleMapper.selectList(new LambdaQueryWrapper<Schedule>()
-                .eq(Schedule::getTenantId, tenantId)
-                .eq(Schedule::getOrganizerId, userId)
-                .eq(Schedule::getStatus, "ACTIVE")
-                .lt(Schedule::getStartTime, dayEnd)
-                .gt(Schedule::getEndTime, dayStart)
-                .orderByAsc(Schedule::getStartTime)
-                .orderByAsc(Schedule::getId));
+        ScheduleListCondition condition = new ScheduleListCondition(tenantId, userId, String.valueOf(userId),
+                allScope, dayStart, dayEnd, true, 100, 0L);
+        List<Schedule> schedules = scheduleMapper.selectVisiblePage(condition);
+        if (schedules == null || schedules.isEmpty()) {
+            return List.of();
+        }
         return schedules.stream()
                 .map(s -> new TodayScheduleItem(
                         String.valueOf(s.getId()),
@@ -191,7 +193,8 @@ public class DashboardServiceImpl implements DashboardService {
                         nullToEmpty(w.getStatus()),
                         nullToEmpty(w.getPriority()),
                         TimeFormat.gmt(w.getDueTime()),
-                        nullToEmpty(w.getOwnerName())))
+                        nullToEmpty(w.getOwnerName()),
+                        w.getVersion() == null ? 0 : w.getVersion()))
                 .toList();
         return new WorkItemsSummary(pendingCount, dueTodayCount, overdueCount, briefs);
     }
@@ -240,8 +243,7 @@ public class DashboardServiceImpl implements DashboardService {
     }
 
     /** 视图口径由统一数据范围解析决定：ALL → EXECUTIVE（租户汇总），DEPT/CUSTOM_DEPT → DEPT_MANAGER，SELF → EMPLOYEE */
-    private String resolveRoleView(UserPrincipal user) {
-        EffectiveDataScope scope = dataScopeService.resolve(user);
+    private String resolveRoleView(EffectiveDataScope scope) {
         if (scope.isAll()) {
             return "EXECUTIVE";
         }
