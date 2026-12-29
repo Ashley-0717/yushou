@@ -3,6 +3,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { toast } from '../composables/useToast'
 import { api } from '../api/http'
+import { streamTask } from '../api/taskStream'
 import { t } from '../i18n'
 
 interface KbOption {
@@ -12,7 +13,11 @@ interface KbOption {
 interface PendingAttachment {
   fileId: string
   name: string
-  sizeBytes: number
+  sizeBytes?: number
+}
+interface MessageAttachment {
+  fileId?: string
+  name: string
 }
 interface ConversationItem {
   conversationId: string
@@ -20,20 +25,30 @@ interface ConversationItem {
   messageCount: number
   lastMessagePreview: string
   updatedAt: string
+  knowledgeBaseIds: string[]
 }
 interface ChatMessage {
   id?: string
+  taskId?: string
   role: 'user' | 'assistant'
   content: string
+  rawContent?: string
   time: string
-  attachments?: string[]
+  attachments?: MessageAttachment[]
   citations?: any[]
   status?: string
+  finishReason?: string
+  stopped?: boolean
   feedback?: string
+}
+interface ContentSegment {
+  text?: string
+  cite?: number
 }
 
 const CONV_STORAGE_KEY = 'yushou_kb_active_conversation'
 const CONV_PAGE_SIZE = 30
+const MSG_PAGE_SIZE = 30
 
 const route = useRoute()
 const router = useRouter()
@@ -44,6 +59,9 @@ const sending = ref(false)
 const conversationId = ref('')
 const messages = ref<ChatMessage[]>([])
 const msgLoading = ref(false)
+const loadingOlder = ref(false)
+const msgPageNum = ref(1)
+const msgPages = ref(0)
 const scrollEl = ref<HTMLElement | null>(null)
 const inputEl = ref<HTMLTextAreaElement | null>(null)
 
@@ -65,8 +83,15 @@ const attachments = ref<PendingAttachment[]>([])
 const uploadingAttachment = ref(false)
 const attachInput = ref<HTMLInputElement | null>(null)
 
-/** 会话切换 / 新建对话时递增，使旧的轮询与发送回调自动失效，避免写错会话 */
+// 引用定位高亮
+const hitCite = ref('')
+let citeTimer: number | undefined
+
+/** 会话切换 / 新建对话时递增，使旧的流与发送回调自动失效，避免写错会话 */
 let activeSeq = 0
+/** 当前进行中的任务流，用于「停止生成」或切换会话时中止 */
+let activeAbort: AbortController | null = null
+let activeGeneration: { convId: string; assistantId: string; taskId: string; msg: ChatMessage; seq: number } | null = null
 
 const kbScopeText = computed(() => {
   if (!selectedKbs.value.length) return t('kb.scopeAll')
@@ -130,9 +155,45 @@ function autoScroll() {
 function messageText(m: ChatMessage): string {
   if (m.content) return m.content
   if (m.role !== 'assistant') return ''
+  if (m.stopped) return t('kb.stopped')
   if (m.status === 'FAILED') return t('kb.answerFailed')
   if (m.status === 'GENERATING') return t('kb.thinking')
   return t('kb.noAnswer')
+}
+
+/** 回答文本切分：把 [n] 引用角标转成可点击片段（仅助手消息且存在引用时生效） */
+function contentSegments(m: ChatMessage): ContentSegment[] {
+  const text = messageText(m)
+  if (m.role !== 'assistant' || !m.citations?.length) return [{ text }]
+  const segs: ContentSegment[] = []
+  const re = /\[(\d+)\]/g
+  let last = 0
+  let match: RegExpExecArray | null
+  while ((match = re.exec(text)) !== null) {
+    const n = Number(match[1])
+    const exists = (m.citations || []).some((c, ci) => Number(c?.index ?? ci + 1) === n)
+    if (!exists) continue
+    if (match.index > last) segs.push({ text: text.slice(last, match.index) })
+    segs.push({ cite: n })
+    last = match.index + match[0].length
+  }
+  if (last < text.length) segs.push({ text: text.slice(last) })
+  return segs.length ? segs : [{ text }]
+}
+
+function jumpToCitation(msgIndex: number, m: ChatMessage, n?: number) {
+  if (!n) return
+  const exists = (m.citations || []).some((c, ci) => Number(c?.index ?? ci + 1) === n)
+  if (!exists) return
+  const key = `${msgIndex}-${n}`
+  hitCite.value = key
+  void nextTick(() => {
+    document.getElementById(`cite-${key}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  })
+  window.clearTimeout(citeTimer)
+  citeTimer = window.setTimeout(() => {
+    hitCite.value = ''
+  }, 1800)
 }
 
 function kbName(kbId: string): string {
@@ -192,6 +253,9 @@ async function loadConversations(reset = true) {
         messageCount: Number(c?.messageCount || 0),
         lastMessagePreview: String(c?.lastMessagePreview || ''),
         updatedAt: String(c?.updatedAt || ''),
+        knowledgeBaseIds: Array.isArray(c?.knowledgeBaseIds)
+          ? c.knowledgeBaseIds.map((v: any) => String(v)).filter(Boolean)
+          : [],
       }))
       .filter((c: ConversationItem) => !!c.conversationId)
     convTotal.value = Number(d?.total || 0)
@@ -221,52 +285,76 @@ function onSearchInput() {
   }, 300)
 }
 
+/** 回填会话级知识库范围，保证顶部范围展示与实际提问口径一致 */
+async function backfillScope(convId: string) {
+  const item = conversations.value.find((c) => c.conversationId === convId)
+  if (item) {
+    selectedKbs.value = item.knowledgeBaseIds.slice()
+    return
+  }
+  try {
+    const d = await api.get(`/conversations/${convId}`)
+    selectedKbs.value = Array.isArray(d?.knowledgeBaseIds)
+      ? d.knowledgeBaseIds.map((v: any) => String(v)).filter(Boolean)
+      : []
+  } catch {
+    selectedKbs.value = []
+  }
+}
+
 // ------------------------------------------------------------------ 会话消息（右侧）
 
 function mapServerMessage(raw: any): ChatMessage {
   const role = String(raw?.role || '').toUpperCase() === 'USER' ? 'user' : 'assistant'
-  const attachments = Array.isArray(raw?.attachments)
-    ? raw.attachments.map((a: any) => String(a?.name || a?.fileName || a?.fileId || '')).filter(Boolean)
+  const attachments: MessageAttachment[] = Array.isArray(raw?.attachments)
+    ? raw.attachments
+        .map((a: any) => ({
+          fileId: a?.fileId ? String(a.fileId) : undefined,
+          name: String(a?.name || a?.fileName || a?.fileId || ''),
+        }))
+        .filter((a: MessageAttachment) => !!a.name)
     : []
   const status = String(raw?.status || '').toUpperCase()
+  const finishReason = String(raw?.finishReason || '').toUpperCase()
+  const stopped = finishReason === 'CANCELLED'
   const errObj = raw?.error && typeof raw.error === 'object' ? raw.error : null
   const error = errObj ? String(errObj.message || errObj.userTip || '') : ''
-  let content = typeof raw?.content === 'string' ? raw.content : ''
+  const rawContent = typeof raw?.content === 'string' ? raw.content : ''
+  let content = rawContent
   if (role === 'user' && !content && attachments.length) {
     content = t('kb.sentAttachments', { count: attachments.length })
   }
-  if (role === 'assistant' && ['FAILED', 'ERROR'].includes(status) && !content) {
+  if (role === 'assistant' && ['FAILED', 'ERROR'].includes(status) && !content && !stopped) {
     content = error || t('kb.answerFailed')
   }
   return {
     id: String(raw?.messageId || ''),
+    taskId: raw?.taskId ? String(raw.taskId) : undefined,
     role,
     content,
+    rawContent,
     time: fmtTime(raw?.createdAt),
     attachments: attachments.length ? attachments : undefined,
     citations: Array.isArray(raw?.citations) ? raw.citations : [],
     status,
+    finishReason,
+    stopped,
     feedback: String(raw?.feedback?.feedbackType || ''),
   }
 }
 
-/** 9.6 会话消息列表：按时间正序分页拉全量历史 */
-async function fetchAllMessages(convId: string): Promise<ChatMessage[]> {
-  const pageSize = 100
-  let pageNum = 1
-  const all: ChatMessage[] = []
-  for (;;) {
-    const page = await api.get(`/conversations/${convId}/messages`, { pageNum, pageSize, sortOrder: 'ASC' })
-    const list = page?.list || []
-    for (const item of list) all.push(mapServerMessage(item))
-    const pages = Number(page?.pages || 0)
-    if (!list.length || pageNum >= pages) break
-    pageNum += 1
-  }
-  return all
+/** 9.6 会话消息列表：按时间倒序分页，前端反转成正序展示 */
+async function fetchMessagePage(convId: string, pageNum: number) {
+  const page = await api.get(`/conversations/${convId}/messages`, {
+    pageNum,
+    pageSize: MSG_PAGE_SIZE,
+    sortOrder: 'DESC',
+  })
+  const list: ChatMessage[] = (page?.list || []).map(mapServerMessage).reverse()
+  return { list, pages: Number(page?.pages || 0), total: Number(page?.total || 0) }
 }
 
-/** 轮询异步生成的助手回答；切换会话后自动停止写入 */
+/** 轮询异步生成的助手回答（SSE 不可用时的兜底） */
 async function pollAnswer(convId: string, assistantId: string, target: ChatMessage, seq: number): Promise<void> {
   for (let i = 0; i < 40; i++) {
     await sleep(1500)
@@ -280,10 +368,16 @@ async function pollAnswer(convId: string, assistantId: string, target: ChatMessa
       const status = String(raw.status || '').toUpperCase()
       const content = typeof raw.content === 'string' ? raw.content : ''
       const citations = Array.isArray(raw.citations) ? raw.citations : []
+      const finishReason = String(raw.finishReason || '').toUpperCase()
       const errObj = raw.error && typeof raw.error === 'object' ? raw.error : null
       const errMsg = errObj ? String(errObj.message || errObj.userTip || '') : ''
       if (['FAILED', 'ERROR'].includes(status)) {
-        target.content = errMsg || content || t('kb.answerFailed')
+        if (finishReason === 'CANCELLED') {
+          target.stopped = true
+          if (content) target.content = content
+        } else {
+          target.content = content || errMsg || t('kb.answerFailed')
+        }
         target.status = 'FAILED'
         target.time = fmtTime(raw.createdAt) || now()
         return
@@ -312,20 +406,170 @@ async function pollAnswer(convId: string, assistantId: string, target: ChatMessa
   if (!target.content) target.content = t('kb.answerTimeout')
 }
 
-/** 载入会话消息；若最后一条仍在生成中则自动续上轮询 */
+/** 订阅任务 SSE 流式接收回答；连接失败或异常结束时降级为轮询兜底 */
+async function consumeAnswerStream(
+  convId: string,
+  assistantId: string,
+  taskId: string,
+  target: ChatMessage,
+  seq: number,
+): Promise<void> {
+  if (!taskId) {
+    await pollAnswer(convId, assistantId, target, seq)
+    return
+  }
+  const abort = new AbortController()
+  activeAbort = abort
+  activeGeneration = { convId, assistantId, taskId, msg: target, seq }
+  let deltaSeq = 0
+  let terminal = false
+  try {
+    await streamTask(
+      taskId,
+      {
+        onEvent: (event, payload) => {
+          if (seq !== activeSeq || convId !== conversationId.value) {
+            abort.abort()
+            return
+          }
+          if (event === 'message.delta') {
+            const s = Number(payload?.seq || 0)
+            if (s && s <= deltaSeq) return
+            if (s) deltaSeq = s
+            const delta = String(payload?.delta || '')
+            if (delta) {
+              target.content = (target.content || '') + delta
+              target.status = 'GENERATING'
+              autoScroll()
+            }
+          } else if (event === 'message.completed') {
+            terminal = true
+            const content = typeof payload?.content === 'string' ? payload.content : ''
+            if (content) target.content = content
+            if (Array.isArray(payload?.citations)) target.citations = payload.citations
+            target.status = 'COMPLETED'
+            target.stopped = false
+            target.time = now()
+            autoScroll()
+          } else if (event === 'task.failed') {
+            terminal = true
+            if (!target.content) {
+              target.content = String(payload?.userTip || payload?.errorMessage || '') || t('kb.answerFailed')
+            }
+            target.status = 'FAILED'
+            target.time = now()
+          } else if (event === 'task.status') {
+            const st = String(payload?.status || '').toUpperCase()
+            if (st === 'CANCELLED') {
+              terminal = true
+              target.stopped = true
+              target.finishReason = 'CANCELLED'
+              target.status = 'FAILED'
+              target.time = now()
+            } else if (st === 'FAILED') {
+              terminal = true
+              target.status = 'FAILED'
+              target.time = now()
+            }
+          } else if (event === 'task.completed') {
+            terminal = true
+            if (target.status !== 'FAILED' && target.status !== 'COMPLETED') {
+              target.status = 'COMPLETED'
+              target.time = now()
+            }
+          }
+        },
+      },
+      abort.signal,
+    )
+  } catch {
+    if (abort.signal.aborted) return
+    if (seq === activeSeq && convId === conversationId.value) {
+      await pollAnswer(convId, assistantId, target, seq)
+    }
+    return
+  } finally {
+    if (activeAbort === abort) activeAbort = null
+    if (activeGeneration && activeGeneration.taskId === taskId) activeGeneration = null
+  }
+  // 流正常关闭但未收到终态事件：轮询兜底
+  if (!terminal && !abort.signal.aborted && seq === activeSeq && convId === conversationId.value) {
+    await pollAnswer(convId, assistantId, target, seq)
+  }
+}
+
+/** 停止本地流（切换会话 / 新建对话 / 离开页面时调用） */
+function stopLocalStream() {
+  activeGeneration = null
+  if (activeAbort) {
+    activeAbort.abort()
+    activeAbort = null
+  }
+}
+
+/** 用服务端最新消息状态校准本地气泡（停止生成后调用） */
+async function syncMessage(convId: string, assistantId: string, msg: ChatMessage) {
+  try {
+    const page = await api.get(`/conversations/${convId}/messages`, { pageSize: 50 })
+    const raw = (page?.list || []).find((m: any) => String(m.messageId) === assistantId)
+    if (!raw) return
+    const mapped = mapServerMessage(raw)
+    if (mapped.status === 'GENERATING') return
+    if (mapped.content) msg.content = mapped.content
+    if (mapped.status) msg.status = mapped.status
+    if (mapped.citations?.length) msg.citations = mapped.citations
+    msg.stopped = mapped.stopped
+    if (mapped.finishReason) msg.finishReason = mapped.finishReason
+    if (mapped.time) msg.time = mapped.time
+  } catch {
+    /* 同步失败保留本地状态，列表刷新会再次校准 */
+  }
+}
+
+/** 用户停止生成：中止流并取消任务，保留已生成的片段 */
+async function stopGenerating() {
+  const gen = activeGeneration
+  if (!gen || !sending.value) return
+  const { convId, assistantId, taskId, msg, seq } = gen
+  activeGeneration = null
+  if (activeAbort) {
+    activeAbort.abort()
+    activeAbort = null
+  }
+  msg.status = 'FAILED'
+  msg.stopped = true
+  msg.finishReason = 'CANCELLED'
+  msg.time = now()
+  sending.value = false
+  try {
+    await api.post(`/tasks/${taskId}/status_transitions`, { targetStatus: 'CANCELLED', reason: 'user_stop' }, true)
+  } catch {
+    /* 任务可能已结束或被取消，下面以服务端为准 */
+  }
+  if (seq === activeSeq && convId === conversationId.value) {
+    await syncMessage(convId, assistantId, msg)
+  }
+  void loadConversations(true)
+}
+
+/** 载入会话最新一页消息；若最后一条仍在生成中则自动续上流式输出 */
 async function loadMessages(convId: string) {
   const seq = ++activeSeq
   msgLoading.value = true
+  loadingOlder.value = false
+  hitCite.value = ''
   try {
-    const list = await fetchAllMessages(convId)
+    const first = await fetchMessagePage(convId, 1)
     if (seq !== activeSeq || convId !== conversationId.value) return
-    messages.value = list
+    messages.value = first.list
+    msgPageNum.value = 1
+    msgPages.value = first.pages
     msgLoading.value = false
     await scrollBottom()
     const last = messages.value[messages.value.length - 1]
     if (last && last.role === 'assistant' && last.status === 'GENERATING' && last.id) {
       sending.value = true
-      void pollAnswer(convId, last.id, last, seq).finally(() => {
+      void consumeAnswerStream(convId, last.id, last.taskId || '', last, seq).finally(() => {
         if (seq !== activeSeq) return
         sending.value = false
         void loadConversations(true)
@@ -340,21 +584,57 @@ async function loadMessages(convId: string) {
   }
 }
 
+/** 向上加载更早消息，并保持当前阅读位置不跳动 */
+async function loadOlderMessages() {
+  const convId = conversationId.value
+  if (!convId || loadingOlder.value || msgPageNum.value >= msgPages.value) return
+  const seq = activeSeq
+  loadingOlder.value = true
+  const el = scrollEl.value
+  const prevHeight = el?.scrollHeight || 0
+  const prevTop = el?.scrollTop || 0
+  try {
+    const olderPage = await fetchMessagePage(convId, msgPageNum.value + 1)
+    if (seq !== activeSeq || convId !== conversationId.value) return
+    const existing = new Set(messages.value.map((m) => m.id).filter(Boolean))
+    const older = olderPage.list.filter((m) => !m.id || !existing.has(m.id))
+    msgPageNum.value += 1
+    msgPages.value = olderPage.pages || msgPages.value
+    if (older.length) {
+      messages.value = [...older, ...messages.value]
+      await nextTick()
+      if (scrollEl.value) scrollEl.value.scrollTop = prevTop + (scrollEl.value.scrollHeight - prevHeight)
+    }
+  } catch {
+    /* 错误提示由请求拦截器统一给出 */
+  } finally {
+    if (seq === activeSeq) loadingOlder.value = false
+  }
+}
+
 async function selectConversation(id: string) {
   if (id === conversationId.value) return
+  stopLocalStream()
   activeSeq += 1
   sending.value = false
   conversationId.value = id
   rememberActive()
+  await backfillScope(id)
   await loadMessages(id)
 }
 
 function newChat() {
+  stopLocalStream()
   activeSeq += 1
   sending.value = false
   msgLoading.value = false
+  loadingOlder.value = false
   conversationId.value = ''
   messages.value = []
+  selectedKbs.value = []
+  msgPageNum.value = 1
+  msgPages.value = 0
+  hitCite.value = ''
   rememberActive()
   void nextTick(() => inputEl.value?.focus())
 }
@@ -417,19 +697,26 @@ function removeAttachment(i: number) {
   attachments.value.splice(i, 1)
 }
 
-/** 发送消息（后端异步生成回答，随后轮询会话消息获取结果） */
+/** 发送输入框内容 */
 async function send() {
   const text = input.value.trim()
   if ((!text && !attachments.value.length) || sending.value || uploadingAttachment.value) return
   const pending = attachments.value.slice()
   input.value = ''
   attachments.value = []
+  await submitQuestion(text, pending)
+}
+
+/** 提交一条问题：新会话自动创建，9.5 发送消息后订阅任务 SSE 流式接收回答 */
+async function submitQuestion(text: string, pending: PendingAttachment[]) {
+  if (sending.value) return
   const seq = activeSeq
   messages.value.push({
     role: 'user',
     content: text || t('kb.sentAttachments', { count: pending.length }),
+    rawContent: text,
     time: now(),
-    attachments: pending.length ? pending.map((a) => a.name) : undefined,
+    attachments: pending.length ? pending.map((a) => ({ fileId: a.fileId, name: a.name })) : undefined,
   })
   messages.value.push({ role: 'assistant', content: '', time: '', status: 'GENERATING' })
   const assistantMsg = messages.value[messages.value.length - 1] as ChatMessage
@@ -461,9 +748,11 @@ async function send() {
     const d = await api.post(`/conversations/${cid}/messages`, messageBody, true)
     if (seq !== activeSeq) return
     const assistantId = String(d?.assistantMessageId || '')
+    const taskId = String(d?.taskId || '')
     assistantMsg.id = assistantId
+    assistantMsg.taskId = taskId
     if (assistantId) {
-      await pollAnswer(cid, assistantId, assistantMsg, seq)
+      await consumeAnswerStream(cid, assistantId, taskId, assistantMsg, seq)
     } else {
       assistantMsg.content = t('kb.noAnswer')
       assistantMsg.status = 'COMPLETED'
@@ -481,6 +770,54 @@ async function send() {
       await scrollBottom()
     }
     void loadConversations(true)
+  }
+}
+
+/** 重试某条失败回答：取它前面的用户问题重新提交 */
+async function retryMessage(m: ChatMessage, index: number) {
+  if (sending.value || m.status !== 'FAILED') return
+  let prev: ChatMessage | undefined
+  for (let j = index - 1; j >= 0; j--) {
+    if (messages.value[j].role === 'user') {
+      prev = messages.value[j]
+      break
+    }
+  }
+  if (!prev) {
+    toast(t('kb.retryNoQuestion'))
+    return
+  }
+  const text = prev.rawContent ?? ''
+  const pending: PendingAttachment[] = (prev.attachments || [])
+    .filter((a) => !!a.fileId)
+    .map((a) => ({ fileId: a.fileId as string, name: a.name }))
+  if (!text && !pending.length) {
+    toast(t('kb.retryNoQuestion'))
+    return
+  }
+  await submitQuestion(text, pending)
+}
+
+/** 复制回答文本（优先 Clipboard API，非安全上下文降级 execCommand） */
+async function copyMessage(m: ChatMessage) {
+  const text = m.content
+  if (!text) return
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text)
+    } else {
+      const ta = document.createElement('textarea')
+      ta.value = text
+      ta.style.position = 'fixed'
+      ta.style.opacity = '0'
+      document.body.appendChild(ta)
+      ta.select()
+      document.execCommand('copy')
+      document.body.removeChild(ta)
+    }
+    toast(t('kb.copied'))
+  } catch {
+    toast(t('kb.copyFailed'))
   }
 }
 
@@ -521,6 +858,7 @@ async function init() {
   if (target) {
     conversationId.value = target
     rememberActive()
+    await backfillScope(target)
     await loadMessages(target)
   } else {
     rememberActive()
@@ -533,6 +871,8 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   window.clearTimeout(searchTimer)
+  window.clearTimeout(citeTimer)
+  stopLocalStream()
   activeSeq += 1
 })
 </script>
@@ -626,65 +966,106 @@ onBeforeUnmount(() => {
 
         <div ref="scrollEl" class="qa-chat-scroll">
           <div v-if="msgLoading" class="empty-hint" style="padding: 48px 0">{{ t('common.loading') }}</div>
-          <div v-else-if="!messages.length" class="qa-empty">
-            <div class="qa-empty-ico">御</div>
-            <div class="qa-empty-title">{{ t('kb.emptyHint') }}</div>
-            <div class="qa-empty-sub">{{ t('kb.emptySubHint') }}</div>
-          </div>
+          <template v-else>
+            <div v-if="msgPageNum < msgPages" class="qa-load-older-wrap">
+              <button class="btn btn-ghost btn-sm" :disabled="loadingOlder" @click="loadOlderMessages">
+                {{ loadingOlder ? t('common.loading') : t('kb.loadOlder') }}
+              </button>
+            </div>
+            <div v-if="!messages.length" class="qa-empty">
+              <div class="qa-empty-ico">御</div>
+              <div class="qa-empty-title">{{ t('kb.emptyHint') }}</div>
+              <div class="qa-empty-sub">{{ t('kb.emptySubHint') }}</div>
+            </div>
 
-          <div
-            v-for="(m, i) in messages"
-            :key="m.id || i"
-            class="msg"
-            :class="m.role === 'user' ? 'user' : 'ai'"
-          >
-            <div class="msg-avatar">{{ m.role === 'user' ? avatarChar : '御' }}</div>
-            <div class="msg-body">
-              <div class="msg-bubble" style="white-space: pre-wrap">{{ messageText(m) }}</div>
-              <div v-if="m.attachments?.length" class="qa-msg-attach">
-                <span v-for="(a, ai) in m.attachments" :key="ai">📎 {{ a }}</span>
-              </div>
-              <div v-if="m.time" class="msg-meta">{{ m.role === 'user' ? t('home.me') : t('app.name') }} · {{ m.time }}</div>
-              <div v-if="m.role === 'assistant' && m.citations?.length" class="qa-cites">
-                <div class="qa-sub" style="margin-bottom: 4px">{{ t('kb.citations', { count: m.citations.length }) }}</div>
-                <div v-for="(c, ci) in m.citations" :key="ci" class="source-card">
-                  <div class="src-name">
-                    <span class="cite">{{ c.index ?? ci + 1 }}</span>
-                    {{ c.documentName || t('kb.document') }}
+            <div
+              v-for="(m, i) in messages"
+              :key="m.id || i"
+              class="msg"
+              :class="m.role === 'user' ? 'user' : 'ai'"
+            >
+              <div class="msg-avatar">{{ m.role === 'user' ? avatarChar : '御' }}</div>
+              <div class="msg-body">
+                <div class="msg-bubble qa-msg-bubble">
+                  <template v-for="(seg, si) in contentSegments(m)" :key="si">
+                    <span
+                      v-if="seg.cite !== undefined"
+                      class="qa-cite-ref"
+                      :title="t('kb.citationJump')"
+                      @click="jumpToCitation(i, m, seg.cite)"
+                    >[{{ seg.cite }}]</span>
+                    <template v-else>{{ seg.text }}</template>
+                  </template>
+                </div>
+                <div v-if="m.stopped && m.content" class="qa-sub qa-stopped-hint">{{ t('kb.stopped') }}</div>
+                <div v-if="m.attachments?.length" class="qa-msg-attach">
+                  <span v-for="(a, ai) in m.attachments" :key="ai">📎 {{ a.name }}</span>
+                </div>
+                <div v-if="m.time" class="msg-meta">{{ m.role === 'user' ? t('home.me') : t('app.name') }} · {{ m.time }}</div>
+                <div v-if="m.role === 'assistant' && m.citations?.length" class="qa-cites">
+                  <div class="qa-sub" style="margin-bottom: 4px">{{ t('kb.citations', { count: m.citations.length }) }}</div>
+                  <div
+                    v-for="(c, ci) in m.citations"
+                    :id="'cite-' + i + '-' + (c.index ?? ci + 1)"
+                    :key="ci"
+                    class="source-card qa-cite-card"
+                    :class="{ 'qa-cite-hit': hitCite === i + '-' + (c.index ?? ci + 1) }"
+                  >
+                    <div class="src-name">
+                      <span class="cite">{{ c.index ?? ci + 1 }}</span>
+                      {{ c.documentName || t('kb.document') }}
+                    </div>
+                    <div class="src-meta">
+                      P{{ c.pageNo ?? '—' }}
+                      <span v-if="c.sectionPath"> · {{ c.sectionPath }}</span>
+                      <span v-if="c.effectiveDate"> · {{ t('kb.effectiveDate', { date: c.effectiveDate }) }}</span>
+                    </div>
+                    <div style="margin-top: 4px; color: var(--text-2)">{{ c.quote || '' }}</div>
                   </div>
-                  <div class="src-meta">
-                    P{{ c.pageNo ?? '—' }}
-                    <span v-if="c.sectionPath"> · {{ c.sectionPath }}</span>
-                    <span v-if="c.effectiveDate"> · {{ t('kb.effectiveDate', { date: c.effectiveDate }) }}</span>
-                  </div>
-                  <div style="margin-top: 4px; color: var(--text-2)">{{ c.quote || '' }}</div>
+                </div>
+                <div
+                  v-if="m.role === 'assistant' && m.status !== 'GENERATING'"
+                  class="kb-actions"
+                  style="margin-top: 8px"
+                >
+                  <button
+                    v-if="m.content"
+                    class="btn btn-ghost btn-sm"
+                    @click="copyMessage(m)"
+                  >
+                    {{ t('kb.copy') }}
+                  </button>
+                  <button
+                    v-if="m.id"
+                    class="btn btn-ghost btn-sm"
+                    :class="{ 'qa-fb-active': m.feedback === 'LIKE' }"
+                    :disabled="!!m.feedback"
+                    @click="feedback(m, 'LIKE')"
+                  >
+                    {{ t('kb.helpful') }}
+                  </button>
+                  <button
+                    v-if="m.id"
+                    class="btn btn-ghost btn-sm"
+                    :class="{ 'qa-fb-active': m.feedback === 'DISLIKE' }"
+                    :disabled="!!m.feedback"
+                    @click="feedback(m, 'DISLIKE')"
+                  >
+                    {{ t('kb.notAccurate') }}
+                  </button>
+                  <button
+                    v-if="m.status === 'FAILED'"
+                    class="btn btn-ghost btn-sm"
+                    :disabled="sending"
+                    @click="retryMessage(m, i)"
+                  >
+                    {{ t('kb.retry') }}
+                  </button>
+                  <span v-if="m.feedback" class="qa-sub qa-fb-state">{{ t('kb.feedbackDone') }}</span>
                 </div>
               </div>
-              <div
-                v-if="m.role === 'assistant' && m.id && m.status !== 'GENERATING'"
-                class="kb-actions"
-                style="margin-top: 8px"
-              >
-                <button
-                  class="btn btn-ghost btn-sm"
-                  :class="{ 'qa-fb-active': m.feedback === 'LIKE' }"
-                  :disabled="!!m.feedback"
-                  @click="feedback(m, 'LIKE')"
-                >
-                  {{ t('kb.helpful') }}
-                </button>
-                <button
-                  class="btn btn-ghost btn-sm"
-                  :class="{ 'qa-fb-active': m.feedback === 'DISLIKE' }"
-                  :disabled="!!m.feedback"
-                  @click="feedback(m, 'DISLIKE')"
-                >
-                  {{ t('kb.notAccurate') }}
-                </button>
-                <span v-if="m.feedback" class="qa-sub qa-fb-state">{{ t('kb.feedbackDone') }}</span>
-              </div>
             </div>
-          </div>
+          </template>
         </div>
 
         <div class="chat-input-bar qa-input-bar">
@@ -713,8 +1094,22 @@ onBeforeUnmount(() => {
               rows="1"
               @keydown.enter.exact.prevent="send"
             ></textarea>
-            <button class="send-btn" :disabled="sending || uploadingAttachment || (!input.trim() && !attachments.length)" @click="send">
-              {{ sending ? '…' : '➤' }}
+            <button
+              v-if="sending"
+              class="send-btn qa-stop-btn"
+              :title="t('kb.stop')"
+              :aria-label="t('kb.stop')"
+              @click="stopGenerating"
+            >
+              ■
+            </button>
+            <button
+              v-else
+              class="send-btn"
+              :disabled="uploadingAttachment || (!input.trim() && !attachments.length)"
+              @click="send"
+            >
+              ➤
             </button>
           </div>
         </div>
@@ -951,6 +1346,11 @@ onBeforeUnmount(() => {
   overflow-y: auto;
   padding: 20px 24px;
 }
+.qa-load-older-wrap {
+  display: flex;
+  justify-content: center;
+  margin-bottom: 14px;
+}
 .qa-empty {
   display: flex;
   flex-direction: column;
@@ -982,6 +1382,30 @@ onBeforeUnmount(() => {
 .qa-empty-sub {
   font-size:calc(12px * var(--fs, 1));
   color: var(--text-3);
+}
+.qa-msg-bubble {
+  white-space: pre-wrap;
+}
+.qa-cite-ref {
+  color: var(--primary);
+  font-weight: 600;
+  cursor: pointer;
+  padding: 0 1px;
+  border-radius: 3px;
+}
+.qa-cite-ref:hover {
+  text-decoration: underline;
+  background: var(--primary-light);
+}
+.qa-stopped-hint {
+  margin-top: 4px;
+}
+.qa-cite-card {
+  transition: box-shadow 0.2s, background 0.2s;
+}
+.qa-cite-hit {
+  background: var(--primary-light);
+  box-shadow: 0 0 0 2px var(--primary);
 }
 .qa-msg-attach {
   display: flex;
@@ -1032,6 +1456,14 @@ onBeforeUnmount(() => {
 .chat-input-inner .tool-btn:disabled {
   opacity: 0.5;
   cursor: not-allowed;
+}
+.qa-stop-btn {
+  background: var(--red);
+  font-size:calc(14px * var(--fs, 1));
+}
+.qa-stop-btn:hover {
+  background: var(--red);
+  filter: brightness(0.94);
 }
 
 @media (max-width: 900px) {
