@@ -1,5 +1,6 @@
-# F1 告警通知路由：Prometheus 告警规则 → Alertmanager → alert-relay（飞书群自定义机器人卡片）
-# relay 收到 Webhook 后转成飞书卡片；A 机 .env 的 FEISHU_ALERT_WEBHOOK 未配置时 relay 只打日志、不报错。
+# F1 告警通知路由：Prometheus 告警规则 → Alertmanager → alert-relay（飞书应用机器人群卡片）
+# relay 收到 Webhook 后经 Open API（FEISHU_APP_ID/SECRET 换 token）发到 FEISHU_ALERT_CHAT_ID 所在群；
+# 该变量未配置时 relay 只打日志、不报错。
 # 注意：本文件由 /opt/yushou/docker-compose.yml 挂载到容器，修改后执行
 #   docker compose restart alertmanager   （或在容器内 amtool check-config 校验）
 global:

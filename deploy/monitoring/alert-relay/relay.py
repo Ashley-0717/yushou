@@ -1,23 +1,34 @@
 #!/usr/bin/env python3
-"""F1 告警通知转发器：Alertmanager Webhook -> 飞书群自定义机器人（卡片消息）。
+"""F1 告警通知转发器：Alertmanager Webhook -> 飞书自建应用机器人群消息（Open API 卡片）。
 
 只依赖 Python 标准库；由 docker-compose 的 alert-relay 服务运行，不对外暴露端口。
+飞书侧走**企业自建应用机器人**（不是群自定义机器人，无 Webhook / 签名密钥）：
+  1) POST {FEISHU_OPEN_API_BASE}/open-apis/auth/v3/tenant_access_token/internal
+     用 FEISHU_APP_ID / FEISHU_APP_SECRET 取 tenant_access_token 并缓存（到期前 5 分钟刷新）；
+  2) POST {FEISHU_OPEN_API_BASE}/open-apis/im/v1/messages?receive_id_type=chat_id
+     发送 msg_type=interactive 的卡片（content 为卡片 JSON 字符串）。
+前置条件：应用已开通 im:message:send_as_bot 且版本已发布，应用机器人已被拉入目标群。
+
 环境变量：
-  FEISHU_ALERT_WEBHOOK  飞书群自定义机器人 webhook 地址；为空时只记录日志、返回 204（不报错、不重试）
-  FEISHU_ALERT_SECRET   机器人开启"签名校验"时的密钥（可选）
-  FEISHU_ALERT_KEYWORD  消息前缀关键词（机器人开启"自定义关键词"时需包含在消息中；默认"御助手告警"）
-  RELAY_PORT            监听端口，默认 9099
+  FEISHU_APP_ID / FEISHU_APP_SECRET  自建应用凭据（与 api 共用，A 机 .env 已有）
+  FEISHU_ALERT_CHAT_ID               告警目标群 chat_id（oc_xxx）；为空时只记录日志、返回 204
+  FEISHU_ALERT_KEYWORD               卡片标题前缀关键词（默认"御助手告警"，便于群内搜索）
+  FEISHU_OPEN_API_BASE               开放平台地址，默认 https://open.feishu.cn（测试/代理可覆盖）
+  RELAY_PORT                         监听端口，默认 9099
+
+命令行辅助：
+  python relay.py --list-chats        列出应用机器人所在的群（chat_id + 群名），用于填写 FEISHU_ALERT_CHAT_ID
 """
 from __future__ import annotations
 
-import base64
-import hashlib
-import hmac
 import json
 import logging
 import os
+import sys
+import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
@@ -28,7 +39,21 @@ MAX_BODY_BYTES = 1024 * 1024
 MAX_ALERTS_IN_CARD = 10
 MAX_TEXT_PER_FIELD = 300
 DEFAULT_KEYWORD = "御助手告警"
+DEFAULT_API_BASE = "https://open.feishu.cn"
 FEISHU_TIMEOUT_SECONDS = 5.0
+TOKEN_REFRESH_MARGIN_SECONDS = 300
+# tenant_access_token 无效 / 过期：刷新 token 后重试一次
+TOKEN_INVALID_CODES = {99991663, 99991668}
+
+
+class FeishuCallError(Exception):
+    """飞书调用失败。retryable=网络/5xx（交给 Alertmanager 重发）；否则为业务错误（只记日志）。"""
+
+    def __init__(self, detail: str, *, retryable: bool = False, code: int | None = None) -> None:
+        super().__init__(detail)
+        self.detail = detail
+        self.retryable = retryable
+        self.code = code
 
 
 def _truncate(text: Any, limit: int = MAX_TEXT_PER_FIELD) -> str:
@@ -36,15 +61,8 @@ def _truncate(text: Any, limit: int = MAX_TEXT_PER_FIELD) -> str:
     return value if len(value) <= limit else value[: limit - 1] + "…"
 
 
-def feishu_sign(secret: str, timestamp: str) -> str:
-    """飞书自定义机器人签名：以 "{timestamp}\\n{secret}" 为 key，对空串做 HMAC-SHA256 再 Base64。"""
-    string_to_sign = f"{timestamp}\n{secret}"
-    digest = hmac.new(string_to_sign.encode("utf-8"), b"", digestmod=hashlib.sha256).digest()
-    return base64.b64encode(digest).decode("utf-8")
-
-
 def build_feishu_card(payload: dict, keyword: str = "") -> dict:
-    """把 Alertmanager webhook payload（v4）转换为飞书卡片消息（msg_type=interactive）。"""
+    """把 Alertmanager webhook payload（v4）转换为飞书卡片对象（im/v1/messages 的 content）。"""
     status = str(payload.get("status") or "firing")
     alerts = payload.get("alerts") or []
     resolved = status == "resolved"
@@ -80,70 +98,160 @@ def build_feishu_card(payload: dict, keyword: str = "") -> dict:
     if not elements:
         elements.append({"tag": "div", "text": {"tag": "lark_md", "content": "（空告警组）"}})
     return {
-        "msg_type": "interactive",
-        "card": {
-            "config": {"wide_screen_mode": True},
-            "header": {
-                "template": "green" if resolved else "red",
-                "title": {"tag": "plain_text", "content": header[:120]},
-            },
-            "elements": elements,
+        "config": {"wide_screen_mode": True},
+        "header": {
+            "template": "green" if resolved else "red",
+            "title": {"tag": "plain_text", "content": header[:120]},
         },
+        "elements": elements,
     }
 
 
-def build_feishu_payload(payload: dict, secret: str = "", keyword: str = "") -> dict:
-    """卡片消息 + 可选签名（开启签名校验时飞书要求 timestamp 与 sign 同传）。"""
-    message = build_feishu_card(payload, keyword=keyword)
-    if secret:
-        timestamp = str(int(time.time()))
-        message["timestamp"] = timestamp
-        message["sign"] = feishu_sign(secret, timestamp)
-    return message
+def build_open_api_body(payload: dict, chat_id: str, keyword: str = "") -> dict:
+    """构造 im/v1/messages 请求体：卡片对象序列化为字符串放入 content。"""
+    card = build_feishu_card(payload, keyword=keyword)
+    return {
+        "receive_id": chat_id,
+        "msg_type": "interactive",
+        "content": json.dumps(card, ensure_ascii=False),
+    }
 
 
-def _feishu_response_ok(http_status: int, body: str) -> tuple[bool, str]:
-    """解析飞书机器人响应：HTTP 200 且业务 code==0（或旧版 StatusCode==0）才算成功。"""
-    if http_status != 200:
-        return False, f"http={http_status} body={body[:200]}"
-    if not body.strip():
-        return True, "ok"
-    try:
-        data = json.loads(body)
-    except ValueError:
-        return True, "ok"
-    code = data.get("code", data.get("StatusCode"))
-    if code == 0:
-        return True, "ok"
-    return False, f"code={code} msg={data.get('msg') or data.get('StatusMessage')}"
+class FeishuClient:
+    """飞书开放平台最小客户端：tenant_access_token（缓存/刷新）+ 发群卡片 + 列出机器人所在群。"""
 
+    def __init__(
+        self,
+        api_base: str,
+        app_id: str,
+        app_secret: str,
+        timeout: float = FEISHU_TIMEOUT_SECONDS,
+    ) -> None:
+        self._api_base = (api_base or DEFAULT_API_BASE).rstrip("/")
+        self._app_id = app_id
+        self._app_secret = app_secret
+        self._timeout = timeout
+        self._token: str | None = None
+        self._token_expiry = 0.0
+        self._lock = threading.Lock()
 
-def post_to_feishu(webhook: str, message: dict, timeout: float = FEISHU_TIMEOUT_SECONDS) -> tuple[bool, bool, str]:
-    """发送到飞书机器人，返回 (是否成功, 是否值得重试, 摘要)。
-
-    - 网络异常 / 超时 / 5xx：值得重试（调用方返回 502，由 Alertmanager 按 group_interval 重发）
-    - 飞书业务错误（HTTP 200 但 code!=0，如签名失败、关键词不匹配）：重试无意义，只记错误
-    """
-    request = urllib.request.Request(
-        webhook,
-        data=json.dumps(message, ensure_ascii=False).encode("utf-8"),
-        headers={"Content-Type": "application/json; charset=utf-8"},
-        method="POST",
-    )
-    try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
-            body = response.read().decode("utf-8", errors="replace")
-            ok, detail = _feishu_response_ok(response.status, body)
-            return ok, (not ok and response.status >= 500), detail
-    except urllib.error.HTTPError as exc:
-        body = ""
+    def _request_json(self, request: urllib.request.Request) -> dict:
         try:
-            body = exc.read().decode("utf-8", errors="replace")
-        except Exception:  # noqa: BLE001 - 读取错误体失败不影响错误判定
-            pass
-        return False, exc.code >= 500, f"http={exc.code} body={body[:200]}"
-    except (urllib.error.URLError, TimeoutError, OSError) as exc:
-        return False, True, f"network error: {exc}"
+            with urllib.request.urlopen(request, timeout=self._timeout) as response:
+                body = response.read().decode("utf-8", errors="replace")
+        except urllib.error.HTTPError as exc:
+            error_body = ""
+            try:
+                error_body = exc.read().decode("utf-8", errors="replace")
+            except Exception:  # noqa: BLE001 - 读取错误体失败不影响错误判定
+                pass
+            if exc.code >= 500:
+                raise FeishuCallError(f"http={exc.code} body={error_body[:200]}", retryable=True) from exc
+            try:
+                return json.loads(error_body)
+            except ValueError as parse_error:
+                raise FeishuCallError(
+                    f"http={exc.code} body={error_body[:200]}", retryable=False
+                ) from parse_error
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            raise FeishuCallError(f"network error: {exc}", retryable=True) from exc
+        try:
+            data = json.loads(body)
+        except ValueError as exc:
+            raise FeishuCallError(f"non-json response: {body[:200]}", retryable=False) from exc
+        if not isinstance(data, dict):
+            raise FeishuCallError(f"unexpected response: {body[:200]}", retryable=False)
+        return data
+
+    def tenant_token(self, force_refresh: bool = False) -> str:
+        with self._lock:
+            now = time.time()
+            if not force_refresh and self._token and now < self._token_expiry:
+                return self._token
+            url = f"{self._api_base}/open-apis/auth/v3/tenant_access_token/internal"
+            body = json.dumps({"app_id": self._app_id, "app_secret": self._app_secret}).encode("utf-8")
+            request = urllib.request.Request(
+                url,
+                data=body,
+                headers={"Content-Type": "application/json; charset=utf-8"},
+                method="POST",
+            )
+            result = self._request_json(request)
+            token = result.get("tenant_access_token")
+            if result.get("code") != 0 or not token:
+                raise FeishuCallError(
+                    f"tenant_access_token failed: code={result.get('code')} msg={result.get('msg')}",
+                    retryable=False,
+                    code=result.get("code") if isinstance(result.get("code"), int) else None,
+                )
+            try:
+                expire = int(result.get("expire") or 7200)
+            except (TypeError, ValueError):
+                expire = 7200
+            self._token = str(token)
+            self._token_expiry = now + max(expire - TOKEN_REFRESH_MARGIN_SECONDS, 60)
+            return self._token
+
+    def send_card(self, chat_id: str, payload: dict, keyword: str = "") -> str:
+        """发送告警卡片到群；token 失效时自动刷新并重试一次。返回 message_id。"""
+        query = urllib.parse.urlencode({"receive_id_type": "chat_id"})
+        url = f"{self._api_base}/open-apis/im/v1/messages?{query}"
+        body = json.dumps(build_open_api_body(payload, chat_id, keyword), ensure_ascii=False).encode("utf-8")
+        for attempt in range(2):
+            token = self.tenant_token(force_refresh=attempt > 0)
+            request = urllib.request.Request(
+                url,
+                data=body,
+                headers={
+                    "Content-Type": "application/json; charset=utf-8",
+                    "Authorization": f"Bearer {token}",
+                },
+                method="POST",
+            )
+            result = self._request_json(request)
+            code = result.get("code")
+            if code == 0:
+                data = result.get("data") or {}
+                return str(data.get("message_id") or "")
+            if code in TOKEN_INVALID_CODES and attempt == 0:
+                LOG.info("tenant_access_token 失效（code=%s），刷新后重试一次", code)
+                continue
+            raise FeishuCallError(
+                f"send failed: code={code} msg={result.get('msg')}",
+                retryable=False,
+                code=code if isinstance(code, int) else None,
+            )
+        raise FeishuCallError("send failed after token refresh", retryable=False)
+
+    def list_chats(self) -> list[dict]:
+        """列出应用机器人所在的群（用于找值班群 chat_id）。需要 im:chat:readonly。"""
+        token = self.tenant_token()
+        url = f"{self._api_base}/open-apis/im/v1/chats?page_size=50"
+        request = urllib.request.Request(url, headers={"Authorization": f"Bearer {token}"}, method="GET")
+        result = self._request_json(request)
+        if result.get("code") in TOKEN_INVALID_CODES:
+            token = self.tenant_token(force_refresh=True)
+            request = urllib.request.Request(url, headers={"Authorization": f"Bearer {token}"}, method="GET")
+            result = self._request_json(request)
+        if result.get("code") != 0:
+            raise FeishuCallError(f"list chats failed: code={result.get('code')} msg={result.get('msg')}")
+        data = result.get("data") or {}
+        items = data.get("items") or []
+        return [item for item in items if isinstance(item, dict)]
+
+
+def create_server(
+    port: int,
+    *,
+    client: FeishuClient | None = None,
+    chat_id: str = "",
+    keyword: str = DEFAULT_KEYWORD,
+) -> ThreadingHTTPServer:
+    server = ThreadingHTTPServer(("0.0.0.0", port), RelayHandler)
+    server.feishu_client = client  # type: ignore[attr-defined]
+    server.alert_chat_id = chat_id  # type: ignore[attr-defined]
+    server.alert_keyword = keyword  # type: ignore[attr-defined]
+    return server
 
 
 class RelayHandler(BaseHTTPRequestHandler):
@@ -186,37 +294,80 @@ class RelayHandler(BaseHTTPRequestHandler):
             return
         status = str(payload.get("status") or "firing")
         alerts = payload.get("alerts") or []
-        webhook = os.environ.get("FEISHU_ALERT_WEBHOOK", "").strip()
-        secret = os.environ.get("FEISHU_ALERT_SECRET", "").strip()
-        keyword = os.environ.get("FEISHU_ALERT_KEYWORD", DEFAULT_KEYWORD).strip()
-        if not webhook:
+        client: FeishuClient | None = getattr(self.server, "feishu_client", None)
+        chat_id: str = getattr(self.server, "alert_chat_id", "")
+        keyword: str = getattr(self.server, "alert_keyword", DEFAULT_KEYWORD)
+        if client is None or not chat_id:
             LOG.info(
-                "FEISHU_ALERT_WEBHOOK 未配置，跳过发送：status=%s alerts=%d receiver=%s",
+                "FEISHU_APP_ID / FEISHU_APP_SECRET / FEISHU_ALERT_CHAT_ID 未配置完整，跳过发送："
+                "status=%s alerts=%d receiver=%s",
                 status,
                 len(alerts),
                 payload.get("receiver"),
             )
             self._send(204)
             return
-        message = build_feishu_payload(payload, secret=secret, keyword=keyword)
-        ok, retryable, detail = post_to_feishu(webhook, message)
-        if ok:
-            LOG.info("飞书告警已发送：status=%s alerts=%d", status, len(alerts))
-            self._send(200, b"ok")
-        else:
-            LOG.error("飞书告警发送失败（retryable=%s）：status=%s alerts=%d detail=%s", retryable, status, len(alerts), detail)
-            self._send(502 if retryable else 200, b"feishu send failed")
+        try:
+            message_id = client.send_card(chat_id, payload, keyword)
+        except FeishuCallError as exc:
+            LOG.error(
+                "飞书告警发送失败（retryable=%s）：status=%s alerts=%d detail=%s",
+                exc.retryable,
+                status,
+                len(alerts),
+                exc.detail,
+            )
+            self._send(502 if exc.retryable else 200, b"feishu send failed")
+            return
+        LOG.info("飞书告警已发送：status=%s alerts=%d message_id=%s", status, len(alerts), message_id)
+        self._send(200, b"ok")
 
     def log_message(self, format: str, *args: Any) -> None:  # noqa: A002 - 覆盖以统一日志格式
         LOG.info("%s - %s", self.address_string(), format % args)
 
 
+def _build_client_from_env() -> FeishuClient | None:
+    app_id = os.environ.get("FEISHU_APP_ID", "").strip()
+    app_secret = os.environ.get("FEISHU_APP_SECRET", "").strip()
+    if not app_id or not app_secret:
+        return None
+    api_base = os.environ.get("FEISHU_OPEN_API_BASE", DEFAULT_API_BASE).strip() or DEFAULT_API_BASE
+    return FeishuClient(api_base, app_id, app_secret)
+
+
+def _run_list_chats() -> int:
+    client = _build_client_from_env()
+    if client is None:
+        print("FEISHU_APP_ID / FEISHU_APP_SECRET 未配置", file=sys.stderr)
+        return 1
+    try:
+        items = client.list_chats()
+    except FeishuCallError as exc:
+        print(f"列出群失败：{exc.detail}", file=sys.stderr)
+        return 1
+    if not items:
+        print("应用机器人尚未加入任何群（请先把御助手应用机器人拉进目标群）")
+        return 0
+    for item in items:
+        print(f"{item.get('chat_id', '')}\t{item.get('name', '')}")
+    return 0
+
+
 def main() -> None:
+    if "--list-chats" in sys.argv[1:]:
+        sys.exit(_run_list_chats())
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
     port = int(os.environ.get("RELAY_PORT", "9099"))
-    configured = "configured" if os.environ.get("FEISHU_ALERT_WEBHOOK", "").strip() else "MISSING"
-    server = ThreadingHTTPServer(("0.0.0.0", port), RelayHandler)
-    LOG.info("alert-relay listening on :%d (FEISHU_ALERT_WEBHOOK=%s)", port, configured)
+    chat_id = os.environ.get("FEISHU_ALERT_CHAT_ID", "").strip()
+    keyword = os.environ.get("FEISHU_ALERT_KEYWORD", DEFAULT_KEYWORD).strip()
+    client = _build_client_from_env()
+    server = create_server(port, client=client, chat_id=chat_id, keyword=keyword)
+    LOG.info(
+        "alert-relay listening on :%d (FEISHU_APP_ID/SECRET=%s, FEISHU_ALERT_CHAT_ID=%s)",
+        port,
+        "configured" if client else "MISSING",
+        "configured" if chat_id else "MISSING",
+    )
     server.serve_forever()
 
 

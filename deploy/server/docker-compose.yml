@@ -75,7 +75,7 @@ services:
 
   # ===== F1 监控告警（可选组件，仅内网可达）=====
   # - Prometheus 通过 compose 内网抓取 api:8080/actuator/prometheus（api 端口未映射到宿主机）
-  # - 告警链路：Prometheus 规则 → alertmanager(分组/抑制) → alert-relay(转飞书卡片) → 飞书群自定义机器人
+  # - 告警链路：Prometheus 规则 → alertmanager(分组/抑制) → alert-relay(转飞书卡片) → 飞书应用机器人发群（Open API）
   # - 9090 / 3000 / 9093 只绑定 127.0.0.1，不暴露公网；alert-relay 不映射端口，仅 compose 内网
   #   通过 SSH 隧道访问：
   #   ssh -L 9090:127.0.0.1:9090 -L 3000:127.0.0.1:3000 -L 9093:127.0.0.1:9093 root@<A机>
@@ -145,15 +145,18 @@ services:
         limits:
           memory: 128M
 
-  # 飞书转发器：接收 Alertmanager Webhook，转成飞书群自定义机器人卡片消息（FEISHU_ALERT_WEBHOOK 未配置时只打日志）
+  # 飞书转发器：接收 Alertmanager Webhook，经自建应用机器人 Open API 发卡片到告警群
+  # （不是群自定义机器人：复用 FEISHU_APP_ID/SECRET 换 tenant_access_token；FEISHU_ALERT_CHAT_ID 未配置时只打日志）
   alert-relay:
     image: python:3.12-alpine
     container_name: yushou-alert-relay
     restart: unless-stopped
     environment:
-      FEISHU_ALERT_WEBHOOK: ${FEISHU_ALERT_WEBHOOK:-}
-      FEISHU_ALERT_SECRET: ${FEISHU_ALERT_SECRET:-}
+      FEISHU_APP_ID: ${FEISHU_APP_ID}
+      FEISHU_APP_SECRET: ${FEISHU_APP_SECRET}
+      FEISHU_ALERT_CHAT_ID: ${FEISHU_ALERT_CHAT_ID:-}
       FEISHU_ALERT_KEYWORD: ${FEISHU_ALERT_KEYWORD:-御助手告警}
+      FEISHU_OPEN_API_BASE: ${FEISHU_OPEN_API_BASE:-https://open.feishu.cn}
       PYTHONIOENCODING: utf-8
       PYTHONUNBUFFERED: "1"
     volumes:
