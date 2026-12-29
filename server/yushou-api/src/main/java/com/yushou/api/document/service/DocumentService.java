@@ -31,6 +31,9 @@ public interface DocumentService {
 
     DocumentView detail(String documentIdRaw);
 
+    /** 8.3.1 修改文档信息（名称/密级；乐观锁 version） */
+    DocumentView update(String documentIdRaw, com.yushou.api.document.dto.UpdateDocumentRequest request);
+
     // ------------------------------------------------------------------ 8.4 删除文档（进入确认单）
 
     DocumentDeleteOutcome delete(String documentIdRaw);

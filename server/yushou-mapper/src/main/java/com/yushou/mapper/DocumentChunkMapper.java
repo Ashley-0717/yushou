@@ -61,6 +61,26 @@ public interface DocumentChunkMapper extends BaseMapper<DocumentChunk> {
     int updateSensitivityByKb(@Param("tenantId") long tenantId, @Param("kbId") long kbId,
                               @Param("kbLevel") String kbLevel);
 
+    /**
+     * 文档密级变更后同步该文档已有切片密级：按 max(文档密级, 所属知识库密级) 重算，
+     * 保证上调 L3 后旧切片脱敏立即生效、下调后不再过度脱敏。
+     */
+    @Update("""
+            UPDATE document_chunk dc
+               SET sensitivity_level = COALESCE((
+                     SELECT CASE
+                              WHEN d.sensitivity_level = 'L3' OR kb.sensitivity_level = 'L3' THEN 'L3'
+                              WHEN d.sensitivity_level = 'L2' OR kb.sensitivity_level = 'L2' THEN 'L2'
+                              ELSE 'L1'
+                            END
+                     FROM document d
+                     JOIN knowledge_base kb ON kb.id = dc.kb_id AND kb.tenant_id = dc.tenant_id
+                     WHERE d.id = dc.document_id AND d.tenant_id = dc.tenant_id
+                   ), 'L2')
+             WHERE dc.tenant_id = #{tenantId} AND dc.document_id = #{documentId} AND dc.deleted_at IS NULL
+            """)
+    int updateSensitivityByDocument(@Param("tenantId") long tenantId, @Param("documentId") long documentId);
+
     /** 重建执行前清理目标版本的残留切片（上一次失败回滚/重试留下的残渣），保证重建可重入 */
     @Delete("""
             DELETE FROM document_chunk
