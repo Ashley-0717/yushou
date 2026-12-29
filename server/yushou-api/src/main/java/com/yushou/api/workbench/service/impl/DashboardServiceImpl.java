@@ -178,25 +178,45 @@ public class DashboardServiceImpl implements DashboardService {
 
     private WorkItemsSummary loadWorkItems(long tenantId, long userId,
                                            OffsetDateTime dayStart, OffsetDateTime dayEnd, OffsetDateTime now) {
-        long pendingCount = workItemMapper.selectCount(openWorkItemQuery(tenantId, userId));
+        // 我的待办只展示未过期的待办；已过截止时间的算过期任务，不在工作台这里显示
+        long pendingCount = workItemMapper.selectCount(activeWorkItemQuery(tenantId, userId, now));
         long dueTodayCount = workItemMapper.selectCount(openWorkItemQuery(tenantId, userId)
                 .ge(WorkItem::getDueTime, dayStart)
                 .lt(WorkItem::getDueTime, dayEnd));
         long overdueCount = workItemMapper.selectCount(openWorkItemQuery(tenantId, userId)
                 .lt(WorkItem::getDueTime, now));
-        List<WorkItem> topItems = workItemMapper.selectList(openWorkItemQuery(tenantId, userId)
-                .last("ORDER BY due_time ASC NULLS LAST, id DESC LIMIT 5"));
-        List<WorkItemBrief> briefs = topItems.stream()
-                .map(w -> new WorkItemBrief(
-                        String.valueOf(w.getId()),
-                        nullToEmpty(w.getTitle()),
-                        nullToEmpty(w.getStatus()),
-                        nullToEmpty(w.getPriority()),
-                        TimeFormat.gmt(w.getDueTime()),
-                        nullToEmpty(w.getOwnerName()),
-                        w.getVersion() == null ? 0 : w.getVersion()))
-                .toList();
-        return new WorkItemsSummary(pendingCount, dueTodayCount, overdueCount, briefs);
+        // 排序：先按程度（紧急 > 高 > 中 > 低），同程度再按截止时间从近到远
+        List<WorkItem> topItems = workItemMapper.selectList(activeWorkItemQuery(tenantId, userId, now)
+                .last("ORDER BY CASE priority WHEN 'URGENT' THEN 0 WHEN 'HIGH' THEN 1 "
+                        + "WHEN 'MEDIUM' THEN 2 WHEN 'LOW' THEN 3 ELSE 4 END, "
+                        + "due_time ASC NULLS LAST, id DESC LIMIT 5"));
+        List<WorkItemBrief> briefs = topItems.stream().map(this::toBrief).toList();
+        // 今日已完成：勾选后不立即从工作台消失，保留在卡片中并可撤销；只取当天完成、最多 2 条（卡片总计最多 7 行）
+        List<WorkItem> completed = workItemMapper.selectList(new LambdaQueryWrapper<WorkItem>()
+                .eq(WorkItem::getTenantId, tenantId)
+                .eq(WorkItem::getOwnerId, userId)
+                .eq(WorkItem::getStatus, "DONE")
+                .isNull(WorkItem::getDeletedAt)
+                .ge(WorkItem::getCompletedAt, dayStart)
+                .lt(WorkItem::getCompletedAt, dayEnd)
+                .orderByDesc(WorkItem::getCompletedAt)
+                .last("LIMIT 2"));
+        List<WorkItemBrief> completedBriefs = completed == null
+                ? List.of()
+                : completed.stream().map(this::toBrief).toList();
+        return new WorkItemsSummary(pendingCount, dueTodayCount, overdueCount, briefs, completedBriefs);
+    }
+
+    private WorkItemBrief toBrief(WorkItem w) {
+        return new WorkItemBrief(
+                String.valueOf(w.getId()),
+                nullToEmpty(w.getTitle()),
+                nullToEmpty(w.getStatus()),
+                nullToEmpty(w.getPriority()),
+                TimeFormat.gmt(w.getDueTime()),
+                nullToEmpty(w.getOwnerName()),
+                w.getVersion() == null ? 0 : w.getVersion(),
+                TimeFormat.gmt(w.getCompletedAt()));
     }
 
     /** 每次调用返回新的条件对象，避免条件在多次查询间累加 */
@@ -208,14 +228,20 @@ public class DashboardServiceImpl implements DashboardService {
                 .isNull(WorkItem::getDeletedAt);
     }
 
+    /** 未过期的待办：没设截止时间，或截止时间还没到 */
+    private LambdaQueryWrapper<WorkItem> activeWorkItemQuery(long tenantId, long userId, OffsetDateTime now) {
+        return openWorkItemQuery(tenantId, userId)
+                .and(w -> w.isNull(WorkItem::getDueTime).or().ge(WorkItem::getDueTime, now));
+    }
+
     private List<RecentTaskItem> loadRecentTasks(long tenantId, long userId) {
+        // 排序：未结束的任务在前（待开始/进行中/待确认/暂停），已结束的（成功/失败/取消）沉底，同档按更新时间从新到旧
         List<Task> tasks = taskMapper.selectList(new LambdaQueryWrapper<Task>()
                 .eq(Task::getTenantId, tenantId)
                 .eq(Task::getUserId, userId)
                 .isNull(Task::getConversationId)
-                .orderByDesc(Task::getUpdatedAt)
-                .orderByDesc(Task::getId)
-                .last("LIMIT 5"));
+                .last("ORDER BY CASE WHEN status IN ('SUCCEEDED', 'FAILED', 'CANCELLED') THEN 1 ELSE 0 END, "
+                        + "updated_at DESC, id DESC LIMIT 7"));
         return tasks.stream()
                 .map(t -> new RecentTaskItem(
                         String.valueOf(t.getId()),

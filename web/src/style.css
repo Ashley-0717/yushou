@@ -171,12 +171,50 @@ tr:hover td{background:#fafbfc}
 .scene-desc{font-size:calc(12px * var(--fs, 1));color:var(--text-2);line-height:calc(1.5 * var(--lh, 1))}
 .todo-item{display:flex;gap:10px;padding:12px 0;border-bottom:1px solid var(--border);align-items:flex-start}
 .todo-item:last-child{border-bottom:none}
-.todo-check{width:18px;height:18px;border-radius:5px;border:1.5px solid #d1d5db;margin-top:2px;cursor:pointer;flex-shrink:0;display:flex;align-items:center;justify-content:center;font-size:calc(11px * var(--fs, 1));color:#fff;transition:.15s}
+.todo-check{width:20px;height:20px;border-radius:6px;border:1.5px solid #d1d5db;margin-top:1px;cursor:pointer;flex-shrink:0;display:flex;align-items:center;justify-content:center;font-size:calc(12px * var(--fs, 1));color:#fff;transition:.15s}
+.todo-check:hover{border-color:var(--primary)}
 .todo-check.done{background:var(--green);border-color:var(--green)}
+.todo-check.done:hover{filter:brightness(.94)}
 .todo-check.disabled{cursor:not-allowed;opacity:.55}
 .todo-title{font-size:calc(13.5px * var(--fs, 1));font-weight:500}
 .todo-meta{font-size:calc(11.5px * var(--fs, 1));color:var(--text-3);margin-top:3px;display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.todo-due{white-space:nowrap}
+.todo-status{color:var(--text-3)}
 .todo-time{width:52px;flex-shrink:0;color:var(--primary);font-weight:600;font-size:calc(11.5px * var(--fs, 1));padding-top:2px}
+/* 工作台可点击条目（今日日程）与状态、已完成待办区 */
+.todo-item.clickable{cursor:pointer;border-radius:8px;padding-left:8px;padding-right:8px;margin-left:-8px;margin-right:-8px;transition:background .15s}
+.todo-item.clickable:hover{background:var(--surface-hover)}
+.todo-item.clickable:focus-visible{outline:2px solid var(--primary);outline-offset:-2px}
+.todo-chevron{flex-shrink:0;color:var(--text-3);font-size:calc(16px * var(--fs, 1));line-height:1;align-self:center;transition:transform .15s,color .15s}
+.todo-item.clickable:hover .todo-chevron{color:var(--primary);transform:translateX(2px)}
+.todo-item.done .todo-time,.todo-item.done .todo-meta{opacity:.55}
+.todo-item.done .todo-title{color:var(--text-3)}
+.sch-state{display:inline-block;margin-left:auto;padding:1px 7px;border-radius:999px;font-size:calc(10.5px * var(--fs, 1));font-weight:500;line-height:1.6;align-self:center;flex-shrink:0}
+.sch-state.ongoing{background:var(--green-bg);color:var(--green)}
+.sch-state.upcoming{background:var(--primary-light);color:var(--primary)}
+.sch-state.done{background:var(--surface-sunken);color:var(--text-3)}
+.todo-all-done{display:flex;align-items:center;gap:6px;font-size:calc(12.5px * var(--fs, 1));color:var(--green);background:var(--green-bg);border-radius:8px;padding:8px 10px}
+/* 工作台「我的待办」：未完成在前、今日已完成补足，合计固定 5 行（每行 70px），条数变化不改变卡片高度 */
+.todo-fixed-list{height:calc(350px * var(--fs, 1));overflow:hidden}
+.todo-fixed-list .todo-item{height:calc(70px * var(--fs, 1));padding-top:0;padding-bottom:0;align-items:center}
+.todo-fixed-list .todo-title{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.todo-fixed-list .todo-meta{flex-wrap:nowrap;overflow:hidden;white-space:nowrap}
+.todo-fixed-list .todo-meta > *{flex-shrink:0}
+/* 今日已完成：与未完成之间虚线分隔，标题灰字划线，截止/完成两行两列对齐 */
+.todo-item.done-item{border-top:1px dashed var(--border)}
+.todo-item.done-item:last-child{border-bottom:none}
+.todo-item.done-item .todo-check{margin-top:0}
+.done-title-row{display:flex;align-items:center;gap:6px;min-width:0}
+.done-title-row .todo-title{flex:1;min-width:0;color:var(--text-3);text-decoration:line-through;font-weight:500}
+.done-title-row .priority-tag{flex-shrink:0}
+.done-times{display:grid;grid-template-columns:auto 1fr;column-gap:8px;row-gap:0;margin-top:2px;font-size:calc(11.5px * var(--fs, 1));color:var(--text-3);font-variant-numeric:tabular-nums;line-height:1.45}
+.done-k,.done-v{white-space:nowrap}
+.done-v{overflow:hidden;text-overflow:ellipsis}
+.todo-more-slot{height:calc(26px * var(--fs, 1));line-height:calc(18px * var(--fs, 1));overflow:hidden}
+.todo-more-slot.invisible{visibility:hidden}
+.home-more-link{font-size:calc(12px * var(--fs, 1));color:var(--primary);cursor:pointer;padding-top:8px;text-align:right}
+.home-more-link:hover{text-decoration:underline}
+.home-more-note{font-size:calc(12px * var(--fs, 1));color:var(--text-3);padding-top:8px;text-align:right}
 
 /* ===== Meeting wizard ===== */
 .wizard{display:flex;gap:0;margin-bottom:24px;max-width:640px}
