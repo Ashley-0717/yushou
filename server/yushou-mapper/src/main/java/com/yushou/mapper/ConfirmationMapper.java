@@ -291,4 +291,22 @@ public interface ConfirmationMapper extends BaseMapper<Confirmation> {
         public OffsetDateTime getExpiresAt() { return expiresAt; }
         public void setExpiresAt(OffsetDateTime expiresAt) { this.expiresAt = expiresAt; }
     }
+
+    /** 任务中心手工任务生成的人工确认单（关联任务/步骤，审核通过后完成对应任务） */
+    @Insert("""
+            INSERT INTO confirmation
+              (id, tenant_id, confirmation_type, task_id, step_id, requested_by, title, summary,
+               payload, risk_level, status, version, expires_at, decision, execution_result,
+               created_at, updated_at)
+            VALUES
+              (#{id}, #{tenantId}, #{confirmationType}, #{taskId}, #{stepId}, #{requestedBy}, #{title}, #{summary},
+               CAST(#{payload} AS jsonb), #{riskLevel}, 'PENDING', 0, #{expiresAt}, '{}'::jsonb, '{}'::jsonb,
+               now(), now())
+            """)
+    int insertTaskConfirmation(@Param("id") long id, @Param("tenantId") long tenantId,
+                               @Param("confirmationType") String confirmationType,
+                               @Param("taskId") long taskId, @Param("stepId") Long stepId,
+                               @Param("requestedBy") long requestedBy, @Param("title") String title,
+                               @Param("summary") String summary, @Param("payload") String payload,
+                               @Param("riskLevel") String riskLevel, @Param("expiresAt") OffsetDateTime expiresAt);
 }

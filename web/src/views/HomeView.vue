@@ -55,7 +55,7 @@ const sceneStyle: Record<string, { path: string; ico: string; bg: string }> = {
 
 const scenes = ref<Array<{ path: string; ico: string; bg: string; name: string; desc: string }>>([])
 
-const recentTasks = ref<Array<{ name: string; scene: string; sceneClass: string; status: string; statusClass: string }>>([])
+const recentTasks = ref<Array<{ taskId: string; name: string; scene: string; sceneClass: string; status: string; statusClass: string }>>([])
 
 const todaySchedule = ref<Array<{ time: string; title: string; count: number; location: string }>>([])
 
@@ -138,6 +138,7 @@ async function loadOverview() {
   heroState.value = 'ready'
 
   recentTasks.value = recent.slice(0, 5).map((task: any) => ({
+    taskId: task.taskId || '',
     name: task.title || task.name || '',
     scene: task.scene || '',
     sceneClass: sceneClass(task.scene || ''),
@@ -366,7 +367,12 @@ onMounted(refresh)
                 <th>{{ t('home.thScene') }}</th>
                 <th>{{ t('home.thStatus') }}</th>
               </tr>
-              <tr v-for="(task, idx) in recentTasks" :key="`${task.name}-${idx}`">
+              <tr
+                v-for="(task, idx) in recentTasks"
+                :key="`${task.name}-${idx}`"
+                style="cursor: pointer"
+                @click="task.taskId && go(`/tasks?taskId=${encodeURIComponent(task.taskId)}`)"
+              >
                 <td>{{ task.name || t('home.unnamedTask') }}</td>
                 <td><span class="tag" :class="task.sceneClass">{{ task.scene || t('home.defaultScene') }}</span></td>
                 <td><span class="tag" :class="task.statusClass">{{ task.status || t('home.inProgress') }}</span></td>

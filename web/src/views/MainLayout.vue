@@ -27,6 +27,7 @@ const sceneMenus = computed(() =>
     { path: '/kb', ico: '🔍', label: t('nav.kb'), permissions: ['kb:read'] },
     { path: '/calendar', ico: '📅', label: t('nav.calendar'), permissions: ['schedule:read', 'work_item:read', 'schedule:manage', 'work_item:manage'] },
     { path: '/docs', ico: '📄', label: t('nav.docs'), permissions: ['document:read', 'document:upload', 'document:process'] },
+    { path: '/tasks', ico: '🧭', label: t('nav.tasks'), permissions: ['task:read', 'task:manage'] },
   ].filter((m) => hasAnyPermission(m.permissions)),
 )
 

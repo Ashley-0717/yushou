@@ -25,7 +25,6 @@ import com.yushou.mapper.ConversationMapper;
 import com.yushou.mapper.ConversationMessageMapper;
 import com.yushou.mapper.DocumentMapper;
 import com.yushou.mapper.FileObjectMapper;
-import com.yushou.mapper.KnowledgeBaseMapper;
 import com.yushou.mapper.TaskEventMapper;
 import com.yushou.mapper.TaskMapper;
 import com.yushou.mapper.TaskStepMapper;
@@ -33,7 +32,6 @@ import com.yushou.model.entity.Conversation;
 import com.yushou.model.entity.ConversationMessage;
 import com.yushou.model.entity.Document;
 import com.yushou.model.entity.FileObject;
-import com.yushou.model.entity.KnowledgeBase;
 import com.yushou.model.entity.Task;
 import com.yushou.model.entity.TaskEvent;
 import com.yushou.model.entity.TaskStep;
@@ -89,7 +87,6 @@ class TaskCenterServiceImplTest {
     private ConversationMessageMapper messageMapper;
     private FileObjectMapper fileObjectMapper;
     private DocumentMapper documentMapper;
-    private KnowledgeBaseMapper kbMapper;
     private AuditService audit;
     private ObjectMapper objectMapper;
     private ThreadPoolTaskExecutor sseExecutor;
@@ -110,13 +107,12 @@ class TaskCenterServiceImplTest {
         messageMapper = mock(ConversationMessageMapper.class);
         fileObjectMapper = mock(FileObjectMapper.class);
         documentMapper = mock(DocumentMapper.class);
-        kbMapper = mock(KnowledgeBaseMapper.class);
         audit = mock(AuditService.class);
         objectMapper = new ObjectMapper();
         sseExecutor = mock(ThreadPoolTaskExecutor.class);
         service = new TaskCenterServiceImpl(taskExecution, taskRunService, taskMapper, stepMapper,
                 eventMapper, confirmationMapper, kbAccess, docAccess, conversationMapper, messageMapper,
-                fileObjectMapper, documentMapper, kbMapper, audit, new RoleBasedDataScope(), objectMapper,
+                fileObjectMapper, documentMapper, audit, new RoleBasedDataScope(), objectMapper,
                 sseExecutor);
         withUser(USER_ID, "300", "EMPLOYEE");
     }
@@ -172,7 +168,7 @@ class TaskCenterServiceImplTest {
     }
 
     private CreateTaskRequest req(Map<String, Object> input) {
-        return new CreateTaskRequest("KNOWLEDGE_QA", null, input, null, null);
+        return new CreateTaskRequest("TASK_COLLABORATION", null, input, null, null);
     }
 
     private Map<String, Object> textInput(String text) {
@@ -196,18 +192,18 @@ class TaskCenterServiceImplTest {
         ArgumentCaptor<Map<String, Object>> inputCaptor = ArgumentCaptor.forClass(Map.class);
         @SuppressWarnings("unchecked")
         ArgumentCaptor<List<String>> agentsCaptor = ArgumentCaptor.forClass(List.class);
-        verify(taskExecution).createTask(eq(taskId), eq(TENANT_ID), eq(USER_ID_L), eq("KNOWLEDGE_QA"),
-                eq("知识问答：你好"), isNull(), isNull(), inputCaptor.capture(), agentsCaptor.capture());
+        verify(taskExecution).createTask(eq(taskId), eq(TENANT_ID), eq(USER_ID_L), eq("TASK_COLLABORATION"),
+                eq("任务协同：你好"), isNull(), isNull(), inputCaptor.capture(), agentsCaptor.capture());
         Map<String, Object> normalized = inputCaptor.getValue();
         assertThat(normalized).containsEntry("text", "你好")
                 .containsEntry("attachments", List.of())
                 .containsEntry("parameters", Map.of());
-        assertThat(agentsCaptor.getValue()).containsExactly("SUPERVISOR", "KNOWLEDGE_QA_AGENT");
+        assertThat(agentsCaptor.getValue()).containsExactly("SUPERVISOR", "TASK_AGENT");
 
         verify(audit).record(user, TENANT_ID, USER_ID_L, "TASK_CREATE", "TASK",
-                String.valueOf(taskId), "KNOWLEDGE_QA:知识问答：你好", taskId);
+                String.valueOf(taskId), "TASK_COLLABORATION:任务协同：你好", taskId);
         verify(taskRunService).submit(eq(taskId), eq(TENANT_ID), eq(USER_ID_L), eq(user),
-                eq("KNOWLEDGE_QA"), anyString());
+                eq("TASK_COLLABORATION"), anyString());
     }
 
     @Test
@@ -250,8 +246,8 @@ class TaskCenterServiceImplTest {
         long taskId = Long.parseLong(response.taskId());
         @SuppressWarnings("unchecked")
         ArgumentCaptor<Map<String, Object>> inputCaptor = ArgumentCaptor.forClass(Map.class);
-        verify(taskExecution).createTask(eq(taskId), eq(TENANT_ID), eq(USER_ID_L), eq("KNOWLEDGE_QA"),
-                eq("知识问答：附件 report.pdf"), isNull(), isNull(), inputCaptor.capture(), any());
+        verify(taskExecution).createTask(eq(taskId), eq(TENANT_ID), eq(USER_ID_L), eq("TASK_COLLABORATION"),
+                eq("任务协同：附件 report.pdf"), isNull(), isNull(), inputCaptor.capture(), any());
         verify(fileObjectMapper, times(1)).selectActive(501L, TENANT_ID);
         @SuppressWarnings("unchecked")
         List<Map<String, Object>> attachments = (List<Map<String, Object>>) inputCaptor.getValue().get("attachments");
@@ -301,12 +297,12 @@ class TaskCenterServiceImplTest {
         message.setConversationId(7001L);
         when(messageMapper.selectById(8001L, TENANT_ID)).thenReturn(message);
 
-        TaskAcceptedResponse response = service.create(new CreateTaskRequest("KNOWLEDGE_QA", null,
+        TaskAcceptedResponse response = service.create(new CreateTaskRequest("TASK_COLLABORATION", null,
                 textInput("hi"), null, "8001"));
 
         long taskId = Long.parseLong(response.taskId());
-        verify(taskExecution).createTask(eq(taskId), eq(TENANT_ID), eq(USER_ID_L), eq("KNOWLEDGE_QA"),
-                eq("知识问答：hi"), eq(7001L), eq(8001L), any(), any());
+        verify(taskExecution).createTask(eq(taskId), eq(TENANT_ID), eq(USER_ID_L), eq("TASK_COLLABORATION"),
+                eq("任务协同：hi"), eq(7001L), eq(8001L), any(), any());
         verify(conversationMapper, never()).selectActive(anyLong(), anyLong());
     }
 
@@ -335,32 +331,6 @@ class TaskCenterServiceImplTest {
         assertThat(normalizedParams).containsEntry("documentIds", List.of("11", "12"));
         verify(docAccess, times(1)).requireReadable(doc11, user);
         verify(docAccess, times(1)).requireReadable(doc12, user);
-    }
-
-    @Test
-    void createWithKnowledgeBaseParametersValidatesAccessAndDedupes() {
-        KnowledgeBase kb = new KnowledgeBase();
-        kb.setId(601L);
-        kb.setEnabled(true);
-        when(kbAccess.requireKb(TENANT_ID, 601L)).thenReturn(kb);
-        when(kbAccess.canRead(kb, user)).thenReturn(true);
-
-        Map<String, Object> params = new LinkedHashMap<>();
-        params.put("knowledgeBaseIds", List.of("601", "601"));
-        Map<String, Object> input = textInput("问题");
-        input.put("parameters", params);
-
-        service.create(req(input));
-
-        @SuppressWarnings("unchecked")
-        ArgumentCaptor<Map<String, Object>> inputCaptor = ArgumentCaptor.forClass(Map.class);
-        verify(taskExecution).createTask(anyLong(), eq(TENANT_ID), eq(USER_ID_L), eq("KNOWLEDGE_QA"),
-                anyString(), isNull(), isNull(), inputCaptor.capture(), any());
-        @SuppressWarnings("unchecked")
-        Map<String, Object> normalizedParams = (Map<String, Object>) inputCaptor.getValue().get("parameters");
-        assertThat(normalizedParams).containsEntry("knowledgeBaseIds", List.of("601"));
-        verify(kbAccess, times(1)).requireKb(TENANT_ID, 601L);
-        verify(kbAccess, times(1)).canRead(kb, user);
     }
 
     @Test
@@ -422,13 +392,15 @@ class TaskCenterServiceImplTest {
                 .getMessage()).contains("scene is required");
         assertThat(biz(() -> service.create(new CreateTaskRequest("UNKNOWN", null, textInput("x"), null, null)), "A0402")
                 .getMessage()).contains("invalid scene");
+        assertThat(biz(() -> service.create(new CreateTaskRequest("KNOWLEDGE_QA", null, textInput("x"), null, null)),
+                "A0402").getMessage()).contains("invalid scene");
     }
 
     @Test
     void createRejectsInvalidTitleAndInput() {
-        assertThat(biz(() -> service.create(new CreateTaskRequest("KNOWLEDGE_QA", "t".repeat(101),
+        assertThat(biz(() -> service.create(new CreateTaskRequest("TASK_COLLABORATION", "t".repeat(101),
                 textInput("x"), null, null)), "A0403").getMessage()).contains("title must be at most 100");
-        assertThat(biz(() -> service.create(new CreateTaskRequest("KNOWLEDGE_QA", null, null, null, null)), "A0401")
+        assertThat(biz(() -> service.create(new CreateTaskRequest("TASK_COLLABORATION", null, null, null, null)), "A0401")
                 .getMessage()).contains("input is required");
 
         Map<String, Object> nonStringText = new LinkedHashMap<>();
@@ -577,42 +549,6 @@ class TaskCenterServiceImplTest {
         assertThat(biz(() -> service.create(new CreateTaskRequest("DOCUMENT_PROCESSING", null, input5, null, null)),
                 "A0420").getMessage()).contains("document not found: 11");
 
-        Map<String, Object> kbIdsNotList = new LinkedHashMap<>();
-        kbIdsNotList.put("knowledgeBaseIds", "601");
-        Map<String, Object> input6 = textInput("x");
-        input6.put("parameters", kbIdsNotList);
-        assertThat(biz(() -> service.create(req(input6)), "A0402").getMessage())
-                .contains("knowledgeBaseIds must be an array");
-
-        List<Object> tooManyKbs = new ArrayList<>();
-        for (int i = 0; i < 51; i++) {
-            tooManyKbs.add(String.valueOf(i + 1));
-        }
-        Map<String, Object> kbParams = new LinkedHashMap<>();
-        kbParams.put("knowledgeBaseIds", tooManyKbs);
-        Map<String, Object> input7 = textInput("x");
-        input7.put("parameters", kbParams);
-        assertThat(biz(() -> service.create(req(input7)), "A0403").getMessage())
-                .contains("knowledgeBaseIds must contain at most 50 items");
-
-        Map<String, Object> kbParams2 = new LinkedHashMap<>();
-        kbParams2.put("knowledgeBaseIds", List.of("0"));
-        Map<String, Object> input8 = textInput("x");
-        input8.put("parameters", kbParams2);
-        assertThat(biz(() -> service.create(req(input8)), "A0402").getMessage())
-                .contains("invalid parameters.knowledgeBaseIds");
-
-        Map<String, Object> kbParams3 = new LinkedHashMap<>();
-        kbParams3.put("knowledgeBaseIds", List.of("601"));
-
-        KnowledgeBase kb = new KnowledgeBase();
-        kb.setId(601L);
-        when(kbAccess.requireKb(TENANT_ID, 601L)).thenReturn(kb);
-        when(kbAccess.canRead(kb, user)).thenReturn(false);
-        Map<String, Object> input9 = textInput("x");
-        input9.put("parameters", kbParams3);
-        assertThat(biz(() -> service.create(req(input9)), "A0302").getMessage())
-                .contains("knowledge base is not visible to current user: 601");
     }
 
     @Test
@@ -650,42 +586,42 @@ class TaskCenterServiceImplTest {
     void createRejectsInvalidConversationAndSourceMessage() {
         Map<String, Object> input = textInput("x");
 
-        assertThat(biz(() -> service.create(new CreateTaskRequest("KNOWLEDGE_QA", null, input, "abc", null)),
+        assertThat(biz(() -> service.create(new CreateTaskRequest("TASK_COLLABORATION", null, input, "abc", null)),
                 "A0402").getMessage()).contains("invalid conversationId");
 
         when(conversationMapper.selectActive(7001L, TENANT_ID)).thenReturn(null);
-        assertThat(biz(() -> service.create(new CreateTaskRequest("KNOWLEDGE_QA", null, input, "7001", null)),
+        assertThat(biz(() -> service.create(new CreateTaskRequest("TASK_COLLABORATION", null, input, "7001", null)),
                 "A0420").getMessage()).contains("conversation not found: 7001");
 
         Conversation other = new Conversation();
         other.setUserId(999L);
         when(conversationMapper.selectActive(7001L, TENANT_ID)).thenReturn(other);
-        assertThat(biz(() -> service.create(new CreateTaskRequest("KNOWLEDGE_QA", null, input, "7001", null)),
+        assertThat(biz(() -> service.create(new CreateTaskRequest("TASK_COLLABORATION", null, input, "7001", null)),
                 "A0302").getMessage()).contains("conversation is not accessible");
 
         Conversation nullOwner = new Conversation();
         nullOwner.setUserId(null);
         when(conversationMapper.selectActive(7001L, TENANT_ID)).thenReturn(nullOwner);
-        assertThat(biz(() -> service.create(new CreateTaskRequest("KNOWLEDGE_QA", null, input, "7001", null)),
+        assertThat(biz(() -> service.create(new CreateTaskRequest("TASK_COLLABORATION", null, input, "7001", null)),
                 "A0302").getMessage()).contains("conversation is not accessible");
 
-        assertThat(biz(() -> service.create(new CreateTaskRequest("KNOWLEDGE_QA", null, input, null, "abc")),
+        assertThat(biz(() -> service.create(new CreateTaskRequest("TASK_COLLABORATION", null, input, null, "abc")),
                 "A0402").getMessage()).contains("invalid sourceMessageId");
 
         when(messageMapper.selectById(8001L, TENANT_ID)).thenReturn(null);
-        assertThat(biz(() -> service.create(new CreateTaskRequest("KNOWLEDGE_QA", null, input, null, "8001")),
+        assertThat(biz(() -> service.create(new CreateTaskRequest("TASK_COLLABORATION", null, input, null, "8001")),
                 "A0420").getMessage()).contains("message not found: 8001");
 
         ConversationMessage otherMsg = new ConversationMessage();
         otherMsg.setUserId(999L);
         when(messageMapper.selectById(8001L, TENANT_ID)).thenReturn(otherMsg);
-        assertThat(biz(() -> service.create(new CreateTaskRequest("KNOWLEDGE_QA", null, input, null, "8001")),
+        assertThat(biz(() -> service.create(new CreateTaskRequest("TASK_COLLABORATION", null, input, null, "8001")),
                 "A0302").getMessage()).contains("message is not accessible");
 
         ConversationMessage nullOwnerMsg = new ConversationMessage();
         nullOwnerMsg.setUserId(null);
         when(messageMapper.selectById(8001L, TENANT_ID)).thenReturn(nullOwnerMsg);
-        assertThat(biz(() -> service.create(new CreateTaskRequest("KNOWLEDGE_QA", null, input, null, "8001")),
+        assertThat(biz(() -> service.create(new CreateTaskRequest("TASK_COLLABORATION", null, input, null, "8001")),
                 "A0302").getMessage()).contains("message is not accessible");
 
         Conversation conversation = new Conversation();
@@ -695,7 +631,7 @@ class TaskCenterServiceImplTest {
         msg.setUserId(USER_ID_L);
         msg.setConversationId(7002L);
         when(messageMapper.selectById(8001L, TENANT_ID)).thenReturn(msg);
-        assertThat(biz(() -> service.create(new CreateTaskRequest("KNOWLEDGE_QA", null, input, "7001", "8001")),
+        assertThat(biz(() -> service.create(new CreateTaskRequest("TASK_COLLABORATION", null, input, "7001", "8001")),
                 "A0402").getMessage()).contains("sourceMessageId does not belong to conversationId");
     }
 
