@@ -161,8 +161,8 @@ class ConversationMessageServiceImplTest {
 
         verify(messageMapper).completeMessage(anyLong(), eq(TENANT_ID), anyString(), anyString(),
                 eq("STOP"), anyLong(), eq("qwen-plus"));
-        // 正文前缀断言：来源块自身也有 [1]，仅 contains("[1]") 无法发现正文标记被误删
-        assertThat(captureCompletedContent()).startsWith("住宿标准每晚不超过 500 元[1]。").contains("参考来源");
+        // 正文即模型回答（含合法引用标记），不再追加「参考来源」文本块
+        assertThat(captureCompletedContent()).isEqualTo("住宿标准每晚不超过 500 元[1]。");
         assertThat(captureOutputRefs()).containsEntry("answerMode", "QWEN").containsEntry("modelName", "qwen-plus");
         assertThat(captureCompletedData()).containsEntry("answerMode", "QWEN").containsEntry("modelName", "qwen-plus");
     }

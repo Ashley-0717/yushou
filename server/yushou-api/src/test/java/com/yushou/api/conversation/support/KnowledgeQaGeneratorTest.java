@@ -47,7 +47,7 @@ class KnowledgeQaGeneratorTest {
     }
 
     @Test
-    void groundedAnswerKeepsValidMarkersAndAppendsSources() {
+    void groundedAnswerKeepsValidMarkersWithoutSourcesBlock() {
         QwenService qwen = mock(QwenService.class);
         when(qwen.chat(any())).thenReturn(chatResult("住宿标准见规定[1]。", "qwen-plus"));
         KnowledgeQaGenerator generator = new KnowledgeQaGenerator(qwen, propsWithKey());
@@ -56,8 +56,8 @@ class KnowledgeQaGeneratorTest {
 
         assertThat(result.answerMode()).isEqualTo("QWEN");
         assertThat(result.modelName()).isEqualTo("qwen-plus");
-        // 断言正文前缀而非 contains("[1]")：参考来源块自身含 [1]，contains 会把「正文标记被误删」放过
-        assertThat(result.content()).startsWith("住宿标准见规定[1]。").contains("参考来源");
+        // 正文即模型回答：不再追加「参考来源」文本块（来源由 citations 卡片承载），合法 [1] 标记保留
+        assertThat(result.content()).isEqualTo("住宿标准见规定[1]。").doesNotContain("参考来源");
         assertThat(result.citations()).hasSize(1);
     }
 
