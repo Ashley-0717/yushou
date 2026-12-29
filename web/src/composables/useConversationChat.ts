@@ -94,6 +94,16 @@ export function useConversationChat() {
   /** 按钮/输入区统一用「是否在等回答」判断 */
   const streaming = computed(() => sending.value || generating.value)
 
+  /**
+   * 仅会话最后一条消息是助手回答时可「重新回答」：
+   * 已经出现新的用户提问（或后续回答）后，前面的问题不再提供重新回答入口。
+   */
+  const retryableKey = computed(() => {
+    const list = messages.value
+    const last = list[list.length - 1]
+    return last && last.role === 'assistant' ? last.key : ''
+  })
+
   /** 切换会话/新对话/卸载时自增：旧流、旧请求的后续回调全部丢弃 */
   let activeGeneration = 0
   let activeAbort: AbortController | null = null
@@ -348,9 +358,11 @@ export function useConversationChat() {
     }
   }
 
-  /** 重新回答：取该助手消息前一条用户消息内容，移除当前助手气泡后重发（不重复用户气泡） */
+  /** 重新回答：仅允许会话最后一个问题对应的助手消息，移除当前助手气泡后重发（不重复用户气泡） */
   async function retry(message: ChatMessage): Promise<SendOutcome> {
     if (!message || message.role !== 'assistant') return 'failed'
+    if (busy()) return 'busy'
+    if (message.key !== retryableKey.value) return 'failed'
     if (message.status === 'GENERATING') return 'busy'
     const idx = messages.value.findIndex(m => m.key === message.key)
     if (idx < 0) return 'failed'
@@ -483,6 +495,7 @@ export function useConversationChat() {
     messages,
     streaming,
     generating,
+    retryableKey,
     sending,
     initializing,
     loadingOlder,

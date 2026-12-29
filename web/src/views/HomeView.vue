@@ -46,6 +46,7 @@ const hasMore = chat.hasMore
 const loadingOlder = chat.loadingOlder
 const activeConversationId = chat.conversationId
 const activeMessageId = chat.activeMessageId
+const retryableKey = chat.retryableKey
 const chatScrollEl = ref<HTMLElement | null>(null)
 const avatarChar = computed(() => (rawName.value || t('home.me')).slice(0, 1))
 
@@ -542,7 +543,12 @@ onBeforeUnmount(() => {
                   :class="{ active: m.feedback.feedbackType === 'DISLIKE' }"
                   @click="dislikeMessage(m)"
                 >{{ t('home.dislike') }}</button>
-                <button type="button" class="home-msg-act" @click="retryMessage(m)">{{ t('home.retry') }}</button>
+                <button
+                  v-if="m.key === retryableKey"
+                  type="button"
+                  class="home-msg-act"
+                  @click="retryMessage(m)"
+                >{{ t('home.retry') }}</button>
               </template>
             </div>
 
