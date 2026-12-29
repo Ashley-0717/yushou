@@ -165,9 +165,12 @@ class ConfirmationExecutionServiceImplTest {
         confirmation("CALENDAR_CREATE", payload);
         when(calendarPort.createEvent(any())).thenReturn(new FeishuCalendarPort.CreatedEvent("evt_1", ""));
         when(scheduleMapper.selectBySourceDraftId(TENANT_ID, 5001L)).thenReturn(null);
+        UserDirectoryPort.UserInfo attendee = new UserDirectoryPort.UserInfo("3001", String.valueOf(TENANT_ID),
+                "张三", "z@example.com", "300", "ACTIVE");
         when(userDirectoryPort.findByIds(eq(String.valueOf(TENANT_ID)), any()))
-                .thenReturn(List.of(new UserDirectoryPort.UserInfo("3001", String.valueOf(TENANT_ID),
-                        "张三", "z@example.com", "300", "ACTIVE")));
+                .thenReturn(List.of(attendee));
+        when(userDirectoryPort.findById(eq(String.valueOf(TENANT_ID)), eq("3001")))
+                .thenReturn(Optional.of(attendee));
 
         service.executeAsync(CONFIRMATION_ID, TENANT_ID, "trace-1");
         String result = runAndCaptureResult("EXECUTED");
@@ -178,9 +181,9 @@ class ConfirmationExecutionServiceImplTest {
         assertThat(saved.getExternalEventId()).isEqualTo("evt_1");
         assertThat(saved.getSyncStatus()).isEqualTo("SYNCED");
         assertThat(saved.getSourceDraftId()).isEqualTo(5001L);
-        assertThat(saved.getOrganizerId()).isEqualTo(REQUESTED_BY);
-        assertThat(saved.getOrganizerName()).isEqualTo("林晓彤");
-        assertThat(saved.getAttendees()).contains("3001").contains("张三").contains("INVITED");
+        assertThat(saved.getOrganizerId()).isEqualTo(3001L);
+        assertThat(saved.getOrganizerName()).isEqualTo("张三");
+        assertThat(saved.getAttendees()).contains("3001").contains("张三").contains("ACCEPTED");
         assertThat(saved.getReminderMinutes()).isEqualTo("[15]");
         assertThat(result).contains("evt_1").contains("SYNCED");
 
@@ -627,19 +630,20 @@ class ConfirmationExecutionServiceImplTest {
         assertThat(saved.getAttendees()).contains("\"userId\":\"3001\"").contains("\"userId\":\"3002\"")
                 .doesNotContain("ou_");
 
-        // 为每位参会生成员生成待我确认邀请
+        // 实际负责人（参会人第一位）不收邀请，仅给其余参会人生成待我确认邀请
+        assertThat(saved.getOrganizerId()).isEqualTo(3001L);
         ArgumentCaptor<Long> requestedByCaptor = ArgumentCaptor.forClass(Long.class);
         ArgumentCaptor<String> payloadCaptor = ArgumentCaptor.forClass(String.class);
-        verify(confirmationMapper, org.mockito.Mockito.times(2)).insertCalendarInvite(anyLong(), eq(TENANT_ID),
+        verify(confirmationMapper).insertCalendarInvite(anyLong(), eq(TENANT_ID),
                 requestedByCaptor.capture(), anyString(), anyString(), payloadCaptor.capture(), any());
-        assertThat(requestedByCaptor.getAllValues()).containsExactlyInAnyOrder(3001L, 3002L);
+        assertThat(requestedByCaptor.getValue()).isEqualTo(3002L);
         assertThat(payloadCaptor.getAllValues()).allMatch(p -> p.contains(String.valueOf(saved.getId())));
 
         // 邀请同时写入站内通知（右上角消息通知）
         ArgumentCaptor<Notification> notificationCaptor = ArgumentCaptor.forClass(Notification.class);
-        verify(notificationMapper, org.mockito.Mockito.times(2)).insert(notificationCaptor.capture());
+        verify(notificationMapper).insert(notificationCaptor.capture());
         List<Notification> notifications = notificationCaptor.getAllValues();
-        assertThat(notifications).extracting(Notification::getUserId).containsExactlyInAnyOrder(3001L, 3002L);
+        assertThat(notifications).extracting(Notification::getUserId).containsExactly(3002L);
         assertThat(notifications).allSatisfy(n -> {
             assertThat(n.getMessageType()).isEqualTo("CONFIRM_REQUIRED");
             assertThat(n.getBizType()).isEqualTo("SCHEDULE");

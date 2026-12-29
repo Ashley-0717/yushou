@@ -74,19 +74,23 @@ public interface ConversationMapper {
     long countList(@Param("tenantId") long tenantId, @Param("userId") long userId,
                    @Param("keyword") String keyword);
 
-    /** 发送消息后更新会话统计（消息数 +2：用户消息 + 助手消息） */
+    /** 发送消息后更新会话统计（消息数 +2：用户消息 + 助手消息）；kbIds 非空时同步更新会话级知识库范围 */
     @Update("""
+            <script>
             UPDATE conversation
                SET message_count = message_count + 2,
                    last_message_preview = #{preview},
                    last_message_at = now(),
                    primary_scene = #{scene},
+                   <if test="kbIds != null">kb_ids = CAST(#{kbIds} AS jsonb),</if>
                    version = version + 1,
                    updated_at = now()
              WHERE id = #{id} AND tenant_id = #{tenantId} AND deleted_at IS NULL
+            </script>
             """)
     int updateAfterMessage(@Param("id") long id, @Param("tenantId") long tenantId,
-                           @Param("preview") String preview, @Param("scene") String scene);
+                           @Param("preview") String preview, @Param("scene") String scene,
+                           @Param("kbIds") String kbIds);
 
     @Update("""
             UPDATE conversation

@@ -20,6 +20,8 @@ import com.yushou.common.exception.BizException;
 import com.yushou.api.config.AsyncConfig;
 import com.yushou.model.entity.FileObject;
 import com.yushou.mapper.FileObjectMapper;
+import com.yushou.model.entity.Task;
+import com.yushou.mapper.TaskMapper;
 import com.yushou.api.knowledge.dto.SearchChunk;
 import com.yushou.model.entity.KnowledgeBase;
 import com.yushou.mapper.KnowledgeBaseMapper;
@@ -76,6 +78,7 @@ public class ConversationMessageServiceImpl implements ConversationMessageServic
     private final KnowledgeBaseMapper kbMapper;
     private final KbSearchService kbSearchService;
     private final TaskExecutionService taskExecution;
+    private final TaskMapper taskMapper;
     private final ObjectMapper objectMapper;
     private final ThreadPoolTaskExecutor taskExecutor;
 
@@ -86,6 +89,7 @@ public class ConversationMessageServiceImpl implements ConversationMessageServic
                                       KnowledgeBaseMapper kbMapper,
                                       KbSearchService kbSearchService,
                                       TaskExecutionService taskExecution,
+                                      TaskMapper taskMapper,
                                       ObjectMapper objectMapper,
                                       @Qualifier(AsyncConfig.TASK_EXECUTOR) ThreadPoolTaskExecutor taskExecutor) {
         this.chatAccess = chatAccess;
@@ -95,6 +99,7 @@ public class ConversationMessageServiceImpl implements ConversationMessageServic
         this.kbMapper = kbMapper;
         this.kbSearchService = kbSearchService;
         this.taskExecution = taskExecution;
+        this.taskMapper = taskMapper;
         this.objectMapper = objectMapper;
         this.taskExecutor = taskExecutor;
     }
@@ -202,7 +207,8 @@ public class ConversationMessageServiceImpl implements ConversationMessageServic
         assistantMessage.setModelName("");
         messageMapper.insertMessage(assistantMessage);
 
-        conversationMapper.updateAfterMessage(conversation.getId(), tenantId, preview, scene);
+        conversationMapper.updateAfterMessage(conversation.getId(), tenantId, preview, scene,
+                requestKbIds.isEmpty() ? null : toJson(requestKbIds.stream().map(String::valueOf).toList()));
 
         String traceId = TraceContext.currentOrNew();
         AnswerContext ctx = new AnswerContext(taskId, tenantId, userId, conversation.getId(),
@@ -231,15 +237,27 @@ public class ConversationMessageServiceImpl implements ConversationMessageServic
                     truncate("场景：" + ctx.scene() + "；问题：" + ctx.content(), 500));
             taskExecution.markRunning(taskId, tenantId, 10, stepCode);
             taskExecution.startStep(tenantId, taskId, stepId, stepCode, agentCode);
+            if (isTaskCancelled(taskId, tenantId)) {
+                markCancelled(ctx, "", elapsedMs(startNanos));
+                return;
+            }
 
             Answer answer = buildAnswer(ctx, docScene);
+            if (isTaskCancelled(taskId, tenantId)) {
+                markCancelled(ctx, "", elapsedMs(startNanos));
+                return;
+            }
 
-            // 流式输出：按固定长度切片，写 message.delta 事件并增量更新消息内容
+            // 流式输出：按固定长度切片，写 message.delta 事件并增量更新消息内容；取消后保留已输出片段
             String full = answer.content();
             StringBuilder emitted = new StringBuilder();
             int seq = 0;
             int pos = 0;
             while (pos < full.length()) {
+                if (isTaskCancelled(taskId, tenantId)) {
+                    markCancelled(ctx, emitted.toString(), elapsedMs(startNanos));
+                    return;
+                }
                 int end = Math.min(full.length(), pos + DELTA_CHARS);
                 if (end < full.length() && Character.isHighSurrogate(full.charAt(end - 1))) {
                     end++;
@@ -256,6 +274,10 @@ public class ConversationMessageServiceImpl implements ConversationMessageServic
                 deltaData.put("delta", delta);
                 deltaData.put("seq", seq);
                 taskExecution.appendEvent(tenantId, taskId, "message.delta", deltaData);
+            }
+            if (isTaskCancelled(taskId, tenantId)) {
+                markCancelled(ctx, emitted.toString(), elapsedMs(startNanos));
+                return;
             }
 
             long elapsed = elapsedMs(startNanos);
@@ -300,6 +322,21 @@ public class ConversationMessageServiceImpl implements ConversationMessageServic
                 log.warn("mark chat answer failed error, taskId={}", taskId, ex);
             }
         }
+    }
+
+    /** 任务被用户取消：不再输出后续内容，保留已生成片段并把消息标记为 CANCELLED */
+    private boolean isTaskCancelled(long taskId, long tenantId) {
+        Task task = taskMapper.selectTaskById(taskId, tenantId);
+        return task != null && "CANCELLED".equals(task.getStatus());
+    }
+
+    private void markCancelled(AnswerContext ctx, String partialContent, long elapsedMs) {
+        Map<String, Object> error = new LinkedHashMap<>();
+        error.put("errorCode", "CANCELLED");
+        error.put("errorMessage", "cancelled by user");
+        error.put("userTip", "已停止生成。");
+        messageMapper.cancelMessage(ctx.assistantMessageId(), ctx.tenantId(),
+                partialContent == null ? "" : partialContent, toJson(error), elapsedMs);
     }
 
     private Answer buildAnswer(AnswerContext ctx, boolean docScene) {

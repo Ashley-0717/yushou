@@ -4,12 +4,13 @@ import lombok.Data;
 
 /**
  * 草稿冲突项：{conflictType, attendeeName?, startTime, endTime, description}。
- * conflictType ∈ ATTENDEE_BUSY / ROOM_BUSY / TIME_OVERLAP。
+ * conflictType ∈ ATTENDEE_BUSY / ROOM_BUSY / TIME_OVERLAP；
+ * ATTENDEE_BUSY / TIME_OVERLAP 表示人员冲突，ROOM_BUSY 表示会议室冲突。
  */
 @Data
 public class ScheduleConflictVO {
     private String conflictType = "";
-    /** 参会人冲突时的姓名，其他冲突为 "" */
+    /** 人员冲突时为成员姓名，ROOM_BUSY 时为会议室名称 */
     private String attendeeName = "";
     private String startTime = "";
     private String endTime = "";

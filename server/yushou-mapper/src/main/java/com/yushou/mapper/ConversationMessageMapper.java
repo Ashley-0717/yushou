@@ -78,6 +78,17 @@ public interface ConversationMessageMapper {
                         @Param("finishReason") String finishReason, @Param("elapsedMs") long elapsedMs,
                         @Param("modelName") String modelName);
 
+    /** 用户停止生成：保留已输出内容，消息置 FAILED 且 finish_reason=CANCELLED */
+    @Update("""
+            UPDATE conversation_message
+               SET status = 'FAILED', content = #{content}, error = CAST(#{error} AS jsonb),
+                   finish_reason = 'CANCELLED', elapsed_ms = #{elapsedMs}, updated_at = now()
+             WHERE id = #{id} AND tenant_id = #{tenantId} AND status = 'GENERATING'
+            """)
+    int cancelMessage(@Param("id") long id, @Param("tenantId") long tenantId,
+                      @Param("content") String content, @Param("error") String error,
+                      @Param("elapsedMs") long elapsedMs);
+
     @Update("""
             UPDATE conversation_message
                SET status = 'FAILED', error = CAST(#{error} AS jsonb), finish_reason = 'ERROR',
