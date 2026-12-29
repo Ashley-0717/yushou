@@ -25,7 +25,9 @@ import com.yushou.mapper.FileObjectMapper;
 import com.yushou.api.storage.config.StorageProperties;
 import com.yushou.api.storage.service.FileStorageService;
 import com.yushou.model.entity.Document;
+import com.yushou.model.entity.DocumentSummary;
 import com.yushou.mapper.DocumentMapper;
+import com.yushou.mapper.DocumentSummaryMapper;
 import com.yushou.api.knowledge.service.KbAccessService;
 import com.yushou.api.knowledge.support.KbIds;
 import com.yushou.api.task.service.TaskExecutionService;
@@ -77,6 +79,7 @@ public class DocumentTaskServiceImpl implements DocumentTaskService {
     private final DocAccessService docAccess;
     private final KbAccessService kbAccess;
     private final DocumentMapper documentMapper;
+    private final DocumentSummaryMapper documentSummaryMapper;
     private final FileObjectMapper fileObjectMapper;
     private final FileStorageService fileStorage;
     private final StorageProperties storageProperties;
@@ -90,6 +93,7 @@ public class DocumentTaskServiceImpl implements DocumentTaskService {
     public DocumentTaskServiceImpl(DocAccessService docAccess,
                                KbAccessService kbAccess,
                                DocumentMapper documentMapper,
+                               DocumentSummaryMapper documentSummaryMapper,
                                FileObjectMapper fileObjectMapper,
                                FileStorageService fileStorage,
                                StorageProperties storageProperties,
@@ -102,6 +106,7 @@ public class DocumentTaskServiceImpl implements DocumentTaskService {
         this.docAccess = docAccess;
         this.kbAccess = kbAccess;
         this.documentMapper = documentMapper;
+        this.documentSummaryMapper = documentSummaryMapper;
         this.fileObjectMapper = fileObjectMapper;
         this.fileStorage = fileStorage;
         this.storageProperties = storageProperties;
@@ -173,6 +178,7 @@ public class DocumentTaskServiceImpl implements DocumentTaskService {
             }
             List<ParseBlock> blocks = SensitivityMasker.maskBlocks(readBlocks(doc.getParseBlocks()), maskSensitive);
             SummaryResult result = buildSummary(doc, blocks, focus);
+            persistSummary(tenantId, documentId, userId, taskId, focus, templateId, result);
 
             Map<String, Object> refs = new LinkedHashMap<>();
             refs.put("documentId", String.valueOf(documentId));
@@ -193,6 +199,28 @@ public class DocumentTaskServiceImpl implements DocumentTaskService {
             failTask(taskId, stepId, tenantId, "GENERATE_SUMMARY", "DOCUMENT_SUMMARY_AGENT",
                     new AiTaskException("B0001", "summary generation failed", "生成摘要失败，请稍后重试。", true));
         }
+    }
+
+    /** 摘要持久化到 document_summary（每个文档保留最新一份），供详情弹窗与列表标记读取 */
+    private void persistSummary(long tenantId, long documentId, long userId, long taskId,
+                                String focus, String templateId, SummaryResult result) {
+        String citationsJson;
+        try {
+            citationsJson = objectMapper.writeValueAsString(result.citations() == null ? List.of() : result.citations());
+        } catch (Exception e) {
+            throw new RuntimeException("serialize summary citations failed", e);
+        }
+        DocumentSummary entity = new DocumentSummary();
+        entity.setId(SnowflakeIdGenerator.nextId());
+        entity.setTenantId(tenantId);
+        entity.setDocumentId(documentId);
+        entity.setSummary(result.summary() == null ? "" : result.summary());
+        entity.setCitations(citationsJson);
+        entity.setFocus(truncate(focus == null ? "" : focus, 500));
+        entity.setTemplateId(truncate(templateId == null ? "" : templateId, 64));
+        entity.setTaskId(taskId);
+        entity.setCreatedBy(userId);
+        documentSummaryMapper.upsert(entity);
     }
 
     private SummaryResult buildSummary(Document doc, List<ParseBlock> blocks, String focus) {

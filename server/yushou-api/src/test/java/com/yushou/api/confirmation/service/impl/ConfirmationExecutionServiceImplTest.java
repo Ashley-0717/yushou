@@ -12,6 +12,7 @@ import com.yushou.common.exception.BizException;
 import com.yushou.mapper.ConfirmationMapper;
 import com.yushou.mapper.DocumentChunkMapper;
 import com.yushou.mapper.DocumentMapper;
+import com.yushou.mapper.DocumentSummaryMapper;
 import com.yushou.mapper.KnowledgeBaseDocumentMapper;
 import com.yushou.mapper.KnowledgeBaseMapper;
 import com.yushou.mapper.MeetingMinuteMapper;
@@ -85,6 +86,7 @@ class ConfirmationExecutionServiceImplTest {
         stepMapper = mock(TaskStepMapper.class);
         taskExecution = mock(TaskExecutionService.class);
         DocumentMapper documentMapper = mock(DocumentMapper.class);
+        DocumentSummaryMapper documentSummaryMapper = mock(DocumentSummaryMapper.class);
         KnowledgeBaseDocumentMapper linkMapper = mock(KnowledgeBaseDocumentMapper.class);
         DocumentChunkMapper chunkMapper = mock(DocumentChunkMapper.class);
         KnowledgeBaseMapper kbMapper = mock(KnowledgeBaseMapper.class);
@@ -106,7 +108,8 @@ class ConfirmationExecutionServiceImplTest {
         }).when(executor).execute(any(Runnable.class));
 
         service = new ConfirmationExecutionServiceImpl(confirmationMapper, taskMapper, stepMapper, taskExecution,
-                documentMapper, linkMapper, chunkMapper, kbMapper, indexService, audit, objectMapper, executor,
+                documentMapper, documentSummaryMapper, linkMapper, chunkMapper, kbMapper, indexService, audit,
+                objectMapper, executor,
                 scheduleMapper, workItemMapper, minuteMapper, identityMapper, userDirectoryPort,
                 notificationMapper, calendarPort, taskPort);
 

@@ -1,6 +1,7 @@
 package com.yushou.api.document.service;
 
 import com.yushou.api.document.dto.DocumentDeleteOutcome;
+import com.yushou.api.document.dto.DocumentSummaryDetailView;
 import com.yushou.api.document.dto.DocumentSummaryView;
 import com.yushou.api.document.dto.DocumentView;
 import com.yushou.api.document.dto.ParseResultResponse;
@@ -31,6 +32,10 @@ public interface DocumentService {
     // ------------------------------------------------------------------ 8.4 删除文档（进入确认单）
 
     DocumentDeleteOutcome delete(String documentIdRaw);
+
+    // ------------------------------------------------------------------ 8.6 最新摘要（详情弹窗查看）
+
+    DocumentSummaryDetailView latestSummary(String documentIdRaw);
 
     // ------------------------------------------------------------------ 8.5 解析结果
 

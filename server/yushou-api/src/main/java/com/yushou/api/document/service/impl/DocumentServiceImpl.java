@@ -16,6 +16,7 @@ import com.yushou.api.framework.auth.UserPrincipal;
 import com.yushou.common.exception.BizException;
 import com.yushou.api.config.AsyncConfig;
 import com.yushou.api.document.dto.DocumentDeleteOutcome;
+import com.yushou.api.document.dto.DocumentSummaryDetailView;
 import com.yushou.api.document.dto.DocumentSummaryView;
 import com.yushou.api.document.dto.DocumentView;
 import com.yushou.api.document.dto.ParseResultResponse;
@@ -28,8 +29,10 @@ import com.yushou.api.storage.config.StorageProperties;
 import com.yushou.api.storage.service.FileStorageService;
 import com.yushou.model.dto.DocumentKbRow;
 import com.yushou.model.entity.Document;
+import com.yushou.model.entity.DocumentSummary;
 import com.yushou.model.entity.KnowledgeBase;
 import com.yushou.mapper.DocumentMapper;
+import com.yushou.mapper.DocumentSummaryMapper;
 import com.yushou.mapper.KnowledgeBaseDocumentMapper;
 import com.yushou.api.knowledge.service.KbAccessService;
 import com.yushou.api.knowledge.support.KbIds;
@@ -54,6 +57,7 @@ import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -102,6 +106,7 @@ public class DocumentServiceImpl implements DocumentService {
     private final DocAccessService docAccess;
     private final KbAccessService kbAccess;
     private final DocumentMapper documentMapper;
+    private final DocumentSummaryMapper documentSummaryMapper;
     private final KnowledgeBaseDocumentMapper linkMapper;
     private final FileObjectMapper fileObjectMapper;
     private final FileStorageService fileStorage;
@@ -116,6 +121,7 @@ public class DocumentServiceImpl implements DocumentService {
     public DocumentServiceImpl(DocAccessService docAccess,
                            KbAccessService kbAccess,
                            DocumentMapper documentMapper,
+                           DocumentSummaryMapper documentSummaryMapper,
                            KnowledgeBaseDocumentMapper linkMapper,
                            FileObjectMapper fileObjectMapper,
                            FileStorageService fileStorage,
@@ -129,6 +135,7 @@ public class DocumentServiceImpl implements DocumentService {
         this.docAccess = docAccess;
         this.kbAccess = kbAccess;
         this.documentMapper = documentMapper;
+        this.documentSummaryMapper = documentSummaryMapper;
         this.linkMapper = linkMapper;
         this.fileObjectMapper = fileObjectMapper;
         this.fileStorage = fileStorage;
@@ -351,9 +358,12 @@ public class DocumentServiceImpl implements DocumentService {
         }
         List<Long> ids = docs.stream().map(Document::getId).toList();
         Map<Long, List<String>> kbIdsMap = loadKbIds(tenantId, ids);
+        List<Long> summaryDocIdsRaw = documentSummaryMapper.selectDocumentIdsWithSummary(tenantId, ids);
+        Set<Long> summaryDocIds = summaryDocIdsRaw == null ? Set.of() : new HashSet<>(summaryDocIdsRaw);
         List<DocumentSummaryView> list = new ArrayList<>(docs.size());
         for (Document doc : docs) {
-            list.add(toSummary(doc, kbIdsMap.getOrDefault(doc.getId(), List.of())));
+            list.add(toSummary(doc, kbIdsMap.getOrDefault(doc.getId(), List.of()),
+                    summaryDocIds.contains(doc.getId())));
         }
         return PageResult.of(page, size, total, list);
     }
@@ -425,6 +435,80 @@ public class DocumentServiceImpl implements DocumentService {
 
         return new DocumentDeleteOutcome(true, String.valueOf(confirmationId), "PENDING",
                 TimeFormat.gmt(expiresAt), null, false);
+    }
+
+    // ------------------------------------------------------------------ 8.6 文档最新摘要（详情弹窗查看）
+
+    @Override
+    public DocumentSummaryDetailView latestSummary(String documentIdRaw) {
+        UserPrincipal user = docAccess.requireUser();
+        docAccess.requirePermission(user, "document:read");
+        long tenantId = KbIds.parseId(user.tenantId(), "tenantId");
+        long documentId = docAccess.parseId(documentIdRaw, "documentId");
+        Document doc = documentMapper.selectActive(documentId, tenantId);
+        if (doc == null) {
+            throw new BizException(ErrorCode.NOT_FOUND, "document not found: " + documentId);
+        }
+        docAccess.requireReadable(doc, user);
+        DocumentSummary row = documentSummaryMapper.selectByDocument(tenantId, documentId);
+        if (row == null || !StringUtils.hasText(row.getSummary())) {
+            return DocumentSummaryDetailView.empty(String.valueOf(documentId));
+        }
+        boolean mask = docAccess.requiresSensitivityMask(doc, user);
+        String summary = mask ? SensitivityMasker.mask(row.getSummary()) : row.getSummary();
+        List<Map<String, Object>> citations = parseCitations(row.getCitations());
+        if (mask) {
+            citations = maskCitations(citations);
+        }
+        return new DocumentSummaryDetailView(
+                String.valueOf(documentId),
+                true,
+                nullToEmpty(summary),
+                citations,
+                nullToEmpty(row.getFocus()),
+                nullToEmpty(row.getTemplateId()),
+                row.getTaskId() == null ? "" : String.valueOf(row.getTaskId()),
+                TimeFormat.gmt(row.getCreatedAt()),
+                TimeFormat.gmt(row.getUpdatedAt()));
+    }
+
+    private List<Map<String, Object>> parseCitations(String json) {
+        if (!StringUtils.hasText(json)) {
+            return List.of();
+        }
+        try {
+            List<Map<String, Object>> list = objectMapper.readValue(json,
+                    new TypeReference<List<Map<String, Object>>>() {
+                    });
+            return list == null ? List.of() : list;
+        } catch (Exception e) {
+            log.warn("failed to parse document summary citations, fallback to empty", e);
+            return List.of();
+        }
+    }
+
+    /** L3 文档被非所有者查看时，引用中的原文片段与章节路径同样需脱敏 */
+    private List<Map<String, Object>> maskCitations(List<Map<String, Object>> citations) {
+        if (citations == null || citations.isEmpty()) {
+            return List.of();
+        }
+        List<Map<String, Object>> result = new ArrayList<>(citations.size());
+        for (Map<String, Object> citation : citations) {
+            Map<String, Object> copy = new LinkedHashMap<>();
+            if (citation != null) {
+                for (Map.Entry<String, Object> e : citation.entrySet()) {
+                    Object value = e.getValue();
+                    if (value instanceof String s && ("quote".equals(e.getKey())
+                            || "sectionPath".equals(e.getKey()) || "documentName".equals(e.getKey()))) {
+                        copy.put(e.getKey(), SensitivityMasker.mask(s));
+                    } else {
+                        copy.put(e.getKey(), value);
+                    }
+                }
+            }
+            result.add(copy);
+        }
+        return result;
     }
 
     // ------------------------------------------------------------------ 8.5 解析结果
@@ -602,7 +686,7 @@ public class DocumentServiceImpl implements DocumentService {
                 doc.getParseTaskId() == null ? "" : String.valueOf(doc.getParseTaskId()));
     }
 
-    private DocumentSummaryView toSummary(Document doc, List<String> kbIds) {
+    private DocumentSummaryView toSummary(Document doc, List<String> kbIds, boolean hasSummary) {
         return new DocumentSummaryView(
                 String.valueOf(doc.getId()),
                 nullToEmpty(doc.getName()),
@@ -619,7 +703,8 @@ public class DocumentServiceImpl implements DocumentService {
                 nullToEmpty(doc.getOwnerName()),
                 doc.getVersion() == null ? 0 : doc.getVersion(),
                 TimeFormat.gmt(doc.getCreatedAt()),
-                TimeFormat.gmt(doc.getUpdatedAt()));
+                TimeFormat.gmt(doc.getUpdatedAt()),
+                hasSummary);
     }
 
     private Map<String, Object> parseErrorMap(String json) {

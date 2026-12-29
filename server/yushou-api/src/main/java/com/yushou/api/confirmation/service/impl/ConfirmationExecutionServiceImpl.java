@@ -18,6 +18,7 @@ import com.yushou.common.exception.BizException;
 import com.yushou.mapper.ConfirmationMapper;
 import com.yushou.mapper.DocumentChunkMapper;
 import com.yushou.mapper.DocumentMapper;
+import com.yushou.mapper.DocumentSummaryMapper;
 import com.yushou.mapper.KnowledgeBaseDocumentMapper;
 import com.yushou.mapper.KnowledgeBaseMapper;
 import com.yushou.mapper.MeetingMinuteMapper;
@@ -82,6 +83,7 @@ public class ConfirmationExecutionServiceImpl implements ConfirmationExecutionSe
     private final TaskStepMapper stepMapper;
     private final TaskExecutionService taskExecution;
     private final DocumentMapper documentMapper;
+    private final DocumentSummaryMapper documentSummaryMapper;
     private final KnowledgeBaseDocumentMapper linkMapper;
     private final DocumentChunkMapper chunkMapper;
     private final KnowledgeBaseMapper kbMapper;
@@ -103,6 +105,7 @@ public class ConfirmationExecutionServiceImpl implements ConfirmationExecutionSe
                                             TaskStepMapper stepMapper,
                                             TaskExecutionService taskExecution,
                                             DocumentMapper documentMapper,
+                                            DocumentSummaryMapper documentSummaryMapper,
                                             KnowledgeBaseDocumentMapper linkMapper,
                                             DocumentChunkMapper chunkMapper,
                                             KnowledgeBaseMapper kbMapper,
@@ -123,6 +126,7 @@ public class ConfirmationExecutionServiceImpl implements ConfirmationExecutionSe
         this.stepMapper = stepMapper;
         this.taskExecution = taskExecution;
         this.documentMapper = documentMapper;
+        this.documentSummaryMapper = documentSummaryMapper;
         this.linkMapper = linkMapper;
         this.chunkMapper = chunkMapper;
         this.kbMapper = kbMapper;
@@ -240,6 +244,7 @@ public class ConfirmationExecutionServiceImpl implements ConfirmationExecutionSe
             }
         }
         documentMapper.softDelete(documentId, tenantId);
+        documentSummaryMapper.deleteByDocument(tenantId, documentId);
         audit.record(null, tenantId, record.getRequestedBy() == null ? 0L : record.getRequestedBy(),
                 "DOCUMENT_DELETE", "DOCUMENT", String.valueOf(documentId),
                 "confirmation:" + record.getId(), record.getTaskId());

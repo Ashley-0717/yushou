@@ -5,6 +5,7 @@ import com.yushou.common.api.ApiResponse;
 import com.yushou.api.document.dto.DocumentDeleteAcceptedResponse;
 import com.yushou.api.document.dto.DocumentDeleteOutcome;
 import com.yushou.api.document.dto.DocumentDeletedResponse;
+import com.yushou.api.document.dto.DocumentSummaryDetailView;
 import com.yushou.api.document.dto.DocumentSummaryView;
 import com.yushou.api.document.dto.DocumentView;
 import com.yushou.api.document.dto.ParseResultResponse;
@@ -101,6 +102,13 @@ public class DocumentController {
             @RequestParam(required = false) Integer pageNo,
             @RequestParam(required = false) String blockType) {
         return ApiResponse.ok(documentService.parseResult(documentId, pageNo, blockType));
+    }
+
+    /** 8.6 文档最新摘要 GET /api/documents/{documentId}/summaries/latest（详情弹窗查看/回显） */
+    @RequirePermissions("document:read")
+    @GetMapping("/{documentId}/summaries/latest")
+    public ApiResponse<DocumentSummaryDetailView> latestSummary(@PathVariable String documentId) {
+        return ApiResponse.ok(documentService.latestSummary(documentId));
     }
 
     /** 8.6 生成文档摘要 POST /api/documents/{documentId}/summaries（HTTP 202） */
