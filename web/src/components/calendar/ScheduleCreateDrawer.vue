@@ -519,8 +519,12 @@ onBeforeUnmount(() => {
           <div class="conflict-box">
             <template v-if="conflicts.length">
               <div>
-                <div v-for="(c, i) in conflicts" :key="i">
-                  ⚠️ {{ c.description || t('cal.conflictDetected') }}<template v-if="c.attendeeName">（{{ c.attendeeName }}）</template>
+                <div v-for="(c, i) in conflicts" :key="i" class="conflict-row">
+                  ⚠️
+                  <span class="conflict-tag" :class="c.conflictType === 'ROOM_BUSY' ? 'conflict-room' : 'conflict-person'">
+                    {{ c.conflictType === 'ROOM_BUSY' ? t('cal.conflictRoomTag') : t('cal.conflictPersonTag') }}
+                  </span>
+                  {{ c.description || t('cal.conflictDetected') }}
                 </div>
                 <div v-if="alternatives.length" style="margin-top: 6px">
                   {{ t('cal.suggestPrefix') }}<b>{{ formatGmtLocal(alternatives[0].startTime) }} – {{ formatGmtLocal(alternatives[0].endTime) }}</b>{{ t('cal.suggestSuffix') }}

@@ -103,6 +103,25 @@ public interface ScheduleMapper extends BaseMapper<Schedule> {
             """)
     List<Schedule> selectOverlappingForUsers(@Param("q") ScheduleOverlapQuery query);
 
+    /** 会议室冲突检测：同租户同会议室在时间区间内已有 ACTIVE 日程（不限组织者/参会人）。 */
+    @Select("""
+            <script>
+            SELECT
+            """ + COLUMNS + """
+             FROM schedule s
+            WHERE s.tenant_id = #{tenantId}
+              AND s.status = 'ACTIVE'
+              AND s.room_id = #{roomId} AND s.room_id &lt;&gt; ''
+              AND s.start_time &lt; #{endTime} AND s.end_time &gt; #{startTime}
+              <if test="excludeScheduleId != null"> AND s.id &lt;&gt; #{excludeScheduleId}</if>
+            </script>
+            """)
+    List<Schedule> selectOverlappingForRoom(@Param("tenantId") long tenantId,
+                                            @Param("roomId") String roomId,
+                                            @Param("startTime") OffsetDateTime startTime,
+                                            @Param("endTime") OffsetDateTime endTime,
+                                            @Param("excludeScheduleId") Long excludeScheduleId);
+
     /** 11.3 确认执行幂等：同一草稿已转为日程时返回既有行。 */
     @Select("SELECT " + COLUMNS + " FROM schedule WHERE tenant_id = #{tenantId} AND source_draft_id = #{draftId}"
             + " ORDER BY id DESC LIMIT 1")
