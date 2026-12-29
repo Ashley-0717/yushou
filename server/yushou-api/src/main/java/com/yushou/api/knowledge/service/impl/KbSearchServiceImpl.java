@@ -2,7 +2,7 @@ package com.yushou.api.knowledge.service.impl;
 
 import com.yushou.api.knowledge.service.KbAccessService;
 import com.yushou.api.knowledge.service.KbSearchService;
-import com.yushou.api.knowledge.service.LocalEmbeddingService;
+import com.yushou.api.knowledge.service.EmbeddingService;
 import com.yushou.api.knowledge.support.KbIds;
 import com.yushou.api.knowledge.support.ChunkRelevanceFilter;
 import com.yushou.api.document.support.SensitivityMasker;
@@ -54,13 +54,13 @@ public class KbSearchServiceImpl implements KbSearchService {
     private final KbAccessService access;
     private final KnowledgeBaseMapper kbMapper;
     private final DocumentChunkMapper chunkMapper;
-    private final LocalEmbeddingService embeddingService;
+    private final EmbeddingService embeddingService;
     private final JdbcTemplate jdbcTemplate;
 
     public KbSearchServiceImpl(KbAccessService access,
                            KnowledgeBaseMapper kbMapper,
                            DocumentChunkMapper chunkMapper,
-                           LocalEmbeddingService embeddingService,
+                           EmbeddingService embeddingService,
                            JdbcTemplate jdbcTemplate) {
         this.access = access;
         this.kbMapper = kbMapper;

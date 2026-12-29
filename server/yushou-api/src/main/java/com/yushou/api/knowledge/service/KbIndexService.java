@@ -7,7 +7,7 @@ import com.yushou.model.entity.KnowledgeBase;
  * 知识库切片与向量化：
  *  - 输入为 document.parse_blocks（解析管道产物，JSONB 数组：{ text/content, pageNo/page, sectionPath, blockType/type }）；
  *  - 每块正文按约 600 字合并/切分，正文为空时退化为文档名切片，保证刚上传未解析的文档也能进入检索；
- *  - 向量由 LocalEmbeddingService 本地生成（1024 维），写入 document_chunk.embedding；
+ *  - 向量由 EmbeddingService 本地生成（1024 维），写入 document_chunk.embedding；
  *  - 重建索引时按新 index_version 写入、成功后原子切换并清理旧版本切片。
  */
 public interface KbIndexService {

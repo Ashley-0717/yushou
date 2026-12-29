@@ -1,8 +1,13 @@
 package com.yushou.api.knowledge.service.impl;
 
-import com.yushou.api.knowledge.service.LocalEmbeddingService;
-
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.yushou.api.config.QwenProperties;
+import com.yushou.api.knowledge.config.EmbeddingProperties;
+import com.yushou.api.knowledge.service.EmbeddingService;
+import com.yushou.common.api.ErrorCode;
+import com.yushou.common.exception.BizException;
 import org.springframework.stereotype.Service;
+import org.springframework.util.StringUtils;
 
 import java.text.DecimalFormat;
 import java.text.DecimalFormatSymbols;
@@ -11,20 +16,57 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * 本地确定性向量生成（V1.0 默认实现）：
- *  - 维度 1024，与 document_chunk.embedding vector(1024) 对齐；
- *  - 中文按连续汉字的 2-gram、英文/数字按词切分，用带符号特征哈希累加到维度，再 L2 归一化；
- *  - 文本重叠越多余弦相似度越高，可在未接入真实向量模型（text-embedding-v4）时让 RAG 链路跑通。
- * 接入真实向量模型后，用同一维度的模型输出替换本实现即可（检索 SQL 无需改动）。
+ * 知识库向量嵌入实现（B1）：单类内路由哈希/真实两路，不做策略接口/工厂过度封装。
+ *
+ * <p>哈希路（{@link EmbeddingService#LOCAL_HASH_MODEL}）：V1.0 确定性算法原样保留——
+ * 中文按连续汉字的 2-gram、英文/数字按词切分，带符号特征哈希累加到 1024 维，再 L2 归一化。
+ * 真实路（{@code text-embedding-} 前缀）：DashScope OpenAI 兼容模式 /embeddings（Task 2 接入）。</p>
+ *
+ * <p>模型一致性：真实路失败抛 BizException(C0101)，绝不静默回落哈希；
+ * 无密钥时 activeModelId()=local-hash-1.0，全链路哈希与 V1.0 逐字一致。</p>
  */
 @Service
-public class LocalEmbeddingServiceImpl implements LocalEmbeddingService {
+public class EmbeddingServiceImpl implements EmbeddingService {
 
     private static final int DIM = 1024;
+    private static final String REAL_MODEL_PREFIX = "text-embedding-";
 
-    /** 生成 L2 归一化后的 1024 维向量 */
+    private final QwenProperties qwenProperties;
+    private final EmbeddingProperties embeddingProperties;
+    private final ObjectMapper objectMapper;
+
+    public EmbeddingServiceImpl(QwenProperties qwenProperties,
+                                EmbeddingProperties embeddingProperties,
+                                ObjectMapper objectMapper) {
+        this.qwenProperties = qwenProperties;
+        this.embeddingProperties = embeddingProperties;
+        this.objectMapper = objectMapper;
+    }
+
     @Override
-    public float[] embed(String text) {
+    public String activeModelId() {
+        return StringUtils.hasText(qwenProperties.getApiKey())
+                ? embeddingProperties.getModel() : LOCAL_HASH_MODEL;
+    }
+
+    @Override
+    public float[] embed(String text, String modelId) {
+        if (LOCAL_HASH_MODEL.equals(modelId)) {
+            return hashEmbed(text);
+        }
+        if (modelId != null && modelId.startsWith(REAL_MODEL_PREFIX)) {
+            return realEmbed(List.of(text == null ? "" : text), modelId).get(0);
+        }
+        throw BizException.paramInvalid("unknown embedding model: " + modelId);
+    }
+
+    /** 真实模型批量嵌入（Task 2 替换为批量 HTTP 实现）。 */
+    private List<float[]> realEmbed(List<String> texts, String modelId) {
+        throw new BizException(ErrorCode.MODEL_UNAVAILABLE, "embedding model not wired");
+    }
+
+    /** V1.0 本地确定性哈希向量（算法原样保留，禁止改动以免存量哈希索引口径漂移）。 */
+    private float[] hashEmbed(String text) {
         float[] vector = new float[DIM];
         List<String> tokens = tokenize(text);
         if (tokens.isEmpty()) {

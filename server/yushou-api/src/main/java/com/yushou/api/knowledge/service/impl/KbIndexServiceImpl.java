@@ -1,7 +1,7 @@
 package com.yushou.api.knowledge.service.impl;
 
 import com.yushou.api.knowledge.service.KbIndexService;
-import com.yushou.api.knowledge.service.LocalEmbeddingService;
+import com.yushou.api.knowledge.service.EmbeddingService;
 import com.yushou.api.knowledge.support.KbHash;
 
 import com.fasterxml.jackson.databind.JsonNode;
@@ -25,7 +25,7 @@ import java.util.Locale;
  * 知识库切片与向量化：
  *  - 输入为 document.parse_blocks（解析管道产物，JSONB 数组：{ text/content, pageNo/page, sectionPath, blockType/type }）；
  *  - 每块正文按约 600 字合并/切分，正文为空时退化为文档名切片，保证刚上传未解析的文档也能进入检索；
- *  - 向量由 LocalEmbeddingService 本地生成（1024 维），写入 document_chunk.embedding；
+ *  - 向量由 EmbeddingService 本地生成（1024 维），写入 document_chunk.embedding；
  *  - 重建索引时按新 index_version 写入、成功后原子切换并清理旧版本切片。
  */
 @Service
@@ -38,14 +38,14 @@ public class KbIndexServiceImpl implements KbIndexService {
     private final KnowledgeBaseDocumentMapper linkMapper;
     private final KnowledgeBaseMapper kbMapper;
     private final DocumentMapper documentMapper;
-    private final LocalEmbeddingService embeddingService;
+    private final EmbeddingService embeddingService;
     private final ObjectMapper objectMapper;
 
     public KbIndexServiceImpl(DocumentChunkMapper chunkMapper,
                           KnowledgeBaseDocumentMapper linkMapper,
                           KnowledgeBaseMapper kbMapper,
                           DocumentMapper documentMapper,
-                          LocalEmbeddingService embeddingService,
+                          EmbeddingService embeddingService,
                           ObjectMapper objectMapper) {
         this.chunkMapper = chunkMapper;
         this.linkMapper = linkMapper;
