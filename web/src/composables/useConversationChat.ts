@@ -283,7 +283,8 @@ export function useConversationChat() {
     try {
       let cid = conversationId.value
       if (!cid) {
-        const created = await createConversation({})
+        // 用首条提问截取标题（≤30 字），避免历史列表里多条会话都叫「新对话」
+        const created = await createConversation({ title: content.slice(0, 30) })
         cid = created.conversationId
         if (gen !== activeGeneration) return 'stale'
         conversationId.value = cid
@@ -375,8 +376,15 @@ export function useConversationChat() {
       }
     }
     if (!userContent) return 'failed'
-    messages.value.splice(idx, 1)
-    return send(userContent, { echoUser: false })
+    const cidBefore = conversationId.value
+    const removed = messages.value.splice(idx, 1)[0]
+    const outcome = await send(userContent, { echoUser: false })
+    // 重发失败时把原回答气泡放回原位（切换会话/新对话导致的 stale 不恢复）
+    if (outcome === 'failed' && conversationId.value === cidBefore && removed
+        && !messages.value.some(m => m.key === removed.key)) {
+      messages.value.splice(Math.min(idx, messages.value.length), 0, removed)
+    }
+    return outcome
   }
 
   /** 9.7 反馈：已赞再点赞不重复提交；点踩默认 reasonCode=OTHER（9.7 要求 DISLIKE 必填 reasonCode） */

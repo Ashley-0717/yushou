@@ -131,6 +131,18 @@ class FeishuConversationReplyListenerTest {
     }
 
     @Test
+    void completedContentWithSourcesBlockDoesNotAppendCitationsAgain() {
+        ConversationAnswerFinishedEvent a3Event = new ConversationAnswerFinishedEvent(1L, 11L, 9001L, 100L,
+                "COMPLETED", "年假每年 5 天。\n\n参考来源：\n[1] 《员工手册》 第 12 页\n",
+                List.of(Map.of("documentName", "员工手册", "pageNo", 12)), "STOP", "", "trace-1");
+
+        String text = FeishuConversationReplyListener.buildReplyText(a3Event);
+
+        assertThat(text).containsOnlyOnce("参考来源");
+        assertThat(text).doesNotContain("1. 《员工手册》第 12 页");
+    }
+
+    @Test
     void buildReplyTextCompletedWithoutCitations() {
         assertThat(FeishuConversationReplyListener.buildReplyText(event("COMPLETED", "正文", "")))
                 .isEqualTo("正文");

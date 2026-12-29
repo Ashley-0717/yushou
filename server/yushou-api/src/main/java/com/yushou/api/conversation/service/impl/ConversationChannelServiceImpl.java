@@ -96,7 +96,7 @@ public class ConversationChannelServiceImpl implements ConversationChannelServic
         long conversationId;
         Long createdConversationId = null;
         if (binding == null) {
-            conversationId = createConversation(user, chatType);
+            conversationId = createConversation(user, chatType, text);
             createdConversationId = conversationId;
             long bindingId = SnowflakeIdGenerator.nextId();
             int inserted = bindingMapper.insertIfAbsent(bindingId, tenantId, CHANNEL_FEISHU_IM, userId,
@@ -111,7 +111,7 @@ public class ConversationChannelServiceImpl implements ConversationChannelServic
                 createdConversationId = null;
                 conversationId = winner.getConversationId();
                 if (!isActive(tenantId, conversationId)) {
-                    conversationId = createConversation(user, chatType);
+                    conversationId = createConversation(user, chatType, text);
                     createdConversationId = conversationId;
                     bindingMapper.moveToConversation(winner.getId(), tenantId, conversationId, chatType);
                 }
@@ -121,7 +121,7 @@ public class ConversationChannelServiceImpl implements ConversationChannelServic
             bindingMapper.touch(binding.getId(), tenantId);
         } else {
             // 懒修复：绑定的会话已被用户删除 → 新建会话并改指绑定
-            conversationId = createConversation(user, chatType);
+            conversationId = createConversation(user, chatType, text);
             createdConversationId = conversationId;
             bindingMapper.moveToConversation(binding.getId(), tenantId, conversationId, chatType);
         }
@@ -160,12 +160,19 @@ public class ConversationChannelServiceImpl implements ConversationChannelServic
                 trimToEmpty(binding.getChatType())));
     }
 
-    /** 无登录态建会话：标题「新对话」，无场景、无知识库范围（用默认可见范围） */
-    private long createConversation(UserPrincipal user, String chatType) {
-        ConversationView created = conversationService.createAs(user, new CreateConversationRequest(null, null, null));
+    /** 无登录态建会话：用首条消息截取标题（≤50 字），无场景、无知识库范围（用默认可见范围） */
+    private long createConversation(UserPrincipal user, String chatType, String text) {
+        ConversationView created = conversationService.createAs(user,
+                new CreateConversationRequest(titleOf(text), null, null));
         long cid = KbIds.parseId(created.conversationId(), "conversationId");
         log.info("channel conversation created: conversationId={}, chatType={}", cid, chatType);
         return cid;
+    }
+
+    /** 首条消息压成单行并截断到 50 字，作为通道会话标题 */
+    static String titleOf(String text) {
+        String t = trimToEmpty(text).replaceAll("\\s+", " ").trim();
+        return t.length() <= 50 ? t : t.substring(0, 50);
     }
 
     private boolean isActive(long tenantId, long conversationId) {
