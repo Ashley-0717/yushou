@@ -18,6 +18,7 @@ import com.yushou.common.api.ErrorCode;
 import com.yushou.common.exception.BizException;
 import com.yushou.mapper.ConfirmationMapper;
 import com.yushou.mapper.DocumentMapper;
+import com.yushou.mapper.DocumentSummaryMapper;
 import com.yushou.mapper.ExportTaskMapper;
 import com.yushou.mapper.FileObjectMapper;
 import com.yushou.mapper.KnowledgeBaseDocumentMapper;
@@ -65,13 +66,13 @@ class DocumentPermissionTest {
         documentMapper = mock(DocumentMapper.class);
         taskExecution = mock(TaskExecutionService.class);
         documentService = new DocumentServiceImpl(docAccess, mock(KbAccessService.class), documentMapper,
-                mock(KnowledgeBaseDocumentMapper.class), mock(FileObjectMapper.class),
+                mock(DocumentSummaryMapper.class), mock(KnowledgeBaseDocumentMapper.class), mock(FileObjectMapper.class),
                 mock(FileStorageService.class), new StorageProperties(), taskExecution,
                 mock(DocumentParseService.class), mock(ConfirmationMapper.class),
                 mock(DocAuditSupport.class), new ObjectMapper(), mock(ThreadPoolTaskExecutor.class));
         taskService = new DocumentTaskServiceImpl(docAccess, mock(KbAccessService.class), documentMapper,
-                mock(FileObjectMapper.class), mock(FileStorageService.class), new StorageProperties(),
-                taskExecution, mock(ExportTaskMapper.class), mock(DocAuditSupport.class),
+                mock(DocumentSummaryMapper.class), mock(FileObjectMapper.class), mock(FileStorageService.class),
+                new StorageProperties(), taskExecution, mock(ExportTaskMapper.class), mock(DocAuditSupport.class),
                 mock(DraftFileRenderer.class), new ObjectMapper(), mock(ThreadPoolTaskExecutor.class));
 
         user = new UserPrincipal(USER, TENANT, "300", "林晓彤", "a@example.com",

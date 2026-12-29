@@ -2,9 +2,12 @@ package com.yushou.api.document.controller;
 
 import com.yushou.common.api.PageResult;
 import com.yushou.common.api.ApiResponse;
+import com.yushou.api.document.dto.DocumentBatchDeleteRequest;
+import com.yushou.api.document.dto.DocumentBatchDeleteResponse;
 import com.yushou.api.document.dto.DocumentDeleteAcceptedResponse;
 import com.yushou.api.document.dto.DocumentDeleteOutcome;
 import com.yushou.api.document.dto.DocumentDeletedResponse;
+import com.yushou.api.document.dto.DocumentSummaryDetailView;
 import com.yushou.api.document.dto.DocumentSummaryView;
 import com.yushou.api.document.dto.DocumentView;
 import com.yushou.api.document.dto.ParseResultResponse;
@@ -93,6 +96,16 @@ public class DocumentController {
         return ResponseEntity.ok(ApiResponse.ok(data));
     }
 
+    /** 8.4 批量删除文档 POST /api/documents/batch_deletions（汇总为一张 DOCUMENT_DELETE 确认单，HTTP 202） */
+    @Idempotent
+    @RequirePermissions("document:process")
+    @PostMapping("/batch_deletions")
+    public ResponseEntity<ApiResponse<DocumentBatchDeleteResponse>> batchDelete(
+            @RequestBody(required = false) DocumentBatchDeleteRequest request) {
+        return ResponseEntity.status(HttpStatus.ACCEPTED)
+                .body(ApiResponse.ok(documentService.batchDelete(request)));
+    }
+
     /** 8.5 解析结果 GET /api/documents/{documentId}/parse_result */
     @RequirePermissions("document:read")
     @GetMapping("/{documentId}/parse_result")
@@ -101,6 +114,13 @@ public class DocumentController {
             @RequestParam(required = false) Integer pageNo,
             @RequestParam(required = false) String blockType) {
         return ApiResponse.ok(documentService.parseResult(documentId, pageNo, blockType));
+    }
+
+    /** 8.6 文档最新摘要 GET /api/documents/{documentId}/summaries/latest（详情弹窗查看/回显） */
+    @RequirePermissions("document:read")
+    @GetMapping("/{documentId}/summaries/latest")
+    public ApiResponse<DocumentSummaryDetailView> latestSummary(@PathVariable String documentId) {
+        return ApiResponse.ok(documentService.latestSummary(documentId));
     }
 
     /** 8.6 生成文档摘要 POST /api/documents/{documentId}/summaries（HTTP 202） */

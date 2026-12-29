@@ -238,21 +238,49 @@ public interface ConfirmationMapper extends BaseMapper<Confirmation> {
                                            @Param("scheduleId") String scheduleId,
                                            @Param("keepUserIds") List<Long> keepUserIds);
 
-    /** 同一文档已有待确认的删除单时复用，避免重复创建 */
+    /** 同一文档已有待确认的删除单时复用（含批量删除单），避免重复创建 */
     @Select("""
             SELECT id, expires_at FROM confirmation
             WHERE tenant_id = #{tenantId}
               AND confirmation_type = 'DOCUMENT_DELETE'
               AND status = 'PENDING'
               AND requested_by = #{requestedBy}
-              AND payload->>'documentId' = #{documentId}
               AND expires_at > now()
+              AND (
+                payload->>'documentId' = #{documentId}
+                OR EXISTS (
+                  SELECT 1 FROM jsonb_array_elements_text(COALESCE(payload->'documentIds', '[]'::jsonb)) AS doc(id)
+                  WHERE doc.id = #{documentId}
+                )
+              )
             ORDER BY created_at DESC
             LIMIT 1
             """)
     PendingConfirmation selectPending(@Param("tenantId") long tenantId,
                                       @Param("requestedBy") long requestedBy,
                                       @Param("documentId") String documentId);
+
+    /** 当前用户所有待确认的删除单（用于我的文档列表回显「删除确认中」标记） */
+    @Select("""
+            SELECT id, payload::text AS payload FROM confirmation
+            WHERE tenant_id = #{tenantId}
+              AND confirmation_type = 'DOCUMENT_DELETE'
+              AND status = 'PENDING'
+              AND requested_by = #{requestedBy}
+              AND expires_at > now()
+            """)
+    List<PendingDocumentDelete> selectPendingDocumentDeletes(@Param("tenantId") long tenantId,
+                                                             @Param("requestedBy") long requestedBy);
+
+    class PendingDocumentDelete {
+        private Long id;
+        private String payload;
+
+        public Long getId() { return id; }
+        public void setId(Long id) { this.id = id; }
+        public String getPayload() { return payload; }
+        public void setPayload(String payload) { this.payload = payload; }
+    }
 
     class PendingConfirmation {
         private Long id;
