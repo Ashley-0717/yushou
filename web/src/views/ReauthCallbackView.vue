@@ -36,7 +36,7 @@ onMounted(() => {
   <div class="reauth-page">
     <div class="card card-pad" style="max-width: 460px; width: 100%; text-align: center">
       <div class="card-title">{{ t('nav.reauth') }}</div>
-      <p :style="{ color: failed ? '#dc2626' : 'var(--text-2)', lineHeight: 1.8 }">{{ status }}</p>
+      <p :style="{ color: failed ? 'var(--red)' : 'var(--text-2)', lineHeight: 1.8 }">{{ status }}</p>
       <p v-if="failed" class="empty-hint">{{ t('reauth.closeTip') }}</p>
     </div>
   </div>

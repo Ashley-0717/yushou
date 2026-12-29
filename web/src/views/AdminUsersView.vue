@@ -395,7 +395,7 @@ onMounted(() => {
               </tr>
             </thead>
             <tbody>
-              <tr v-for="r in requests" :key="r.requestId" style="border-bottom: 1px solid #f3f4f6">
+              <tr v-for="r in requests" :key="r.requestId" style="border-bottom: 1px solid var(--line-muted)">
                 <td>{{ r.name || t('admin.nameMissing') }}</td>
                 <td class="cell-mono">{{ r.openIdMasked }}</td>
                 <td>{{ r.emailMasked || '—' }}</td>
@@ -501,7 +501,7 @@ onMounted(() => {
               </tr>
             </thead>
             <tbody>
-              <tr v-for="u in users" :key="u.userId" style="border-bottom: 1px solid #f3f4f6">
+              <tr v-for="u in users" :key="u.userId" style="border-bottom: 1px solid var(--line-muted)">
                 <td class="cell-nowrap">{{ u.name }}</td>
                 <td class="cell-mono">{{ u.userId }}</td>
                 <td>{{ u.email || '—' }}</td>

@@ -252,12 +252,6 @@ export function applyAppearance(): void {
   root.setProperty('--primary-light', mixHex(color, '#ffffff', 0.9))
   root.setProperty('--primary-border', mixHex(color, '#ffffff', 0.68))
   root.setProperty('--logo-accent', mixHex(color, '#ffffff', 0.42))
-  // 同步 Element Plus 主题变量（登录页按钮、消息提示等组件跟随主题色）
-  root.setProperty('--el-color-primary', color)
-  root.setProperty('--el-color-primary-dark-2', mixHex(color, '#000000', 0.16))
-  ;[3, 5, 7, 8, 9].forEach((n) => {
-    root.setProperty(`--el-color-primary-light-${n}`, mixHex(color, '#ffffff', n / 10))
-  })
 
   // 侧栏配色全部由主题色派生：深色基底 + 同色系文字/悬停/选中
   root.setProperty('--sidebar-bg', mixHex(color, '#0b1220', 0.8))

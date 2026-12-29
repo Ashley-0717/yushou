@@ -271,7 +271,7 @@ onMounted(() => {
             </tr>
           </thead>
           <tbody>
-            <tr v-for="row in list" :key="row.tenantId" style="border-bottom: 1px solid #f3f4f6">
+            <tr v-for="row in list" :key="row.tenantId" style="border-bottom: 1px solid var(--line-muted)">
               <td class="cell-nowrap">{{ row.name }}</td>
               <td class="cell-mono">{{ row.feishuTenantKey || '—' }}</td>
               <td>{{ row.userCount ?? '—' }}</td>

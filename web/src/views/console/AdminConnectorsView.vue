@@ -271,7 +271,7 @@ onMounted(() => {
               </tr>
             </thead>
             <tbody>
-              <tr v-for="c in connectors" :key="c.connectorId" style="border-bottom: 1px solid #f3f4f6">
+              <tr v-for="c in connectors" :key="c.connectorId" style="border-bottom: 1px solid var(--line-muted)">
                 <td class="cell-nowrap">{{ c.name }}</td>
                 <td class="cell-mono">{{ c.code }}</td>
                 <td class="cell-nowrap">
@@ -326,7 +326,7 @@ onMounted(() => {
               </tr>
             </thead>
             <tbody>
-              <tr v-for="tool in tools" :key="tool.toolName" style="border-bottom: 1px solid #f3f4f6">
+              <tr v-for="tool in tools" :key="tool.toolName" style="border-bottom: 1px solid var(--line-muted)">
                 <td class="cell-mono cell-nowrap">{{ tool.toolName }}</td>
                 <td class="cell-nowrap">{{ tool.displayName || '—' }}</td>
                 <td class="cell-mono">{{ tool.connectorCode || '—' }}</td>

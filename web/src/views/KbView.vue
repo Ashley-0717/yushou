@@ -1160,7 +1160,7 @@ onBeforeUnmount(() => {
   border-radius: 8px;
   padding: 0 10px;
   font-size:calc(12.5px * var(--fs, 1));
-  background: #fff;
+  background: var(--card);
   outline: none;
 }
 .qa-search-input:focus {
@@ -1183,7 +1183,7 @@ onBeforeUnmount(() => {
   margin-bottom: 2px;
 }
 .qa-conv-item:hover {
-  background: #fafbfc;
+  background: var(--surface-soft);
 }
 .qa-conv-item.active {
   background: var(--primary-light);
@@ -1282,7 +1282,7 @@ onBeforeUnmount(() => {
   max-width: 78vw;
   max-height: 340px;
   overflow-y: auto;
-  background: #fff;
+  background: var(--card);
   border: 1px solid var(--border);
   border-radius: 10px;
   box-shadow: 0 10px 28px rgba(15, 23, 42, 0.14);
@@ -1302,11 +1302,11 @@ onBeforeUnmount(() => {
   gap: 8px;
   padding: 8px 12px;
   cursor: pointer;
-  border-bottom: 1px solid #f3f4f6;
+  border-bottom: 1px solid var(--line-muted);
   font-size:calc(13px * var(--fs, 1));
 }
 .qa-kb-row:hover {
-  background: #fafbfc;
+  background: var(--surface-soft);
 }
 .qa-kb-name {
   flex: 1;
@@ -1321,7 +1321,7 @@ onBeforeUnmount(() => {
   gap: 8px;
   padding: 8px 12px;
   border-top: 1px solid var(--border);
-  background: #fff;
+  background: var(--card);
   position: sticky;
   bottom: 0;
 }
@@ -1365,7 +1365,7 @@ onBeforeUnmount(() => {
   height: 48px;
   border-radius: 14px;
   background: linear-gradient(135deg, var(--primary), var(--logo-accent, #60a5fa));
-  color: #fff;
+  color: var(--text-inverse);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1450,7 +1450,7 @@ onBeforeUnmount(() => {
   flex-shrink: 0;
   border: 1px solid var(--border);
   border-radius: 12px;
-  background: #fff;
+  background: var(--card);
   font-size:calc(16px * var(--fs, 1));
 }
 .chat-input-inner .tool-btn:disabled {

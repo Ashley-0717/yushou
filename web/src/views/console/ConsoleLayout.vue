@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { motion } from 'motion-v'
 import { useUser } from '../../composables/useUser'
 import { useI18n } from '../../composables/useI18n'
 import { useShell, canAccessOffice } from '../../composables/useShell'
@@ -96,7 +97,13 @@ onMounted(async () => {
             :class="{ active: isActive(m.path) }"
             @click="go(m.path)"
           >
-            <span class="ico">{{ m.ico }}</span>{{ m.label }}
+            <motion.span
+              v-if="isActive(m.path)"
+              class="nav-pill"
+              layout-id="console-nav-pill"
+              :transition="{ type: 'spring', stiffness: 480, damping: 36 }"
+            />
+            <span class="ico">{{ m.ico }}</span><span class="nav-label">{{ m.label }}</span>
           </div>
         </template>
       </nav>

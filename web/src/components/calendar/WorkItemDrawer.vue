@@ -212,7 +212,7 @@ async function deleteItem() {
 
 <style>
 .wi-float-mask{z-index:150}
-.wi-float{width:560px;max-width:calc(100vw - 32px);max-height:84vh;display:flex;flex-direction:column;padding:0;border-radius:12px;overflow:hidden;background:#fff;box-shadow:0 18px 50px rgba(15,23,42,.25)}
+.wi-float{width:560px;max-width:calc(100vw - 32px);max-height:84vh;display:flex;flex-direction:column;padding:0;border-radius:12px;overflow:hidden;background:var(--card);box-shadow:0 18px 50px rgba(15,23,42,.25)}
 .wi-float .drawer-head{border-bottom:1px solid var(--border)}
 .wi-float .drawer-body{padding:16px 20px 20px;overflow-y:auto;flex:1}
 .rem-work-clickable{cursor:pointer}
