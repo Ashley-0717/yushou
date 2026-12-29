@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { toast } from '../composables/useToast'
 import MultiSelectDropdown from '../components/MultiSelectDropdown.vue'
 import { api } from '../api/http'
@@ -249,10 +249,24 @@ const addLocalDragOver = ref(false)
 const removeTarget = ref<KbDocRow | null>(null)
 const removing = ref(false)
 
-// 7.9 重建索引
+// 7.9 重新整理知识库（原「重建索引」，对用户隐藏索引/向量等技术术语）
 const showReindex = ref(false)
 const reindexReason = ref('')
 const reindexing = ref(false)
+/** 失败提示里的原始技术原因默认折叠 */
+const reindexFailDetailOpen = ref(false)
+/** 详情头「更多」维护菜单 */
+const moreOpen = ref(false)
+const moreRef = ref<HTMLElement | null>(null)
+
+function toggleMore() {
+  moreOpen.value = !moreOpen.value
+}
+
+function onDocClick(e: MouseEvent) {
+  if (!moreOpen.value) return
+  if (moreRef.value && !moreRef.value.contains(e.target as Node)) moreOpen.value = false
+}
 
 function aclLabel(scope: string): string {
   switch ((scope || '').toUpperCase()) {
@@ -616,6 +630,8 @@ async function openDetail(kbId: string) {
   detailKbId.value = kbId
   detail.value = null
   docsError.value = ''
+  moreOpen.value = false
+  reindexFailDetailOpen.value = false
   kbDocs.value = []
   docKeyword.value = ''
   docParseStatus.value = ''
@@ -1016,10 +1032,12 @@ async function confirmRemove() {
 
 function openReindex() {
   reindexReason.value = ''
+  moreOpen.value = false
   showReindex.value = true
 }
 
-/** 7.9 重建索引 POST /api/knowledge_bases/{kbId}/reindex_jobs（202/PENDING，异步执行） */
+/** 7.9 重新整理知识库 POST /api/knowledge_bases/{kbId}/reindex_jobs（202/PENDING，异步执行）
+ *  静默请求：409 冲突等错误用面向普通用户的文案提示，不展示后端英文技术信息 */
 async function submitReindex() {
   if (reindexing.value) return
   const reason = reindexReason.value.trim()
@@ -1029,25 +1047,35 @@ async function submitReindex() {
   }
   reindexing.value = true
   try {
-    const r = await api.post(
+    await api.post(
       `/knowledge_bases/${encodeURIComponent(detailKbId.value)}/reindex_jobs`,
       { reason },
       true,
+      undefined,
+      { silent: true },
     )
-    toast(t('kbmanage.reindexSubmitted', { id: r?.reindexJobId || '', status: r?.status || 'PENDING' }))
+    toast(t('kbmanage.reindexSubmitted'))
     showReindex.value = false
     await loadDetail()
     void pollReindex()
     await load()
-  } catch {
-    // 409/A0430 表示已有任务进行中：刷新详情让界面显示最新状态
+  } catch (err: any) {
+    const status = err?.response?.status
+    const code = err?.response?.data?.errorCode
     await loadDetail()
+    if (status === 409 || code === 'A0430' || detail.value?.indexStatus === 'REBUILDING') {
+      showReindex.value = false
+      toast(t('kbmanage.reindexConflict'))
+      void pollReindex()
+    } else {
+      toast(t('kbmanage.reindexSubmitFailed'))
+    }
   } finally {
     reindexing.value = false
   }
 }
 
-/** 轮询详情直到索引状态离开 REBUILDING（最多约 90 秒） */
+/** 轮询详情直到整理状态离开 REBUILDING（最多约 90 秒） */
 async function pollReindex() {
   const seq = ++pollSeq
   for (let i = 0; i < 60; i++) {
@@ -1057,7 +1085,8 @@ async function pollReindex() {
     if (!detail.value || detail.value.indexStatus !== 'REBUILDING') {
       await Promise.all([loadKbDocs(), load()])
       if (detail.value?.indexStatus === 'FAILED') {
-        toast(t('kbmanage.reindexFailed', { reason: detail.value.indexInfo?.failedReason || t('kbmanage.reindexFailedDefault') }))
+        reindexFailDetailOpen.value = false
+        toast(t('kbmanage.reindexFailed'))
       } else {
         toast(t('kbmanage.reindexDone'))
       }
@@ -1106,6 +1135,11 @@ onMounted(() => {
   void loadMe()
   void load()
   void loadAclOptions()
+  document.addEventListener('click', onDocClick)
+})
+
+onBeforeUnmount(() => {
+  document.removeEventListener('click', onDocClick)
 })
 </script>
 
@@ -1330,15 +1364,35 @@ onMounted(() => {
           <div v-if="detail" class="kb-detail-bar">
             <div class="kb-detail-actions">
               <button v-if="canManageDetail" class="btn btn-ghost btn-sm" @click="openEdit">{{ t('common.edit') }}</button>
-              <button v-if="canManageDetail" class="btn btn-ghost btn-sm" @click="openAddDocs">{{ t('kbmanage.addDocsBtn') }}</button>
-              <button
-                v-if="canManageDetail"
-                class="btn btn-primary btn-sm"
-                :disabled="detail.indexStatus === 'REBUILDING'"
-                @click="openReindex"
-              >
-                {{ detail.indexStatus === 'REBUILDING' ? t('kbmanage.reindexing') : t('kbmanage.reindexBtn') }}
-              </button>
+              <button v-if="canManageDetail" class="btn btn-primary btn-sm" @click="openAddDocs">{{ t('kbmanage.addDocsBtn') }}</button>
+              <span v-if="canManageDetail && detail.indexStatus === 'REBUILDING'" class="kb-index-busy">
+                <span class="kb-spinner" aria-hidden="true"></span>{{ t('kbmanage.reindexing') }}
+              </span>
+              <div v-if="canManageDetail" ref="moreRef" class="kb-more" @click.stop>
+                <button
+                  type="button"
+                  class="btn btn-ghost btn-sm kb-more-btn"
+                  :aria-expanded="moreOpen"
+                  aria-haspopup="menu"
+                  @click="toggleMore"
+                >
+                  {{ t('kbmanage.moreActions') }}
+                  <span class="kb-more-caret" :class="{ 'is-open': moreOpen }" aria-hidden="true">▾</span>
+                </button>
+                <div v-if="moreOpen" class="kb-more-menu" role="menu">
+                  <div class="kb-more-group">{{ t('kbmanage.moreGroupMaintain') }}</div>
+                  <button
+                    type="button"
+                    class="kb-more-item"
+                    role="menuitem"
+                    :disabled="detail.indexStatus === 'REBUILDING'"
+                    @click="openReindex"
+                  >
+                    <span class="kb-more-item-title">{{ t('kbmanage.reindexBtn') }}</span>
+                    <span class="kb-more-item-desc">{{ t('kbmanage.reindexTip') }}</span>
+                  </button>
+                </div>
+              </div>
             </div>
             <span class="kb-detail-updated">{{ t('kbmanage.lastUpdated', { time: detail.updatedAt ? formatLocalTime(detail.updatedAt) : '—' }) }}</span>
           </div>
@@ -1347,8 +1401,31 @@ onMounted(() => {
         <div v-if="detailLoading && !detail" class="empty-hint kb-detail-loading">{{ t('kbmanage.loadingDetail') }}</div>
 
         <div v-if="detail" class="kb-detail-body">
-          <div v-if="detail.indexStatus === 'FAILED' && detail.indexInfo?.failedReason" class="kb-warn kb-detail-warn">
-            {{ t('kbmanage.reindexFailed', { reason: detail.indexInfo.failedReason }) }}
+          <div v-if="detail.indexStatus === 'REBUILDING'" class="kb-warn kb-detail-warn kb-index-banner">
+            <span class="kb-spinner" aria-hidden="true"></span>
+            <span>{{ t('kbmanage.reindexWait') }}</span>
+          </div>
+          <div v-if="detail.indexStatus === 'FAILED'" class="kb-warn kb-detail-warn kb-index-fail">
+            <div class="kb-index-fail-row">
+              <span class="kb-index-fail-text">{{ t('kbmanage.reindexFailedFriendly') }}</span>
+              <div class="kb-index-fail-acts">
+                <button type="button" class="btn btn-ghost btn-sm" @click="openReindex">
+                  {{ t('kbmanage.reindexRetry') }}
+                </button>
+                <button
+                  v-if="detail.indexInfo?.failedReason"
+                  type="button"
+                  class="btn btn-ghost btn-sm"
+                  :aria-expanded="reindexFailDetailOpen"
+                  @click="reindexFailDetailOpen = !reindexFailDetailOpen"
+                >
+                  {{ reindexFailDetailOpen ? t('kbmanage.reindexFailedHide') : t('kbmanage.reindexFailedDetail') }}
+                </button>
+              </div>
+            </div>
+            <div v-if="reindexFailDetailOpen && detail.indexInfo?.failedReason" class="kb-index-fail-reason">
+              {{ detail.indexInfo.failedReason }}
+            </div>
           </div>
 
           <div class="kb-detail-grid">
@@ -1770,17 +1847,47 @@ onMounted(() => {
       </div>
     </div>
 
-    <!-- 7.9 重建索引弹窗 -->
-    <div v-if="showReindex" class="modal-mask" @click.self="reindexing || (showReindex = false)">
-      <div class="card card-pad modal-card" style="width: 480px">
-        <div class="card-title" style="margin-bottom: 8px">{{ t('kbmanage.reindexTitle', { name: detail?.name || '' }) }}</div>
-        <div class="empty-hint" style="text-align: left; padding: 0 0 10px; line-height: 1.7">{{ t('kbmanage.reindexHint') }}</div>
-        <div class="form-item">
-          <label for="kb-reindex-reason">{{ t('kbmanage.reasonLabel') }}</label>
-          <textarea id="kb-reindex-reason" v-model="reindexReason" maxlength="200" rows="3" :placeholder="t('kbmanage.reasonPh')"></textarea>
-          <div class="kb-counter">{{ reindexReason.length }} / 200</div>
+    <!-- 7.9 重新整理知识库弹窗 -->
+    <div
+      v-if="showReindex"
+      class="modal-mask kb-modal-mask"
+      role="dialog"
+      aria-modal="true"
+      @click.self="reindexing || (showReindex = false)"
+    >
+      <div class="card modal-card kb-modal kb-reindex-modal">
+        <div class="kb-modal-head">
+          <div class="kb-modal-title-row">
+            <div class="kb-modal-title">{{ t('kbmanage.reindexTitle', { name: detail?.name || '' }) }}</div>
+            <button
+              type="button"
+              class="kb-modal-close"
+              :aria-label="t('common.close')"
+              :disabled="reindexing"
+              @click="showReindex = false"
+            >
+              ×
+            </button>
+          </div>
+          <div class="kb-modal-hint">{{ t('kbmanage.reindexHint') }}</div>
         </div>
-        <div style="display: flex; gap: 10px; justify-content: flex-end; margin-top: 6px">
+        <div class="kb-modal-body">
+          <div class="kb-field">
+            <div class="kb-field-head">
+              <label for="kb-reindex-reason">{{ t('kbmanage.reasonLabel') }}</label>
+              <span class="kb-counter">{{ reindexReason.length }} / 200</span>
+            </div>
+            <textarea
+              id="kb-reindex-reason"
+              v-model="reindexReason"
+              maxlength="200"
+              rows="3"
+              :placeholder="t('kbmanage.reasonPh')"
+              :disabled="reindexing"
+            ></textarea>
+          </div>
+        </div>
+        <div class="kb-modal-foot">
           <button class="btn btn-ghost" :disabled="reindexing" @click="showReindex = false">{{ t('common.cancel') }}</button>
           <button class="btn btn-primary" :disabled="reindexing" @click="submitReindex">
             {{ reindexing ? t('common.submitting') : t('kbmanage.startReindex') }}
@@ -2865,5 +2972,146 @@ onMounted(() => {
     align-items: center;
     gap: 8px;
   }
+}
+
+/* ===== 重新整理知识库：更多菜单 / 状态提示 ===== */
+.kb-detail-actions .btn-primary {
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 8px;
+  font-size: calc(12.5px * var(--fs, 1));
+}
+.kb-more {
+  position: relative;
+  display: inline-flex;
+}
+.kb-more-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.kb-more-caret {
+  display: inline-block;
+  font-size: calc(10px * var(--fs, 1));
+  line-height: 1;
+  color: var(--text-3);
+  transition: transform 0.15s;
+}
+.kb-more-caret.is-open {
+  transform: rotate(180deg);
+}
+.kb-more-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 5;
+  width: 268px;
+  padding: 6px;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  background: #fff;
+  box-shadow: 0 12px 32px rgba(15, 23, 42, 0.14);
+  text-align: left;
+}
+.kb-more-group {
+  padding: 5px 10px 4px;
+  font-size: calc(11px * var(--fs, 1));
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--text-3);
+}
+.kb-more-item {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  width: 100%;
+  padding: 8px 10px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.12s;
+}
+.kb-more-item:hover:not(:disabled) {
+  background: var(--primary-light);
+}
+.kb-more-item:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+.kb-more-item-title {
+  font-size: calc(13px * var(--fs, 1));
+  font-weight: 600;
+  color: var(--text);
+}
+.kb-more-item-desc {
+  font-size: calc(11.5px * var(--fs, 1));
+  line-height: 1.5;
+  color: var(--text-3);
+}
+.kb-index-busy {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: calc(12px * var(--fs, 1));
+  color: var(--text-2);
+  white-space: nowrap;
+}
+.kb-spinner {
+  flex: none;
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  border: 2px solid rgba(var(--primary-rgb), 0.22);
+  border-top-color: var(--primary);
+  animation: kbSpin 0.8s linear infinite;
+}
+@keyframes kbSpin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.kb-index-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.kb-index-fail-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.kb-index-fail-text {
+  flex: 1 1 260px;
+  line-height: 1.6;
+}
+.kb-index-fail-acts {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+.kb-index-fail-acts .btn {
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 7px;
+  font-size: calc(12px * var(--fs, 1));
+}
+.kb-index-fail-reason {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.7);
+  border: 1px solid rgba(220, 38, 38, 0.14);
+  font-size: calc(11.5px * var(--fs, 1));
+  line-height: 1.6;
+  color: var(--text-2);
+  word-break: break-word;
+}
+.kb-reindex-modal {
+  width: 460px;
 }
 </style>

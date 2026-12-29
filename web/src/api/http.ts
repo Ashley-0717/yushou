@@ -185,10 +185,18 @@ export const api = {
     if (options?.silent) cfg.__silent = true
     return http.get(url, cfg) as unknown as Promise<T>
   },
-  post<T = any>(url: string, data?: any, idempotent = false, extraHeaders?: Record<string, string>): Promise<T> {
-    return http.post(url, data, {
+  post<T = any>(
+    url: string,
+    data?: any,
+    idempotent = false,
+    extraHeaders?: Record<string, string>,
+    options?: ApiGetOptions,
+  ): Promise<T> {
+    const cfg: Record<string, any> = {
       headers: { ...idemHeaders(idempotent), ...(extraHeaders || {}) },
-    }) as unknown as Promise<T>
+    }
+    if (options?.silent) cfg.__silent = true
+    return http.post(url, data, cfg) as unknown as Promise<T>
   },
   put<T = any>(url: string, data?: any, idempotent = false, extraHeaders?: Record<string, string>): Promise<T> {
     return http.put(url, data, {
