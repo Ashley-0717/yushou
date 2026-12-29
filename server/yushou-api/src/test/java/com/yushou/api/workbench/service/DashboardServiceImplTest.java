@@ -18,6 +18,7 @@ import com.yushou.mapper.AppUserMapper;
 import com.yushou.mapper.ConfirmationMapper;
 import com.yushou.mapper.NotificationMapper;
 import com.yushou.mapper.ScheduleMapper;
+import com.yushou.mapper.condition.ScheduleListCondition;
 import com.yushou.mapper.TaskMapper;
 import com.yushou.mapper.WorkItemMapper;
 import com.yushou.model.dto.TaskCompletionStats;
@@ -29,6 +30,7 @@ import com.yushou.model.entity.WorkItem;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
@@ -73,7 +75,7 @@ class DashboardServiceImplTest {
                 workItemMapper, taskMapper, notificationMapper, new RoleBasedDataScope(), objectMapper);
 
         when(appUserMapper.selectOne(any())).thenReturn(null);
-        when(scheduleMapper.selectList(any())).thenReturn(List.of());
+        when(scheduleMapper.selectVisiblePage(any())).thenReturn(List.of());
         when(confirmationMapper.selectList(any())).thenReturn(List.of());
         when(workItemMapper.selectCount(any())).thenReturn(0L);
         when(workItemMapper.selectList(any())).thenReturn(List.of());
@@ -117,7 +119,7 @@ class DashboardServiceImplTest {
         s2.setStartTime(null);
         s2.setEndTime(null);
         s2.setAttendees("not-json");
-        when(scheduleMapper.selectList(any())).thenReturn(List.of(s1, s2));
+        when(scheduleMapper.selectVisiblePage(any())).thenReturn(List.of(s1, s2));
 
         Confirmation c1 = new Confirmation();
         c1.setId(901L);
@@ -331,11 +333,30 @@ class DashboardServiceImplTest {
         Schedule s = new Schedule();
         s.setId(801L);
         s.setAttendees("{\"not\":\"array\"}");
-        when(scheduleMapper.selectList(any())).thenReturn(List.of(s));
+        when(scheduleMapper.selectVisiblePage(any())).thenReturn(List.of(s));
 
         OverviewResponse response = service.overview("2026-12-25");
 
         assertThat(response.todaySchedules().get(0).participantCount()).isZero();
+    }
+
+    @Test
+    void overviewTodaySchedulesUseCalendarVisibilityAndDataScope() {
+        login(USER, TENANT, "300", "EMPLOYEE");
+        service.overview("2026-12-25");
+        ArgumentCaptor<ScheduleListCondition> employeeCaptor = ArgumentCaptor.forClass(ScheduleListCondition.class);
+        verify(scheduleMapper).selectVisiblePage(employeeCaptor.capture());
+        ScheduleListCondition employeeCondition = employeeCaptor.getValue();
+        assertThat(employeeCondition.allScope()).isFalse();
+        assertThat(employeeCondition.userId()).isEqualTo(200L);
+        assertThat(employeeCondition.userIdText()).isEqualTo("200");
+
+        login(USER, TENANT, "300", "PLATFORM_ADMIN");
+        service.overview("2026-12-25");
+        ArgumentCaptor<ScheduleListCondition> adminCaptor = ArgumentCaptor.forClass(ScheduleListCondition.class);
+        verify(scheduleMapper, org.mockito.Mockito.times(2)).selectVisiblePage(adminCaptor.capture());
+        ScheduleListCondition adminCondition = adminCaptor.getAllValues().get(1);
+        assertThat(adminCondition.allScope()).isTrue();
     }
 
     @Test

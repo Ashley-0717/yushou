@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, reactive, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { motion } from 'motion-v'
 import { toast } from '../composables/useToast'
+import { useUser } from '../composables/useUser'
 import { api } from '../api/http'
 import { workStatusLabel } from '../utils/labels'
 import { streamChat } from '../api/chat'
@@ -10,6 +11,9 @@ import { useI18n } from '../composables/useI18n'
 
 const router = useRouter()
 const { t } = useI18n()
+const { hasPermission } = useUser()
+/** 变更待办状态需 work_item:manage，无权限时勾选框置灰不可点 */
+const canManageWork = computed(() => hasPermission('work_item:manage'))
 
 const rawName = ref(localStorage.getItem('yushou_user') || '')
 const userName = computed(() => rawName.value || t('home.defaultUser'))
@@ -41,7 +45,7 @@ const recentTasks = ref<Array<{ taskId: string; name: string; scene: string; sce
 
 const todaySchedule = ref<Array<{ time: string; title: string; count: number; location: string }>>([])
 
-const homeTodos = ref<Array<{ title: string; due: string; status: string }>>([])
+const homeTodos = ref<Array<{ workItemId: string; title: string; due: string; status: string; rawStatus: string; version: number; toggling: boolean }>>([])
 
 function tagClass(status: string) {
   if (['已完成', 'SUCCEEDED', 'SUCCESS'].includes(status)) return 'tag-green'
@@ -151,10 +155,44 @@ async function loadOverview() {
     location: item.location || '',
   }))
   homeTodos.value = topItems.slice(0, 5).map((item: any) => ({
+    workItemId: String(item.workItemId || ''),
     title: item.title || '',
     due: dueOf(item.dueTime || ''),
     status: workStatusLabel(item.status || ''),
+    rawStatus: String(item.status || ''),
+    version: Number(item.version ?? 0),
+    toggling: false,
   }))
+}
+
+/** 工作台「我的待办」勾选：TODO/DOING ↔ DONE，成功后重新拉取概览刷新卡片与顶部计数 */
+async function toggleTodo(todo: (typeof homeTodos.value)[number]) {
+  if (!canManageWork.value || !todo.workItemId || todo.toggling) return
+  const target = todo.rawStatus === 'DONE' || todo.rawStatus === 'CANCELLED' ? 'TODO' : 'DONE'
+  todo.toggling = true
+  try {
+    await api.put(
+      `/work_items/${encodeURIComponent(todo.workItemId)}/status`,
+      { status: target, version: todo.version, comment: t('cal.toggleStatusComment') },
+      true,
+    )
+    toast(target === 'DONE' ? t('cal.doneToast', { title: todo.title }) : t('cal.reopenedToast', { title: todo.title }))
+    await loadOverview()
+  } catch {
+    /* 错误提示由请求拦截器统一给出 */
+    todo.toggling = false
+  }
+}
+
+/** 切回页面或窗口重新聚焦时静默刷新，避免在别的标签页新建日程/待办后工作台还是旧数据 */
+function refreshOverview() {
+  loadOverview().catch(() => {
+    /* 静默刷新失败不覆盖当前展示 */
+  })
+}
+
+function onVisibilityChange() {
+  if (document.visibilityState === 'visible') refreshOverview()
 }
 
 function go(path: string) {
@@ -230,6 +268,13 @@ onMounted(async () => {
   } catch {
     heroState.value = 'error'
   }
+  window.addEventListener('focus', refreshOverview)
+  document.addEventListener('visibilitychange', onVisibilityChange)
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('focus', refreshOverview)
+  document.removeEventListener('visibilitychange', onVisibilityChange)
 })
 </script>
 
@@ -360,7 +405,14 @@ onMounted(async () => {
           :animate="{ opacity: 1, x: 0 }"
           :transition="{ type: 'spring', stiffness: 420, damping: 32, delay: 0.25 + idx * 0.05 }"
         >
-          <div class="todo-check"></div>
+          <div
+            class="todo-check"
+            :class="{ done: todo.rawStatus === 'DONE' || todo.rawStatus === 'CANCELLED', disabled: !canManageWork || todo.toggling }"
+            :title="canManageWork ? (todo.rawStatus === 'DONE' ? t('cal.reopen') : t('cal.markDone')) : ''"
+            @click="toggleTodo(todo)"
+          >
+            {{ todo.rawStatus === 'DONE' ? '✓' : '' }}
+          </div>
           <div style="flex: 1">
             <div class="todo-title">{{ todo.title }}</div>
             <div class="todo-meta">
