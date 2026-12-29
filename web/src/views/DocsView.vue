@@ -68,9 +68,7 @@ let listSeq = 0
 // 8.2 列表筛选与分页
 const keyword = ref('')
 const fileTypeFilter = ref('')
-const parseStatusFilter = ref('')
 const sensitivityFilter = ref('')
-const kbFilter = ref('')
 const sortBy = ref<'createdAt' | 'updatedAt' | 'name'>('createdAt')
 const sortOrder = ref<'ASC' | 'DESC'>('DESC')
 const pageNum = ref(1)
@@ -78,8 +76,9 @@ const pageSize = ref(10)
 const total = ref(0)
 const pages = ref(0)
 
-// 8.1 上传
+// 8.1 上传：先选择文件并显示在表单最前，填写名称/密级/知识库后点击「上传」才提交
 const fileInput = ref<HTMLInputElement | null>(null)
+const pendingFile = ref<File | null>(null)
 const sensitivity = ref('L2')
 const uploadKbId = ref('')
 const uploadName = ref('')
@@ -89,7 +88,7 @@ const dragOver = ref(false)
 const highlightId = ref('')
 let highlightTimer: ReturnType<typeof setTimeout> | null = null
 
-// 知识库下拉（上传目标 + 列表筛选）
+// 知识库下拉（上传目标）
 const kbOptions = ref<{ kbId: string; name: string; ownerId: string }[]>([])
 const me = ref<{ userId: string; permissions: string[] }>({ userId: '', permissions: [] })
 const canUpload = computed(() => me.value.permissions.includes('document:upload'))
@@ -187,6 +186,97 @@ function indexStatusLabel(status: string): string {
       return t('doc.idxRemoving')
     default:
       return status || '—'
+  }
+}
+
+/** 状态色：ok 完成 / run 进行中 / err 失败 / warn 过渡 / idle 未开始 */
+function parseTone(status: string): string {
+  switch ((status || '').toUpperCase()) {
+    case 'PARSED':
+      return 'ok'
+    case 'PARSING':
+      return 'run'
+    case 'FAILED':
+      return 'err'
+    default:
+      return 'idle'
+  }
+}
+
+function indexTone(status: string): string {
+  switch ((status || '').toUpperCase()) {
+    case 'INDEXED':
+      return 'ok'
+    case 'INDEXING':
+      return 'run'
+    case 'INDEX_FAILED':
+    case 'FAILED':
+      return 'err'
+    case 'REMOVING':
+      return 'warn'
+    default:
+      return 'idle'
+  }
+}
+
+/** 待上传文件徽章：按扩展名映射到与文档列表一致的文件图标风格 */
+function extOf(name: string): string {
+  return (name.split('.').pop() || '').toLowerCase()
+}
+
+function pendingTone(file: File | null): string {
+  const ext = file ? extOf(file.name) : ''
+  if (ext === 'doc' || ext === 'docx') return 'word'
+  if (ext === 'xls' || ext === 'xlsx' || ext === 'csv') return 'excel'
+  if (ext === 'ppt' || ext === 'pptx') return 'ppt'
+  if (ext === 'pdf') return 'pdf'
+  if (ext === 'md') return 'md'
+  if (ext === 'txt') return 'txt'
+  if (['png', 'jpg', 'jpeg', 'webp'].includes(ext)) return 'image'
+  return 'other'
+}
+
+function pendingBadge(file: File | null): string {
+  switch (pendingTone(file)) {
+    case 'word':
+      return 'W'
+    case 'excel':
+      return 'X'
+    case 'ppt':
+      return 'P'
+    case 'pdf':
+      return 'PDF'
+    case 'md':
+      return 'MD'
+    case 'txt':
+      return 'TXT'
+    case 'image':
+      return 'IMG'
+    default:
+      return 'DOC'
+  }
+}
+
+/** 复制文本（优先 Clipboard API，失败回退 textarea） */
+async function copyText(text: string): Promise<boolean> {
+  if (!text) return false
+  try {
+    await navigator.clipboard.writeText(text)
+    return true
+  } catch {
+    const ta = document.createElement('textarea')
+    ta.value = text
+    ta.style.position = 'fixed'
+    ta.style.opacity = '0'
+    document.body.appendChild(ta)
+    ta.select()
+    try {
+      return document.execCommand('copy')
+    } catch {
+      return false
+    } finally {
+      ta.remove()
+    }
   }
 }
 
@@ -335,9 +425,7 @@ async function load() {
     }
     if (keyword.value.trim()) params.keyword = keyword.value.trim()
     if (fileTypeFilter.value) params.fileType = fileTypeFilter.value
-    if (parseStatusFilter.value) params.parseStatus = parseStatusFilter.value
     if (sensitivityFilter.value) params.sensitivityLevel = sensitivityFilter.value
-    if (kbFilter.value) params.kbId = kbFilter.value
     const d = await api.get('/documents', params)
     if (seq !== listSeq) return
     docs.value = (d?.list || []).map(toRow)
@@ -368,9 +456,7 @@ function search() {
 function resetFilters() {
   keyword.value = ''
   fileTypeFilter.value = ''
-  parseStatusFilter.value = ''
   sensitivityFilter.value = ''
-  kbFilter.value = ''
   sortBy.value = 'createdAt'
   sortOrder.value = 'DESC'
   pageNum.value = 1
@@ -395,6 +481,12 @@ function toggleSort(field: 'createdAt' | 'name') {
     sortBy.value = field
     sortOrder.value = field === 'name' ? 'ASC' : 'DESC'
   }
+  search()
+}
+
+/** 下拉切换排序字段时重置该字段的常见方向（名称升序，时间倒序） */
+function changeSortField() {
+  sortOrder.value = sortBy.value === 'name' ? 'ASC' : 'DESC'
   search()
 }
 
@@ -661,25 +753,15 @@ function refreshSummary() {
 async function copySummary() {
   const text = activeSummary.value?.text || ''
   if (!text) return
-  try {
-    await navigator.clipboard.writeText(text)
-    toast(t('common.copied'))
-  } catch {
-    const ta = document.createElement('textarea')
-    ta.value = text
-    ta.style.position = 'fixed'
-    ta.style.opacity = '0'
-    document.body.appendChild(ta)
-    ta.select()
-    try {
-      document.execCommand('copy')
-      toast(t('common.copied'))
-    } catch {
-      toast(t('doc.copyFailed'))
-    } finally {
-      ta.remove()
-    }
-  }
+  const ok = await copyText(text)
+  toast(ok ? t('common.copied') : t('doc.copyFailed'))
+}
+
+async function copyDetailId() {
+  const id = detailData.value?.documentId || ''
+  if (!id) return
+  const ok = await copyText(id)
+  toast(ok ? t('doc.idCopied') : t('doc.copyFailed'))
 }
 
 function exportSummary() {
@@ -775,7 +857,7 @@ function onFileChange(e: Event) {
   const target = e.target as HTMLInputElement
   const file = target.files?.[0]
   target.value = ''
-  acceptFile(file)
+  selectFile(file)
 }
 
 function onDragOver() {
@@ -789,13 +871,13 @@ function onDragLeave() {
 function onDrop(e: DragEvent) {
   dragOver.value = false
   if (uploading.value) return
-  const file = e.dataTransfer?.files?.[0]
-  acceptFile(file)
+  selectFile(e.dataTransfer?.files?.[0])
 }
 
-function acceptFile(file: File | null | undefined) {
+/** 选择/拖入文件仅暂存并展示在表单最前，不自动上传；点击「上传」按钮才提交 */
+function selectFile(file: File | null | undefined) {
   if (!file || uploading.value) return
-  const ext = (file.name.split('.').pop() || '').toLowerCase()
+  const ext = extOf(file.name)
   if (!ALLOWED_EXT.includes(ext)) {
     toast(t('doc.unsupportedType'))
     return
@@ -804,7 +886,22 @@ function acceptFile(file: File | null | undefined) {
     toast(t('doc.tooLarge'))
     return
   }
-  void uploadFile(file)
+  pendingFile.value = file
+  uploadName.value = ''
+  uploadPercent.value = 0
+}
+
+function clearPendingFile() {
+  if (uploading.value) return
+  pendingFile.value = null
+  uploadName.value = ''
+  uploadPercent.value = 0
+}
+
+async function submitUpload() {
+  const file = pendingFile.value
+  if (!file || uploading.value) return
+  await uploadFile(file)
 }
 
 async function uploadFile(file: File) {
@@ -824,8 +921,9 @@ async function uploadFile(file: File) {
     uploadedId = String(d?.documentId || '')
     toast(t('doc.uploadSuccess', { name: d?.name || uploadedId || file.name }))
     uploadName.value = ''
+    pendingFile.value = null
   } catch {
-    /* 错误提示由请求拦截器统一给出 */
+    /* 错误提示由请求拦截器统一给出；失败保留已选文件与表单，便于直接重试 */
     return
   } finally {
     uploading.value = false
@@ -834,9 +932,7 @@ async function uploadFile(file: File) {
   // 上传成功后清空筛选并回到第一页，确保新文档在列表中可见
   keyword.value = ''
   fileTypeFilter.value = ''
-  parseStatusFilter.value = ''
   sensitivityFilter.value = ''
-  kbFilter.value = ''
   sortBy.value = 'createdAt'
   sortOrder.value = 'DESC'
   pageNum.value = 1
@@ -894,70 +990,87 @@ onBeforeUnmount(() => {
 
 <template>
   <section class="page active">
-    <!-- 8.1 上传：密级必填、可选直接加入知识库；支持点击/拖拽与自定义显示名 -->
-    <div v-if="canUpload" class="card card-pad" style="margin-bottom: 16px">
+    <!-- 8.1 上传：先选文档并展示在表单最前，填写名称/密级/知识库后点击「上传」才提交 -->
+    <div v-if="canUpload" class="card card-pad docs-upload-card">
       <div class="docs-upload-row">
         <div
-          class="upload-zone docs-upload-zone"
-          :class="{ 'is-disabled': uploading, 'is-dragover': dragOver }"
-          role="button"
-          tabindex="0"
-          :aria-label="t('doc.uploadZone')"
-          :aria-disabled="uploading"
-          @click="pickFile"
-          @keydown.enter.prevent="pickFile"
-          @keydown.space.prevent="pickFile"
+          class="docs-pick"
+          :class="{ 'is-dragover': dragOver, 'has-file': !!pendingFile, 'is-disabled': uploading }"
           @dragover.prevent="onDragOver"
           @dragleave.prevent="onDragLeave"
           @drop.prevent="onDrop"
         >
-          <span style="font-size:calc(18px * var(--fs, 1))">📤</span>
+          <input
+            ref="fileInput"
+            type="file"
+            class="docs-file-native"
+            :accept="ACCEPT"
+            @change="onFileChange"
+          />
+          <template v-if="pendingFile">
+            <span class="doc-file-ico pick-ico" :class="`tone-${pendingTone(pendingFile)}`">{{ pendingBadge(pendingFile) }}</span>
+            <span class="pick-name" :title="pendingFile.name">{{ pendingFile.name }}</span>
+            <span class="pick-size">{{ fmtSize(pendingFile.size) }}</span>
+            <button type="button" class="pick-act" :disabled="uploading" @click="pickFile">
+              {{ t('doc.reselectFile') }}
+            </button>
+            <button
+              v-if="!uploading"
+              type="button"
+              class="pick-act pick-x"
+              :aria-label="t('doc.removeFile')"
+              :title="t('doc.removeFile')"
+              @click="clearPendingFile"
+            >
+              ×
+            </button>
+          </template>
+          <button v-else type="button" class="docs-pick-btn" :disabled="uploading" @click="pickFile">
+            <span class="pick-plus" aria-hidden="true">＋</span>
+            <span class="pick-hint">{{ dragOver ? t('doc.dropHere') : t('doc.uploadZone') }}</span>
+          </button>
+        </div>
+        <div class="docs-opt docs-opt-name">
+          <label for="doc-name">{{ t('doc.nameLabel') }}</label>
+          <input
+            id="doc-name"
+            v-model="uploadName"
+            class="docs-input docs-name-input"
+            :maxlength="128"
+            :placeholder="t('doc.uploadNamePh')"
+            :disabled="uploading"
+          />
+        </div>
+        <div class="docs-opt">
+          <label for="doc-sens">{{ t('doc.sensitivity') }}</label>
+          <select id="doc-sens" v-model="sensitivity" :disabled="uploading">
+            <option value="L1">{{ t('doc.sensL1') }}</option>
+            <option value="L2">{{ t('doc.sensL2') }}</option>
+            <option value="L3">{{ t('doc.sensL3') }}</option>
+          </select>
+        </div>
+        <div class="docs-opt">
+          <label for="doc-kb">{{ t('doc.addKbOptional') }}</label>
+          <select id="doc-kb" v-model="uploadKbId" :disabled="uploading">
+            <option value="">{{ t('doc.noKbOption') }}</option>
+            <option v-for="k in manageableKbs" :key="k.kbId" :value="k.kbId">{{ k.name }}</option>
+          </select>
+        </div>
+        <button
+          type="button"
+          class="btn btn-primary docs-upload-btn"
+          :disabled="!pendingFile || uploading"
+          @click="submitUpload"
+        >
           {{
             uploading
               ? (uploadPercent > 0 ? `${t('doc.uploading')} ${uploadPercent}%` : t('doc.uploading'))
-              : dragOver
-                ? t('doc.dropHere')
-                : t('doc.uploadZone')
+              : t('doc.uploadBtn')
           }}
-          <div v-if="uploading" class="upload-progress" aria-hidden="true">
-            <div class="upload-progress-bar" :style="{ width: `${uploadPercent}%` }"></div>
-          </div>
-        </div>
-        <input
-          ref="fileInput"
-          type="file"
-          style="display: none"
-          :accept="ACCEPT"
-          @change="onFileChange"
-        />
-        <div class="docs-upload-options">
-          <div class="docs-opt">
-            <label for="doc-name">{{ t('doc.nameLabel') }}</label>
-            <input
-              id="doc-name"
-              v-model="uploadName"
-              class="docs-input docs-name-input"
-              :maxlength="128"
-              :placeholder="t('doc.uploadNamePh')"
-              :disabled="uploading"
-            />
-          </div>
-          <div class="docs-opt">
-            <label for="doc-sens">{{ t('doc.sensitivity') }}</label>
-            <select id="doc-sens" v-model="sensitivity">
-              <option value="L1">{{ t('doc.sensL1') }}</option>
-              <option value="L2">{{ t('doc.sensL2') }}</option>
-              <option value="L3">{{ t('doc.sensL3') }}</option>
-            </select>
-          </div>
-          <div class="docs-opt">
-            <label for="doc-kb">{{ t('doc.addKbOptional') }}</label>
-            <select id="doc-kb" v-model="uploadKbId">
-              <option value="">{{ t('doc.noKbOption') }}</option>
-              <option v-for="k in manageableKbs" :key="k.kbId" :value="k.kbId">{{ k.name }}</option>
-            </select>
-          </div>
-        </div>
+        </button>
+      </div>
+      <div v-if="uploading" class="upload-progress" aria-hidden="true">
+        <div class="upload-progress-bar" :style="{ width: `${uploadPercent}%` }"></div>
       </div>
       <div class="docs-upload-hint">
         {{ t('doc.uploadHint') }}
@@ -986,30 +1099,16 @@ onBeforeUnmount(() => {
           <option value="MD">MD</option>
           <option value="IMAGE">{{ t('doc.imageType') }}</option>
         </select>
-        <select v-model="parseStatusFilter" class="docs-select" :aria-label="t('doc.filterParseStatus')" @change="search">
-          <option value="">{{ t('doc.allParseStatus') }}</option>
-          <option value="PARSING">{{ t('doc.parseParsing') }}</option>
-          <option value="PARSED">{{ t('doc.parseParsed') }}</option>
-          <option value="FAILED">{{ t('doc.parseFailed') }}</option>
-        </select>
         <select v-model="sensitivityFilter" class="docs-select" :aria-label="t('doc.filterSensitivity')" @change="search">
           <option value="">{{ t('doc.allSensitivity') }}</option>
           <option value="L1">{{ t('doc.sensL1') }}</option>
           <option value="L2">{{ t('doc.sensL2') }}</option>
           <option value="L3">{{ t('doc.sensL3') }}</option>
         </select>
-        <select v-model="kbFilter" class="docs-select" :aria-label="t('doc.filterKb')" @change="search">
-          <option value="">{{ t('doc.allKbs') }}</option>
-          <option v-for="k in kbOptions" :key="k.kbId" :value="k.kbId">{{ k.name }}</option>
-        </select>
-        <select v-model="sortBy" class="docs-select" :aria-label="t('doc.sortField')" @change="search">
+        <select v-model="sortBy" class="docs-select" :aria-label="t('doc.sortField')" @change="changeSortField">
           <option value="createdAt">{{ t('doc.sortCreated') }}</option>
           <option value="updatedAt">{{ t('doc.sortUpdated') }}</option>
           <option value="name">{{ t('doc.sortName') }}</option>
-        </select>
-        <select v-model="sortOrder" class="docs-select" :aria-label="t('doc.sortOrder')" @change="search">
-          <option value="DESC">{{ t('doc.desc') }}</option>
-          <option value="ASC">{{ t('doc.asc') }}</option>
         </select>
         <button type="button" class="btn btn-ghost btn-sm" :disabled="loading" @click="search">
           {{ loading ? t('common.searching') : t('common.search') }}
@@ -1138,13 +1237,35 @@ onBeforeUnmount(() => {
         :aria-label="t('doc.detailTitle')"
         tabindex="-1"
       >
-        <div class="docs-detail-head">
-          <div class="card-title" style="margin-bottom: 0">{{ t('doc.detailTitle') }}</div>
-          <button type="button" class="doc-link" @click="closeDetail">{{ t('doc.close') }}</button>
+        <div class="detail-head">
+          <div class="detail-head-title">{{ t('doc.detailTitle') }}</div>
+          <button
+            type="button"
+            class="detail-x"
+            :aria-label="t('doc.close')"
+            :title="t('doc.close')"
+            @click="closeDetail"
+          >
+            <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+              <path d="M3.5 3.5l9 9M12.5 3.5l-9 9" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+            </svg>
+          </button>
         </div>
-        <div class="detail-doc-name">
-          <span class="doc-file-ico" :class="`tone-${fileTone(detailData || detailTarget)}`">{{ fileBadge(detailData || detailTarget) }}</span>
-          <span>{{ (detailData || detailTarget).name }}</span>
+
+        <div class="detail-hero">
+          <span class="doc-file-ico detail-hero-ico" :class="`tone-${fileTone(detailData || detailTarget)}`">
+            {{ fileBadge(detailData || detailTarget) }}
+          </span>
+          <div class="detail-hero-main">
+            <div class="detail-hero-name" :title="(detailData || detailTarget).name">{{ (detailData || detailTarget).name }}</div>
+            <div class="detail-hero-tags">
+              <span class="hero-chip">{{ (detailData || detailTarget).fileType }}</span>
+              <span class="hero-chip">{{ fmtSize((detailData || detailTarget).sizeBytes) }}</span>
+              <span class="tag" :class="sensClass((detailData || detailTarget).sensitivityLevel)">
+                {{ sensLabel((detailData || detailTarget).sensitivityLevel) }}
+              </span>
+            </div>
+          </div>
         </div>
 
         <div class="detail-tabs" role="tablist">
@@ -1171,21 +1292,70 @@ onBeforeUnmount(() => {
           </button>
         </div>
 
+        <div class="detail-body">
         <template v-if="detailTab === 'basic'">
-          <div v-if="detailData" class="docs-meta-grid detail-meta-grid">
-            <div><span class="docs-meta-label">{{ t('doc.docId') }}</span><span class="docs-id">{{ detailData.documentId }}</span></div>
-            <div><span class="docs-meta-label">{{ t('doc.sensitivity') }}</span><span class="tag" :class="sensClass(detailData.sensitivityLevel)">{{ sensLabel(detailData.sensitivityLevel) }}</span></div>
-            <div><span class="docs-meta-label">{{ t('doc.fileType') }}</span>{{ detailData.fileType }}</div>
-            <div><span class="docs-meta-label">{{ t('doc.size') }}</span>{{ fmtSize(detailData.sizeBytes) }}</div>
-            <div><span class="docs-meta-label">{{ t('doc.owner') }}</span>{{ detailData.ownerName }}</div>
-            <div><span class="docs-meta-label">{{ t('doc.kb') }}</span>{{ detailKbNames }}</div>
-            <div><span class="docs-meta-label">{{ t('doc.pages') }}</span>{{ t('doc.pagesCount', { count: detailData.pageCount || 0 }) }}</div>
-            <div><span class="docs-meta-label">{{ t('doc.chunks') }}</span>{{ detailData.chunkCount || 0 }}</div>
-            <div><span class="docs-meta-label">{{ t('doc.parseStatus') }}</span>{{ parseStatusLabel(detailData.parseStatus) }}</div>
-            <div><span class="docs-meta-label">{{ t('doc.indexStatus') }}</span>{{ indexStatusLabel(detailData.indexStatus) }}</div>
-            <div><span class="docs-meta-label">{{ t('doc.createdAt') }}</span>{{ fmtTime(detailData.createdAt) }}</div>
-            <div><span class="docs-meta-label">{{ t('doc.updatedAt') }}</span>{{ fmtTime(detailData.updatedAt) }}</div>
-            <div><span class="docs-meta-label">{{ t('doc.version') }}</span>{{ detailData.version }}</div>
+          <div v-if="detailData" class="detail-groups">
+            <section class="detail-group">
+              <div class="detail-group-title">{{ t('doc.detailGroupBasic') }}</div>
+              <div class="detail-info-grid">
+                <div class="detail-info">
+                  <span>{{ t('doc.fileType') }}</span>
+                  <b>{{ detailData.fileType }}</b>
+                </div>
+                <div class="detail-info">
+                  <span>{{ t('doc.size') }}</span>
+                  <b>{{ fmtSize(detailData.sizeBytes) }}</b>
+                </div>
+                <div class="detail-info">
+                  <span>{{ t('doc.owner') }}</span>
+                  <b>{{ detailData.ownerName }}</b>
+                </div>
+                <div class="detail-info">
+                  <span>{{ t('doc.kb') }}</span>
+                  <b>{{ detailKbNames }}</b>
+                </div>
+                <div class="detail-info">
+                  <span>{{ t('doc.createdAt') }}</span>
+                  <b>{{ fmtTime(detailData.createdAt) }}</b>
+                </div>
+                <div class="detail-info">
+                  <span>{{ t('doc.updatedAt') }}</span>
+                  <b>{{ fmtTime(detailData.updatedAt) }}</b>
+                </div>
+              </div>
+            </section>
+            <section class="detail-group">
+              <div class="detail-group-title">{{ t('doc.detailGroupStatus') }}</div>
+              <div class="detail-info-grid">
+                <div class="detail-info">
+                  <span>{{ t('doc.parseStatus') }}</span>
+                  <b class="status-text" :class="`is-${parseTone(detailData.parseStatus)}`">{{ parseStatusLabel(detailData.parseStatus) }}</b>
+                </div>
+                <div class="detail-info">
+                  <span>{{ t('doc.indexStatus') }}</span>
+                  <b class="status-text" :class="`is-${indexTone(detailData.indexStatus)}`">{{ indexStatusLabel(detailData.indexStatus) }}</b>
+                </div>
+                <div class="detail-info">
+                  <span>{{ t('doc.pages') }}</span>
+                  <b>{{ t('doc.pagesCount', { count: detailData.pageCount || 0 }) }}</b>
+                </div>
+                <div class="detail-info">
+                  <span>{{ t('doc.chunks') }}</span>
+                  <b>{{ detailData.chunkCount || 0 }}</b>
+                </div>
+                <div class="detail-info">
+                  <span>{{ t('doc.version') }}</span>
+                  <b>v{{ detailData.version }}</b>
+                </div>
+                <div class="detail-info detail-info-id">
+                  <span>{{ t('doc.docId') }}</span>
+                  <b class="docs-id">
+                    <span>{{ detailData.documentId }}</span>
+                    <button type="button" class="id-copy" @click="copyDetailId">{{ t('doc.copyId') }}</button>
+                  </b>
+                </div>
+              </div>
+            </section>
           </div>
         </template>
 
@@ -1269,6 +1439,7 @@ onBeforeUnmount(() => {
             </div>
           </div>
         </div>
+        </div>
 
         <div class="detail-footer">
           <button
@@ -1327,34 +1498,134 @@ onBeforeUnmount(() => {
 <style scoped>
 .docs-upload-row {
   display: flex;
-  gap: 14px;
-  align-items: center;
+  gap: 10px;
+  align-items: flex-end;
   flex-wrap: wrap;
 }
-.docs-upload-zone {
-  flex: 1;
+.docs-pick {
+  flex: 1 1 300px;
   min-width: 240px;
-  padding: 16px !important;
-  outline: none;
+  height: 32px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 10px;
+  border: 1px dashed #cbd5e1;
+  border-radius: 8px;
+  background: #fafbfc;
+  color: var(--text-2);
+  transition: border-color 0.15s, background 0.15s, color 0.15s;
 }
-.docs-upload-zone:focus-visible {
+.docs-pick.is-dragover {
   border-color: var(--primary);
-  box-shadow: 0 0 0 2px var(--primary-light);
+  background: var(--primary-light);
+  color: var(--primary);
 }
-.docs-upload-zone.is-disabled {
-  opacity: 0.6;
+.docs-pick.has-file {
+  border-style: solid;
+  border-color: var(--border);
+  background: #fff;
+  color: var(--text-1);
+}
+.docs-pick.is-disabled {
+  opacity: 0.65;
+}
+.docs-file-native {
+  display: none;
+}
+.docs-pick-btn {
+  flex: 1;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: calc(12.5px * var(--fs, 1));
+  text-align: left;
+  cursor: pointer;
+}
+.docs-pick-btn:disabled {
   cursor: wait;
 }
-.docs-upload-zone.is-dragover {
-  border-color: var(--primary);
+.docs-pick-btn:hover .pick-hint {
   color: var(--primary);
+}
+.pick-plus {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--primary-light);
+  color: var(--primary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: calc(11px * var(--fs, 1));
+  font-weight: 600;
+  line-height: 1;
+}
+.pick-ico {
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  font-size: calc(9px * var(--fs, 1));
+}
+.pick-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: calc(12.5px * var(--fs, 1));
+  font-weight: 500;
+}
+.pick-size {
+  flex: none;
+  font-size: calc(11.5px * var(--fs, 1));
+  color: var(--text-3);
+  white-space: nowrap;
+}
+.pick-act {
+  flex: none;
+  border: none;
+  background: transparent;
+  padding: 2px 4px;
+  border-radius: 6px;
+  color: var(--primary);
+  font-size: calc(12px * var(--fs, 1));
+  cursor: pointer;
+  line-height: 1.2;
+}
+.pick-act:hover:not(:disabled) {
   background: var(--primary-light);
 }
+.pick-act:disabled {
+  color: var(--text-3);
+  cursor: not-allowed;
+}
+.pick-x {
+  color: var(--text-3);
+  font-size: calc(15px * var(--fs, 1));
+  padding: 0 5px;
+}
+.pick-x:hover {
+  color: var(--red);
+  background: #fef2f2;
+}
+.pick-hint {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
 .upload-progress {
-  margin: 8px auto 0;
+  margin: 10px 0 0;
   height: 4px;
-  width: 70%;
-  max-width: 320px;
+  width: 100%;
   border-radius: 999px;
   background: var(--border);
   overflow: hidden;
@@ -1365,11 +1636,16 @@ onBeforeUnmount(() => {
   border-radius: 999px;
   transition: width 0.2s ease;
 }
-.docs-upload-options {
-  display: flex;
-  gap: 12px;
-  align-items: flex-end;
-  flex-wrap: wrap;
+.docs-upload-btn {
+  flex: none;
+  height: 32px;
+  min-width: 84px;
+  padding: 0 18px;
+  font-size: calc(12.5px * var(--fs, 1));
+}
+.docs-upload-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
 }
 .docs-opt {
   display: flex;
@@ -1651,51 +1927,92 @@ onBeforeUnmount(() => {
   font-family: monospace;
   word-break: break-all;
 }
-.docs-detail-head {
+.detail-card.card-pad {
+  padding: 0;
+}
+.detail-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  margin-bottom: 12px;
+  padding: 16px 20px 0;
 }
-.detail-doc-name {
+.detail-head-title {
+  font-size: calc(14px * var(--fs, 1));
+  font-weight: 600;
+  color: var(--text-1);
+}
+.detail-x {
+  width: 28px;
+  height: 28px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-3);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s;
+}
+.detail-x:hover {
+  background: #f1f5f9;
+  color: var(--text-1);
+}
+.detail-hero {
   display: flex;
   align-items: center;
-  gap: 10px;
-  font-size:calc(14px * var(--fs, 1));
-  font-weight: 600;
-  margin-bottom: 14px;
-  word-break: break-all;
-  text-align: left;
-}
-.docs-meta-grid {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 10px 16px;
-  font-size:calc(12.5px * var(--fs, 1));
-  background: #fafbfc;
-  border: 1px solid var(--border);
-  border-radius: 8px;
+  gap: 12px;
+  margin: 12px 20px 0;
   padding: 12px 14px;
-  margin-bottom: 16px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: linear-gradient(135deg, #f8fafc 0%, #f1f5f9 100%);
   text-align: left;
 }
-.docs-meta-grid > div {
-  min-width: 0;
-  word-break: break-all;
+.detail-hero-ico {
+  width: 42px;
+  height: 42px;
+  border-radius: 10px;
+  font-size: calc(12px * var(--fs, 1));
 }
-.docs-meta-label {
-  display: block;
-  font-size:calc(11.5px * var(--fs, 1));
-  color: var(--text-3);
-  margin-bottom: 3px;
+.detail-hero-main {
+  min-width: 0;
+  flex: 1;
+}
+.detail-hero-name {
+  font-size: calc(15px * var(--fs, 1));
+  font-weight: 600;
+  color: var(--text-1);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.detail-hero-tags {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 6px;
+}
+.hero-chip {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 8px;
+  border-radius: 999px;
+  background: #fff;
+  border: 1px solid var(--border);
+  font-size: calc(11px * var(--fs, 1));
+  color: var(--text-2);
+  white-space: nowrap;
 }
 .detail-tabs {
   display: flex;
   align-items: center;
   gap: 4px;
+  margin: 8px 20px 0;
   border-bottom: 1px solid var(--border);
-  margin-bottom: 14px;
 }
 .detail-tab {
   position: relative;
@@ -1774,15 +2091,129 @@ onBeforeUnmount(() => {
   font-size:calc(11.5px * var(--fs, 1));
   color: var(--text-3);
 }
-.detail-meta-grid {
+.detail-body {
+  padding: 14px 20px 2px;
+}
+.detail-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.detail-group-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 8px;
+  font-size: calc(12px * var(--fs, 1));
+  font-weight: 600;
+  color: var(--text-2);
+  text-align: left;
+}
+.detail-group-title::before {
+  content: '';
+  width: 3px;
+  height: 12px;
+  border-radius: 2px;
+  background: var(--primary);
+}
+.detail-info-grid {
+  display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  margin-bottom: 0;
+  gap: 8px;
+}
+.detail-info {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 0;
+  padding: 9px 12px;
+  border-radius: 8px;
+  background: #f8fafc;
+  border: 1px solid #eef2f7;
+  text-align: left;
+}
+.detail-info > span {
+  flex: none;
+  font-size: calc(11.5px * var(--fs, 1));
+  color: var(--text-3);
+  line-height: 1.4;
+  white-space: nowrap;
+}
+.detail-info > b {
+  margin-left: auto;
+  min-width: 0;
+  font-size: calc(12.5px * var(--fs, 1));
+  font-weight: 500;
+  color: var(--text-1);
+  line-height: 1.45;
+  text-align: right;
+  word-break: break-word;
+}
+.detail-info-id {
+  grid-column: span 2;
+}
+.detail-info .docs-id {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  font-size: calc(11.5px * var(--fs, 1));
+  color: var(--text-2);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  word-break: break-all;
+}
+.id-copy {
+  flex: none;
+  border: 1px solid var(--border);
+  background: #fff;
+  color: var(--text-2);
+  border-radius: 6px;
+  padding: 2px 8px;
+  font-size: calc(11px * var(--fs, 1));
+  cursor: pointer;
+  transition: color 0.15s, border-color 0.15s;
+}
+.id-copy:hover {
+  color: var(--primary);
+  border-color: var(--primary);
+}
+.status-text {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.status-text::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  flex: none;
+}
+.status-text.is-ok {
+  color: #15803d;
+}
+.status-text.is-run {
+  color: #1d4ed8;
+}
+.status-text.is-err {
+  color: var(--red);
+}
+.status-text.is-warn {
+  color: #b45309;
+}
+.status-text.is-idle {
+  color: var(--text-3);
 }
 .detail-footer {
   display: flex;
   justify-content: flex-end;
   gap: 8px;
   margin-top: 16px;
+  padding: 12px 20px;
+  border-top: 1px solid var(--border);
+  background: #fbfcfd;
 }
 .modal-mask {
   position: fixed;
@@ -1802,7 +2233,7 @@ onBeforeUnmount(() => {
   outline: none;
 }
 .detail-card {
-  width: 700px;
+  width: 680px;
 }
 .kb-warn {
   font-size:calc(12.5px * var(--fs, 1));
@@ -1857,9 +2288,25 @@ onBeforeUnmount(() => {
     flex-wrap: wrap;
     gap: 10px 14px;
   }
-  .detail-meta-grid,
-  .docs-meta-grid {
+  .detail-info-grid {
     grid-template-columns: 1fr;
+  }
+  .detail-info-id {
+    grid-column: auto;
+  }
+  .detail-head,
+  .detail-footer {
+    padding-left: 16px;
+    padding-right: 16px;
+  }
+  .detail-hero,
+  .detail-tabs {
+    margin-left: 16px;
+    margin-right: 16px;
+  }
+  .detail-body {
+    padding-left: 16px;
+    padding-right: 16px;
   }
 }
 </style>
