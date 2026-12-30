@@ -54,6 +54,13 @@ management:
   metrics:
     tags:
       application: ${spring.application.name:yushou-api}
+    # F1 告警演练发现：默认 Timer 只导出 _count/_sum/_max，不导出 _bucket，
+    # 导致 YushouApiP95LatencyHigh 的 histogram_quantile(…) 永远无数据（规则失效）以及看板 P95 面板为空。
+    # 显式开启分桶直方图（Micrometer meter 名用点分：http.server.requests / yushou.llm.latency）。
+    distribution:
+      percentiles-histogram:
+        http.server.requests: true
+        yushou.llm.latency: true
   prometheus:
     metrics:
       export:
