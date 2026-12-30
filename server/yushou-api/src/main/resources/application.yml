@@ -165,6 +165,16 @@ yushou:
       # 7.9 重建索引异步任务：接口创建 PENDING 任务后由 worker 轮询认领执行；测试/无库环境可设 false 关闭
       enabled: ${KB_REINDEX_ENABLED:true}
       poll-interval-ms: ${KB_REINDEX_POLL_INTERVAL_MS:1000}
+  supervisor:
+    # A1 总调度意图路由（supervisor 包）：页面显式 sceneHint → Qwen 分类 → 关键词规则兜底 → 都拿不准才澄清
+    # 是否调用 Qwen 做意图分类；false 时只用关键词规则（离线评测/无密钥环境）
+    model-enabled: ${SUPERVISOR_MODEL_ENABLED:true}
+    # 把握程度低于此值不硬路由（先降级规则，仍低则澄清），取值 0~1
+    confidence-threshold: ${SUPERVISOR_CONFIDENCE_THRESHOLD:0.62}
+    # 澄清时最多给出的候选场景数
+    max-candidates: ${SUPERVISOR_MAX_CANDIDATES:3}
+    # 送进分类模型的用户文本最大长度（字符）
+    max-prompt-chars: ${SUPERVISOR_MAX_PROMPT_CHARS:1000}
   content-safety:
     # B5 内容安全统一守卫开关：默认 false（关闭）；灰度验收时设 CONTENT_SAFETY_ENABLED=true 打开
     enabled: ${CONTENT_SAFETY_ENABLED:false}
