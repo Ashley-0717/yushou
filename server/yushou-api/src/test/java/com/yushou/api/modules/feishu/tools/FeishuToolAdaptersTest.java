@@ -5,7 +5,6 @@ import com.yushou.api.modules.feishu.port.FeishuCalendarPort;
 import com.yushou.api.modules.feishu.port.FeishuContactPort;
 import com.yushou.api.modules.feishu.port.FeishuDocsPort;
 import com.yushou.api.modules.feishu.port.FeishuImPort;
-import com.yushou.api.modules.feishu.port.FeishuMinutesPort;
 import com.yushou.api.modules.feishu.port.FeishuTaskPort;
 import com.yushou.common.exception.BizException;
 import org.junit.jupiter.api.BeforeEach;
@@ -36,7 +35,6 @@ class FeishuToolAdaptersTest {
     private FeishuImPort imPort;
     private FeishuCalendarPort calendarPort;
     private FeishuTaskPort taskPort;
-    private FeishuMinutesPort minutesPort;
     private FeishuDocsPort docsPort;
     private FileServicePort fileServicePort;
 
@@ -44,7 +42,6 @@ class FeishuToolAdaptersTest {
     private FeishuImToolAdapter imTools;
     private FeishuCalendarToolAdapter calendarTools;
     private FeishuTaskToolAdapter taskTools;
-    private FeishuMinutesToolAdapter minutesTools;
     private FeishuDocsToolAdapter docsTools;
 
     @BeforeEach
@@ -53,14 +50,12 @@ class FeishuToolAdaptersTest {
         imPort = mock(FeishuImPort.class);
         calendarPort = mock(FeishuCalendarPort.class);
         taskPort = mock(FeishuTaskPort.class);
-        minutesPort = mock(FeishuMinutesPort.class);
         docsPort = mock(FeishuDocsPort.class);
         fileServicePort = mock(FileServicePort.class);
         contactTools = new FeishuContactToolAdapter(contactPort);
         imTools = new FeishuImToolAdapter(imPort);
         calendarTools = new FeishuCalendarToolAdapter(calendarPort);
         taskTools = new FeishuTaskToolAdapter(taskPort);
-        minutesTools = new FeishuMinutesToolAdapter(minutesPort);
         docsTools = new FeishuDocsToolAdapter(docsPort, fileServicePort);
     }
 
@@ -198,26 +193,6 @@ class FeishuToolAdaptersTest {
                 ArgumentCaptor.forClass(FeishuTaskPort.UpdateTaskCommand.class);
         verify(taskPort).updateTask(update.capture());
         assertThat(update.getValue().status()).isEqualTo("DONE");
-    }
-
-    @Test
-    void minutesTranscriptSupportsTokenOrUrl() {
-        FeishuMinutesPort.Transcript transcript = new FeishuMinutesPort.Transcript(
-                "tr_1", "zh", 60_000L,
-                List.of(new FeishuMinutesPort.Paragraph("说话人1", 0L, 30_000L, "季度目标")));
-        when(minutesPort.getTranscript("min_1")).thenReturn(transcript);
-        when(minutesPort.getTranscript("min_url_1")).thenReturn(transcript);
-
-        FeishuToolResult byToken = minutesTools.invoke("feishu_minutes_get_transcript",
-                args("minutesToken", "min_1"), ctx());
-        minutesTools.invoke("feishu_minutes_get_transcript",
-                args("minutesUrl", "https://feishu.cn/minutes/min_url_1"), ctx());
-
-        assertThat(byToken.data().get("transcriptId")).isEqualTo("tr_1");
-        @SuppressWarnings("unchecked")
-        List<Map<String, Object>> paragraphs = (List<Map<String, Object>>) byToken.data().get("paragraphs");
-        assertThat(paragraphs.get(0).get("text")).isEqualTo("季度目标");
-        verify(minutesPort).getTranscript("min_url_1");
     }
 
     @Test

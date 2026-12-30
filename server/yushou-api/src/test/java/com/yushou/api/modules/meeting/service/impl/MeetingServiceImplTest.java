@@ -432,7 +432,7 @@ class MeetingServiceImplTest {
         meeting.setHostId(OTHER_USER_ID);
         stubMeeting(meeting);
         MeetingTranscription latest = transcription(2001L, "PROCESSING", 40);
-        latest.setSource("FEISHU_MINUTES");
+        latest.setSource("UPLOAD");
         when(transcriptionMapper.selectLatest(TENANT_ID, MEETING_ID)).thenReturn(latest);
         when(minuteMapper.selectByMeeting(TENANT_ID, MEETING_ID)).thenReturn(minute(MINUTE_ID, "DRAFT", 2, "纪要摘要"));
 
@@ -444,7 +444,7 @@ class MeetingServiceImplTest {
         assertThat(vo.getHostId()).isEqualTo(OTHER);
         assertThat(vo.getTitle()).isEqualTo("产品评审会");
         assertThat(vo.getTranscription().getTranscriptionId()).isEqualTo("2001");
-        assertThat(vo.getTranscription().getSource()).isEqualTo("FEISHU_MINUTES");
+        assertThat(vo.getTranscription().getSource()).isEqualTo("UPLOAD");
         assertThat(vo.getTranscription().getStatus()).isEqualTo("PROCESSING");
         assertThat(vo.getTranscription().getProgress()).isEqualTo(40);
         assertThat(vo.getMinutes().getMinutesId()).isEqualTo("3001");
@@ -481,53 +481,13 @@ class MeetingServiceImplTest {
     // =====================================================================
 
     @Test
-    void startTranscription_feishuMinutesCreatesTaskAndTranscription() {
+    void startTranscription_unsupportedSourceReturnsA0402() {
         stubMeeting(visibleMeeting());
-        when(transcriptionMapper.selectInProgress(TENANT_ID, MEETING_ID)).thenReturn(null);
-        when(taskPort.createTask(any(TaskPort.CreateTaskCommand.class)))
-                .thenReturn(new TaskPort.TaskCreated("9001", "CREATED"));
         StartTranscriptionRequest request = new StartTranscriptionRequest();
         request.setSource("FEISHU_MINUTES");
-        request.setMinutesToken(" tok-abc ");
-        request.setHotWords(List.of("御助手", " 御助手 ", "纪要"));
-
-        TranscriptionAcceptedVO vo = service.startTranscription("1001", request);
-
-        assertThat(vo.getTaskId()).isEqualTo("9001");
-        assertThat(vo.getStatus()).isEqualTo("CREATED");
-        assertThat(vo.getTranscriptionId()).isNotBlank();
-
-        ArgumentCaptor<MeetingTranscription> captor = ArgumentCaptor.forClass(MeetingTranscription.class);
-        verify(transcriptionMapper).insertTranscription(captor.capture());
-        MeetingTranscription inserted = captor.getValue();
-        assertThat(String.valueOf(inserted.getId())).isEqualTo(vo.getTranscriptionId());
-        assertThat(inserted.getTenantId()).isEqualTo(TENANT_ID);
-        assertThat(inserted.getMeetingId()).isEqualTo(MEETING_ID);
-        assertThat(inserted.getSource()).isEqualTo("FEISHU_MINUTES");
-        assertThat(inserted.getMinutesToken()).isEqualTo("tok-abc");
-        assertThat(inserted.getFileId()).isNull();
-        assertThat(inserted.getLanguage()).isEqualTo("auto");
-        assertThat(inserted.getHotWords()).isEqualTo("[\"御助手\",\"纪要\"]");
-        assertThat(inserted.getTaskId()).isEqualTo(9001L);
-        assertThat(inserted.getCreatedBy()).isEqualTo(USER_ID);
-
-        verify(meetingMapper).updateStatus(MEETING_ID, TENANT_ID, "TRANSCRIBING", "{}");
-        ArgumentCaptor<TaskPort.CreateTaskCommand> taskCaptor =
-                ArgumentCaptor.forClass(TaskPort.CreateTaskCommand.class);
-        verify(taskPort).createTask(taskCaptor.capture());
-        TaskPort.CreateTaskCommand command = taskCaptor.getValue();
-        assertThat(command.scene()).isEqualTo("MEETING_MINUTES");
-        assertThat(command.tenantId()).isEqualTo(TENANT);
-        assertThat(command.userId()).isEqualTo(USER);
-        assertThat(command.title()).startsWith("语音转写：产品评审会");
-        assertThat(command.input())
-                .containsEntry("operation", "TRANSCRIPTION")
-                .containsEntry("meetingId", "1001")
-                .containsEntry("transcriptionId", vo.getTranscriptionId())
-                .containsEntry("source", "FEISHU_MINUTES")
-                .containsEntry("minutesToken", "tok-abc")
-                .containsEntry("language", "auto");
-        verify(auditPort).record(any(AuditPort.AuditEvent.class));
+        assertBiz(() -> service.startTranscription("1001", request), "A0402");
+        verify(taskPort, never()).createTask(any());
+        verify(transcriptionMapper, never()).insertTranscription(any());
     }
 
     @Test
@@ -543,21 +503,44 @@ class MeetingServiceImplTest {
         request.setSource("UPLOAD");
         request.setFileId("5001");
         request.setLanguage("zh");
+        request.setHotWords(List.of("御助手", " 御助手 ", "纪要"));
 
         TranscriptionAcceptedVO vo = service.startTranscription("1001", request);
 
         assertThat(vo.getTaskId()).isEqualTo("9002");
+        assertThat(vo.getStatus()).isEqualTo("CREATED");
         ArgumentCaptor<MeetingTranscription> captor = ArgumentCaptor.forClass(MeetingTranscription.class);
         verify(transcriptionMapper).insertTranscription(captor.capture());
         MeetingTranscription inserted = captor.getValue();
+        assertThat(String.valueOf(inserted.getId())).isEqualTo(vo.getTranscriptionId());
+        assertThat(inserted.getTenantId()).isEqualTo(TENANT_ID);
+        assertThat(inserted.getMeetingId()).isEqualTo(MEETING_ID);
         assertThat(inserted.getSource()).isEqualTo("UPLOAD");
         assertThat(inserted.getFileId()).isEqualTo(5001L);
         assertThat(inserted.getMinutesToken()).isEmpty();
         assertThat(inserted.getLanguage()).isEqualTo("zh");
-        assertThat(inserted.getHotWords()).isEqualTo("[]");
+        assertThat(inserted.getHotWords()).isEqualTo("[\"御助手\",\"纪要\"]");
         assertThat(inserted.getTaskId()).isEqualTo(9002L);
+        assertThat(inserted.getCreatedBy()).isEqualTo(USER_ID);
         verify(fileServicePort).findById(TENANT, "5001");
         verify(meetingMapper).updateStatus(MEETING_ID, TENANT_ID, "TRANSCRIBING", "{}");
+        ArgumentCaptor<TaskPort.CreateTaskCommand> taskCaptor =
+                ArgumentCaptor.forClass(TaskPort.CreateTaskCommand.class);
+        verify(taskPort).createTask(taskCaptor.capture());
+        TaskPort.CreateTaskCommand command = taskCaptor.getValue();
+        assertThat(command.scene()).isEqualTo("MEETING_MINUTES");
+        assertThat(command.tenantId()).isEqualTo(TENANT);
+        assertThat(command.userId()).isEqualTo(USER);
+        assertThat(command.title()).startsWith("语音转写：产品评审会");
+        assertThat(command.input())
+                .containsEntry("operation", "TRANSCRIPTION")
+                .containsEntry("meetingId", "1001")
+                .containsEntry("transcriptionId", vo.getTranscriptionId())
+                .containsEntry("source", "UPLOAD")
+                .containsEntry("fileId", "5001")
+                .containsEntry("language", "zh")
+                .doesNotContainKey("minutesToken");
+        verify(auditPort).record(any(AuditPort.AuditEvent.class));
     }
 
     @Test
@@ -565,15 +548,6 @@ class MeetingServiceImplTest {
         stubMeeting(visibleMeeting());
         StartTranscriptionRequest request = new StartTranscriptionRequest();
         request.setSource("UPLOAD");
-        assertBiz(() -> service.startTranscription("1001", request), "A0401");
-        verify(taskPort, never()).createTask(any());
-    }
-
-    @Test
-    void startTranscription_feishuMissingTokenReturnsA0401() {
-        stubMeeting(visibleMeeting());
-        StartTranscriptionRequest request = new StartTranscriptionRequest();
-        request.setSource("FEISHU_MINUTES");
         assertBiz(() -> service.startTranscription("1001", request), "A0401");
         verify(taskPort, never()).createTask(any());
     }
@@ -639,11 +613,14 @@ class MeetingServiceImplTest {
     @Test
     void startTranscription_inProgressReturnsA0430() {
         stubMeeting(visibleMeeting());
+        when(fileServicePort.findById(TENANT, "5001")).thenReturn(Optional.of(
+                new FileServicePort.FileMeta("5001", "meeting.mp3", "audio/mpeg", 1024L,
+                        "AVAILABLE", "MEETING_AUDIO")));
         when(transcriptionMapper.selectInProgress(TENANT_ID, MEETING_ID))
                 .thenReturn(transcription(2001L, "PROCESSING", 30));
         StartTranscriptionRequest request = new StartTranscriptionRequest();
-        request.setSource("FEISHU_MINUTES");
-        request.setMinutesToken("tok");
+        request.setSource("UPLOAD");
+        request.setFileId("5001");
         assertBiz(() -> service.startTranscription("1001", request), "A0430");
         verify(taskPort, never()).createTask(any());
         verify(transcriptionMapper, never()).insertTranscription(any());
@@ -652,9 +629,12 @@ class MeetingServiceImplTest {
     @Test
     void startTranscription_tooManyHotWordsReturnsA0403() {
         stubMeeting(visibleMeeting());
+        when(fileServicePort.findById(TENANT, "5001")).thenReturn(Optional.of(
+                new FileServicePort.FileMeta("5001", "meeting.mp3", "audio/mpeg", 1024L,
+                        "AVAILABLE", "MEETING_AUDIO")));
         StartTranscriptionRequest request = new StartTranscriptionRequest();
-        request.setSource("FEISHU_MINUTES");
-        request.setMinutesToken("tok");
+        request.setSource("UPLOAD");
+        request.setFileId("5001");
         request.setHotWords(java.util.Collections.nCopies(51, "热词"));
         assertBiz(() -> service.startTranscription("1001", request), "A0403");
     }
@@ -662,9 +642,12 @@ class MeetingServiceImplTest {
     @Test
     void startTranscription_hotWordTooLongReturnsA0403() {
         stubMeeting(visibleMeeting());
+        when(fileServicePort.findById(TENANT, "5001")).thenReturn(Optional.of(
+                new FileServicePort.FileMeta("5001", "meeting.mp3", "audio/mpeg", 1024L,
+                        "AVAILABLE", "MEETING_AUDIO")));
         StartTranscriptionRequest request = new StartTranscriptionRequest();
-        request.setSource("FEISHU_MINUTES");
-        request.setMinutesToken("tok");
+        request.setSource("UPLOAD");
+        request.setFileId("5001");
         request.setHotWords(List.of("一".repeat(21)));
         assertBiz(() -> service.startTranscription("1001", request), "A0403");
     }

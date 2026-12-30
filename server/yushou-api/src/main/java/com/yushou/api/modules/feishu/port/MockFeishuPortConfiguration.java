@@ -97,19 +97,6 @@ public class MockFeishuPortConfiguration {
     }
 
     @Bean
-    @ConditionalOnMissingBean(FeishuMinutesPort.class)
-    public FeishuMinutesPort mockFeishuMinutesPort() {
-        return minutesToken -> new FeishuMinutesPort.Transcript(
-                "mock_transcript_" + hash(nullToEmpty(minutesToken)),
-                "zh",
-                60_000L,
-                List.of(new FeishuMinutesPort.Paragraph("说话人1", 0L, 30_000L,
-                                "本次会议主要讨论季度目标与待办分工。"),
-                        new FeishuMinutesPort.Paragraph("说话人2", 30_000L, 60_000L,
-                                "确认由产品负责人跟进需求清单，下周完成评审。")));
-    }
-
-    @Bean
     @ConditionalOnMissingBean(FeishuContactPort.class)
     public FeishuContactPort mockFeishuContactPort() {
         return new FeishuContactPort() {

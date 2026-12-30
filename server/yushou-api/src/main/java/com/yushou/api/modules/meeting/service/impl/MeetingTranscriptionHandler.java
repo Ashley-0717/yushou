@@ -3,7 +3,6 @@ package com.yushou.api.modules.meeting.service.impl;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.yushou.api.llm.asr.QwenAsrClient;
-import com.yushou.api.modules.feishu.port.FeishuMinutesPort;
 import com.yushou.api.storage.service.FileService;
 import com.yushou.api.task.service.TaskSceneHandler;
 import com.yushou.common.api.ErrorCode;
@@ -33,13 +32,10 @@ import java.util.Set;
  *
  * <p>匹配 {@code scene=MEETING_MINUTES} 且 {@code input.operation=TRANSCRIPTION}：</p>
  * <ul>
- *   <li>{@code source=FEISHU_MINUTES}：调用 {@link FeishuMinutesPort}
- *       （由 {@code yushou.feishu.mock-enabled} 决定 Mock 或 6.1 真实妙记适配器）按 {@code minutesToken}
- *       获取转写段落，按段落开始/结束毫秒落 {@code transcript_segment}；</li>
  *   <li>{@code source=UPLOAD}：通过 {@link FileService#createTaskDownloadUrl} 生成录音公网访问地址，
  *       调用 {@link QwenAsrClient}（阿里云百炼 Qwen-Audio-ASR Filetrans）异步转写并把进度回写
  *       {@code meeting_transcription.progress}，结果按句子落 {@code transcript_segment}；</li>
- *   <li>缺 token、ASR 失败或转写为空均按失败处理，不伪造成功。</li>
+ *   <li>缺 fileId、ASR 失败或转写为空均按失败处理，不伪造成功。</li>
  * </ul>
  * <p>完成后写入 {@code transcript_segment}，回写 {@code meeting_transcription}（COMPLETED）与
  * {@code meeting.status=TRANSCRIBED}，供 10.5 查询、10.6 校正与 10.7 生成纪要使用。</p>
@@ -59,7 +55,6 @@ public class MeetingTranscriptionHandler implements TaskSceneHandler {
     private final MeetingTranscriptionMapper transcriptionMapper;
     private final TranscriptSegmentMapper segmentMapper;
     private final ObjectMapper objectMapper;
-    private final FeishuMinutesPort feishuMinutesPort;
     private final QwenAsrClient qwenAsrClient;
     private final FileService fileService;
 
@@ -67,14 +62,12 @@ public class MeetingTranscriptionHandler implements TaskSceneHandler {
                                        MeetingTranscriptionMapper transcriptionMapper,
                                        TranscriptSegmentMapper segmentMapper,
                                        ObjectMapper objectMapper,
-                                       FeishuMinutesPort feishuMinutesPort,
                                        QwenAsrClient qwenAsrClient,
                                        FileService fileService) {
         this.meetingMapper = meetingMapper;
         this.transcriptionMapper = transcriptionMapper;
         this.segmentMapper = segmentMapper;
         this.objectMapper = objectMapper;
-        this.feishuMinutesPort = feishuMinutesPort;
         this.qwenAsrClient = qwenAsrClient;
         this.fileService = fileService;
     }
@@ -110,7 +103,7 @@ public class MeetingTranscriptionHandler implements TaskSceneHandler {
             List<TranscriptSegment> existing = segmentMapper.selectByTranscription(tenantId, transcriptionId);
             return buildResult(meetingId, transcriptionId, existing.size(),
                     transcription.getDurationMs() == null ? 0L : transcription.getDurationMs(),
-                    nullToEmpty(transcription.getLanguage()), sourceLabel(transcription.getSource()));
+                    nullToEmpty(transcription.getLanguage()));
         }
 
         String requestedLanguage = stringValue(input.get("language")).trim().toLowerCase(Locale.ROOT);
@@ -119,59 +112,35 @@ public class MeetingTranscriptionHandler implements TaskSceneHandler {
                 ? transcription.getSource().toUpperCase(Locale.ROOT)
                 : stringValue(input.get("source")).toUpperCase(Locale.ROOT);
         try {
+            if (!"UPLOAD".equals(source)) {
+                throw new BizException(ErrorCode.PARAM_INVALID,
+                        "transcription source " + (source.isEmpty() ? "UNKNOWN" : source) + " is not supported");
+            }
             List<SegmentDraft> drafts;
             long durationMs = 0L;
-            String sourceLabel;
-            if ("FEISHU_MINUTES".equals(source)) {
-                transcriptionMapper.markProcessing(transcriptionId, tenantId, 30);
-                if (!StringUtils.hasText(transcription.getMinutesToken())) {
-                    throw new BizException(ErrorCode.PARAM_INVALID,
-                            "minutesToken is required for FEISHU_MINUTES source");
-                }
-                FeishuMinutesPort.Transcript minutesTranscript =
-                        feishuMinutesPort.getTranscript(transcription.getMinutesToken().trim());
-                drafts = draftsFromMinutes(minutesTranscript);
-                if (StringUtils.hasText(minutesTranscript.language())) {
-                    language = normalizeLanguage(minutesTranscript.language());
-                }
-                if (drafts.isEmpty()) {
-                    throw new BizException(ErrorCode.FEISHU_API_ERROR, "feishu minutes transcript is empty");
-                }
-                if (minutesTranscript.durationMs() > 0) {
-                    durationMs = minutesTranscript.durationMs();
-                }
-                sourceLabel = "飞书妙记";
-            } else if ("UPLOAD".equals(source)) {
-                drafts = List.of();
-                transcriptionMapper.markProcessing(transcriptionId, tenantId, 10);
-                if (transcription.getFileId() == null) {
-                    throw new BizException(ErrorCode.PARAM_INVALID,
-                            "fileId is required for UPLOAD source");
-                }
-                String fileUrl;
-                try {
-                    fileUrl = fileService.createTaskDownloadUrl(tenantId, transcription.getFileId());
-                } catch (RuntimeException e) {
-                    throw new BizException(ErrorCode.ASR_FAILED,
-                            "failed to resolve public url for audio file " + transcription.getFileId()
-                                    + ": " + e.getMessage());
-                }
-                List<String> hotWords = stringList(input.get("hotWords"));
-                QwenAsrClient.AsrTranscript asrTranscript = qwenAsrClient.transcribe(fileUrl, requestedLanguage,
-                        hotWords, progress -> transcriptionMapper.markProcessing(transcriptionId, tenantId,
-                                Math.max(0, Math.min(100, progress))));
-                if (asrTranscript == null || asrTranscript.sentences() == null
-                        || asrTranscript.sentences().isEmpty()) {
-                    throw new BizException(ErrorCode.ASR_FAILED, "asr transcript is empty");
-                }
-                drafts = draftsFromAsr(asrTranscript.sentences());
-                durationMs = Math.max(durationMs, asrTranscript.durationMs());
-                sourceLabel = "录音上传";
-            } else {
-                throw new BizException(ErrorCode.ASR_FAILED,
-                        "transcription source " + (source.isEmpty() ? "UNKNOWN" : source)
-                                + " requires ASR service which is not available");
+            transcriptionMapper.markProcessing(transcriptionId, tenantId, 10);
+            if (transcription.getFileId() == null) {
+                throw new BizException(ErrorCode.PARAM_INVALID,
+                        "fileId is required for UPLOAD source");
             }
+            String fileUrl;
+            try {
+                fileUrl = fileService.createTaskDownloadUrl(tenantId, transcription.getFileId());
+            } catch (RuntimeException e) {
+                throw new BizException(ErrorCode.ASR_FAILED,
+                        "failed to resolve public url for audio file " + transcription.getFileId()
+                                + ": " + e.getMessage());
+            }
+            List<String> hotWords = stringList(input.get("hotWords"));
+            QwenAsrClient.AsrTranscript asrTranscript = qwenAsrClient.transcribe(fileUrl, requestedLanguage,
+                    hotWords, progress -> transcriptionMapper.markProcessing(transcriptionId, tenantId,
+                            Math.max(0, Math.min(100, progress))));
+            if (asrTranscript == null || asrTranscript.sentences() == null
+                    || asrTranscript.sentences().isEmpty()) {
+                throw new BizException(ErrorCode.ASR_FAILED, "asr transcript is empty");
+            }
+            drafts = draftsFromAsr(asrTranscript.sentences());
+            durationMs = Math.max(durationMs, asrTranscript.durationMs());
             if (drafts.isEmpty()) {
                 throw new BizException(ErrorCode.ASR_FAILED, "transcript is empty");
             }
@@ -218,7 +187,7 @@ public class MeetingTranscriptionHandler implements TaskSceneHandler {
             meetingMapper.updateStatus(meetingId, tenantId, "TRANSCRIBED", "{}");
             log.info("meeting transcription task completed, meetingId={}, transcriptionId={}, source={}, segments={}",
                     meetingId, transcriptionId, source, drafts.size());
-            return buildResult(meetingId, transcriptionId, drafts.size(), durationMs, language, sourceLabel);
+            return buildResult(meetingId, transcriptionId, drafts.size(), durationMs, language);
         } catch (RuntimeException e) {
             markFailed(meetingId, tenantId, transcriptionId, e);
             throw e;
@@ -229,43 +198,15 @@ public class MeetingTranscriptionHandler implements TaskSceneHandler {
     }
 
     private Result buildResult(long meetingId, long transcriptionId, int segmentCount, long durationMs,
-                               String language, String sourceLabel) {
+                               String language) {
         Map<String, Object> refs = new LinkedHashMap<>();
         refs.put("meetingId", String.valueOf(meetingId));
         refs.put("transcriptionId", String.valueOf(transcriptionId));
         refs.put("segmentCount", segmentCount);
         refs.put("durationMs", durationMs);
         refs.put("language", nullToEmpty(language));
-        String summary = "语音转写完成，共 " + segmentCount + " 段（来源：" + sourceLabel + "）。";
+        String summary = "语音转写完成，共 " + segmentCount + " 段（来源：录音上传）。";
         return new Result(summary, refs);
-    }
-
-    private static String sourceLabel(String source) {
-        return "FEISHU_MINUTES".equalsIgnoreCase(nullToEmpty(source)) ? "飞书妙记" : "录音上传";
-    }
-
-    /** 飞书妙记转写段落 → 片段草稿：保留段落起止毫秒与说话人，空文本段落跳过。 */
-    private List<SegmentDraft> draftsFromMinutes(FeishuMinutesPort.Transcript transcript) {
-        List<SegmentDraft> drafts = new ArrayList<>();
-        if (transcript == null || transcript.paragraphs() == null) {
-            return drafts;
-        }
-        Map<String, String> speakerIds = new LinkedHashMap<>();
-        for (FeishuMinutesPort.Paragraph paragraph : transcript.paragraphs()) {
-            if (paragraph == null || !StringUtils.hasText(paragraph.text())) {
-                continue;
-            }
-            String speakerName = StringUtils.hasText(paragraph.speaker())
-                    ? paragraph.speaker().trim() : "说话人 " + (speakerIds.size() + 1);
-            String speakerId = speakerIds.get(speakerName);
-            if (speakerId == null) {
-                speakerId = "speaker_" + (speakerIds.size() + 1);
-                speakerIds.put(speakerName, speakerId);
-            }
-            drafts.add(new SegmentDraft(speakerId, speakerName, paragraph.text().trim(),
-                    paragraph.startMs(), paragraph.endMs()));
-        }
-        return drafts;
     }
 
     /** 百炼 ASR 句子 → 片段草稿：按说话人标识生成 speaker_N / 说话人 N，保留起止毫秒。 */

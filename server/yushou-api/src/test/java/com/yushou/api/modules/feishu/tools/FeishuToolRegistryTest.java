@@ -25,10 +25,10 @@ class FeishuToolRegistryTest {
         FeishuToolAdapter contact = adapter("feishu_contact_search_user");
         FeishuToolRegistry registry = new FeishuToolRegistry(List.of(contact));
 
-        assertThat(registry.definitions()).hasSize(14);
+        assertThat(registry.definitions()).hasSize(13);
         assertThat(registry.countEnabled()).isEqualTo(11);
         assertThat(registry.registrationContract()).hasSize(11);
-        assertThat(registry.fullContract()).hasSize(14);
+        assertThat(registry.fullContract()).hasSize(13);
         assertThat(registry.adapter("feishu_contact_search_user")).isSameAs(contact);
         assertThat(registry.adapter("feishu_approval_*")).isNull();
 
