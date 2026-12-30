@@ -24,3 +24,25 @@ scrape_configs:
       - targets: ['api:8080']
         labels:
           component: yushou-api
+
+  # F1 证书到期探测：经 blackbox-exporter（compose 内网）探测公网 HTTPS 站点
+  # 产出 probe_success、probe_ssl_earliest_cert_expiry 等指标（规则见 alerts.yml 的 yushou-tls-cert）
+  - job_name: yushou-https-cert
+    metrics_path: /probe
+    scrape_timeout: 10s
+    params:
+      module: [http_2xx]
+    static_configs:
+      - targets:
+          - https://yushou.yanlei.fun/
+        labels:
+          component: yushou-web
+    relabel_configs:
+      # 把待探测 URL 写入 __param_target，并作为 instance 标签保留
+      - source_labels: [__address__]
+        target_label: __param_target
+      - source_labels: [__param_target]
+        target_label: instance
+      # 真正抓取地址改为 blackbox-exporter
+      - target_label: __address__
+        replacement: blackbox-exporter:9115
