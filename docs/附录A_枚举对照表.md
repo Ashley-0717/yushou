@@ -37,7 +37,7 @@
 | 25 | ConfirmationStatus | confirmation.status | PENDING / EXECUTING / EXECUTED / REJECTED / FAILED / EXPIRED / CANCELLED |
 | 26 | IdempotencyRecordStatus | idempotency_record.status | PROCESSING / SUCCEEDED / FAILED |
 | 27 | MeetingStatus | meeting.status | CREATED / TRANSCRIBING / TRANSCRIBED / MINUTES_GENERATING / MINUTES_READY / FAILED |
-| 28 | MeetingTranscriptionSource | meeting_transcription.source | UPLOAD / FEISHU_MINUTES |
+| 28 | MeetingTranscriptionSource | meeting_transcription.source | UPLOAD / FEISHU_MINUTES（接口仅支持 UPLOAD，后者仅兼容历史数据） |
 | 29 | MeetingTranscriptionStatus | meeting_transcription.status | PENDING / PROCESSING / COMPLETED / FAILED |
 | 30 | MeetingMinuteStatus | meeting_minute.status | GENERATING / DRAFT / CONFIRMED |
 | 31 | MeetingMinuteVersionChangeType | meeting_minute_version.change_type | AI_GENERATED / MANUAL_EDIT |

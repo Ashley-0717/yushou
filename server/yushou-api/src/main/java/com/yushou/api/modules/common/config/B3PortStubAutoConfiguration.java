@@ -10,7 +10,6 @@ import com.yushou.api.modules.feishu.port.FeishuCalendarPort;
 import com.yushou.api.modules.feishu.port.FeishuContactPort;
 import com.yushou.api.modules.feishu.port.FeishuDocsPort;
 import com.yushou.api.modules.feishu.port.FeishuImPort;
-import com.yushou.api.modules.feishu.port.FeishuMinutesPort;
 import com.yushou.api.modules.feishu.port.FeishuTaskPort;
 import com.yushou.common.api.ErrorCode;
 import com.yushou.common.exception.BizException;
@@ -115,12 +114,6 @@ public class B3PortStubAutoConfiguration {
     @ConditionalOnMissingBean(FeishuImPort.class)
     public FeishuImPort feishuImPortStub() {
         return new StubFeishuImPort();
-    }
-
-    @Bean
-    @ConditionalOnMissingBean(FeishuMinutesPort.class)
-    public FeishuMinutesPort feishuMinutesPortStub() {
-        return new StubFeishuMinutesPort();
     }
 
     @Bean
@@ -265,13 +258,6 @@ public class B3PortStubAutoConfiguration {
         @Override
         public SentMessage sendText(SendTextCommand command) {
             throw feishuStubUnavailable("im.sendText");
-        }
-    }
-
-    static class StubFeishuMinutesPort implements FeishuMinutesPort {
-        @Override
-        public Transcript getTranscript(String minutesToken) {
-            throw feishuStubUnavailable("minutes.getTranscript");
         }
     }
 

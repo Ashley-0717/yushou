@@ -7,7 +7,6 @@ import com.yushou.api.modules.feishu.port.FeishuCalendarPort;
 import com.yushou.api.modules.feishu.port.FeishuContactPort;
 import com.yushou.api.modules.feishu.port.FeishuDocsPort;
 import com.yushou.api.modules.feishu.port.FeishuImPort;
-import com.yushou.api.modules.feishu.port.FeishuMinutesPort;
 import com.yushou.api.modules.feishu.port.FeishuTaskPort;
 import com.yushou.api.modules.feishu.port.MockFeishuPortConfiguration;
 import org.junit.jupiter.api.Test;
@@ -35,13 +34,12 @@ class FeishuRealPortConfigurationTest {
             .withBean(ObjectMapper.class, ObjectMapper::new);
 
     @Test
-    void defaultModeRegistersAllSixRealAdaptersAndReplacesStub() {
+    void defaultModeRegistersAllFiveRealAdaptersAndReplacesStub() {
         runner.run(context -> {
             assertThat(context).hasNotFailed();
             assertThat(context.getBean(FeishuCalendarPort.class)).isInstanceOf(RealFeishuCalendarPort.class);
             assertThat(context.getBean(FeishuTaskPort.class)).isInstanceOf(RealFeishuTaskPort.class);
             assertThat(context.getBean(FeishuImPort.class)).isInstanceOf(RealFeishuImPort.class);
-            assertThat(context.getBean(FeishuMinutesPort.class)).isInstanceOf(RealFeishuMinutesPort.class);
             assertThat(context.getBean(FeishuContactPort.class)).isInstanceOf(RealFeishuContactPort.class);
             assertThat(context.getBean(FeishuDocsPort.class)).isInstanceOf(RealFeishuDocsPort.class);
             assertThat(context).hasSingleBean(FeishuOpenApiClient.class);
@@ -55,7 +53,6 @@ class FeishuRealPortConfigurationTest {
             assertThat(context.getBean(FeishuCalendarPort.class)).isNotInstanceOf(RealFeishuCalendarPort.class);
             assertThat(context.getBean(FeishuTaskPort.class)).isNotInstanceOf(RealFeishuTaskPort.class);
             assertThat(context.getBean(FeishuImPort.class)).isNotInstanceOf(RealFeishuImPort.class);
-            assertThat(context.getBean(FeishuMinutesPort.class)).isNotInstanceOf(RealFeishuMinutesPort.class);
             assertThat(context.getBean(FeishuContactPort.class)).isNotInstanceOf(RealFeishuContactPort.class);
             assertThat(context.getBean(FeishuDocsPort.class)).isNotInstanceOf(RealFeishuDocsPort.class);
             assertThat(context).doesNotHaveBean(FeishuOpenApiClient.class);

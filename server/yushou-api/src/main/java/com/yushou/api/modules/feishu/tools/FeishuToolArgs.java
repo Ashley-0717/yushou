@@ -92,7 +92,7 @@ final class FeishuToolArgs {
         return value;
     }
 
-    /** 16.2「docToken 或 docUrl / minutesToken 或 minutesUrl」二选一。 */
+    /** 16.2「docToken 或 docUrl」二选一。 */
     static String tokenOrUrl(Map<String, Object> args, String tokenKey, String urlKey) {
         String token = optional(args, tokenKey);
         if (token != null) {

@@ -18,11 +18,11 @@ groups:
             /
             clamp_min(sum(rate(http_server_requests_seconds_count{job="yushou-api"}[5m])), 0.001)
           ) > 0.05
-        for: 5m
+        for: 3m
         labels:
           severity: warning
         annotations:
-          summary: "御助手 API 5xx 比例超过 5%（持续 5 分钟）"
+          summary: "御助手 API 5xx 比例超过 5%（持续 3 分钟）"
           description: "最近 5 分钟 5xx 响应占全部请求比例 > 5%。查看 Grafana「御助手 API 总览」定位 uri，或 A 机 docker logs yushou-api 检索 traceId。"
 
       - alert: YushouApiP95LatencyHigh
@@ -31,11 +31,11 @@ groups:
             0.95,
             sum(rate(http_server_requests_seconds_bucket{job="yushou-api"}[5m])) by (le)
           ) > 2
-        for: 10m
+        for: 3m
         labels:
           severity: warning
         annotations:
-          summary: "御助手 API P95 响应超过 2 秒（持续 10 分钟）"
+          summary: "御助手 API P95 响应超过 2 秒（持续 3 分钟）"
           description: "P95 延迟 > 2s。优先排查 LLM 上游耗时（yushou_llm_latency_seconds）与 B 机数据库/Redis 延迟。"
 
   - name: yushou-jvm
@@ -47,11 +47,11 @@ groups:
             /
             clamp_min(sum(jvm_memory_max_bytes{job="yushou-api",area="heap"}), 1)
           ) > 0.85
-        for: 10m
+        for: 3m
         labels:
           severity: warning
         annotations:
-          summary: "御助手 API JVM 堆内存使用率超过 85%（持续 10 分钟）"
+          summary: "御助手 API JVM 堆内存使用率超过 85%（持续 3 分钟）"
           description: "堆使用率持续 > 85%，可能引发 Full GC / OOM。查看 Grafana JVM 堆与 GC 面板，检查大文件解析或任务突发。"
 
   - name: yushou-llm
@@ -65,11 +65,11 @@ groups:
             /
             clamp_min(sum(rate(yushou_llm_requests_total{job="yushou-api"}[5m])), 0.001)
           ) > 0.2
-        for: 5m
+        for: 3m
         labels:
           severity: warning
         annotations:
-          summary: "大模型调用失败率超过 20%（持续 5 分钟）"
+          summary: "大模型调用失败率超过 20%（持续 3 分钟）"
           description: "Qwen/DashScope 调用失败率异常。检查 QWEN_API_KEY 额度、上游状态与熔断日志（qwen chat failed / circuit open）；知识库问答与任务中心会走 LOCAL 降级。"
 
   - name: yushou-queue-backlog

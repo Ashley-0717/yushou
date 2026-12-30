@@ -11,7 +11,6 @@ import com.yushou.api.modules.feishu.port.FeishuCalendarPort;
 import com.yushou.api.modules.feishu.port.FeishuContactPort;
 import com.yushou.api.modules.feishu.port.FeishuDocsPort;
 import com.yushou.api.modules.feishu.port.FeishuImPort;
-import com.yushou.api.modules.feishu.port.FeishuMinutesPort;
 import com.yushou.api.modules.feishu.port.FeishuTaskPort;
 import com.yushou.common.exception.BizException;
 import com.yushou.model.enums.ConfirmationConfirmationType;
@@ -60,7 +59,6 @@ class PortStubAutoConfigurationTest {
             assertThat(context).hasSingleBean(FeishuCalendarPort.class);
             assertThat(context).hasSingleBean(FeishuTaskPort.class);
             assertThat(context).hasSingleBean(FeishuImPort.class);
-            assertThat(context).hasSingleBean(FeishuMinutesPort.class);
             assertThat(context).hasSingleBean(FeishuContactPort.class);
             assertThat(context).hasSingleBean(FeishuDocsPort.class);
 
@@ -86,9 +84,6 @@ class PortStubAutoConfigurationTest {
                     .isInstanceOf(BizException.class)
                     .satisfies(e -> assertThat(((BizException) e).getErrorCode()).isEqualTo("C0201"))
                     .hasMessageContaining("dev stub");
-            assertThatThrownBy(() -> context.getBean(FeishuMinutesPort.class).getTranscript("tok"))
-                    .isInstanceOf(BizException.class)
-                    .satisfies(e -> assertThat(((BizException) e).getErrorCode()).isEqualTo("C0201"));
             assertThatThrownBy(() -> context.getBean(FeishuDocsPort.class).getContent("doc"))
                     .isInstanceOf(BizException.class)
                     .satisfies(e -> assertThat(((BizException) e).getErrorCode()).isEqualTo("C0201"));

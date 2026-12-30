@@ -208,7 +208,7 @@ class MeetingControllerContractTest {
         String hotWords = "[" + String.join(",", java.util.Collections.nCopies(51, "\"热词\"")) + "]";
         mockMvc.perform(post("/api/meetings/m1/transcriptions")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"source\":\"FEISHU_MINUTES\",\"minutesToken\":\"tok\",\"hotWords\":" + hotWords + "}"))
+                        .content("{\"source\":\"UPLOAD\",\"fileId\":\"5001\",\"hotWords\":" + hotWords + "}"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.errorCode").value("A0403"));
     }

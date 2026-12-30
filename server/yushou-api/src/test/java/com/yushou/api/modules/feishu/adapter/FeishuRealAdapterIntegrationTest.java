@@ -13,7 +13,6 @@ import com.yushou.api.modules.feishu.port.FeishuDocsPort.UploadFileCommand;
 import com.yushou.api.modules.feishu.port.FeishuDocsPort.UploadedDoc;
 import com.yushou.api.modules.feishu.port.FeishuImPort.SendTextCommand;
 import com.yushou.api.modules.feishu.port.FeishuImPort.SentMessage;
-import com.yushou.api.modules.feishu.port.FeishuMinutesPort.Transcript;
 import com.yushou.api.modules.feishu.port.FeishuTaskPort.CreateTaskCommand;
 import com.yushou.api.modules.feishu.port.FeishuTaskPort.CreatedTask;
 import com.yushou.api.modules.feishu.port.FeishuTaskPort.UpdateTaskCommand;
@@ -40,7 +39,7 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
  * 可选环境变量：{@code FEISHU_IT_BASE_URL}（默认 https://open.feishu.cn）、{@code FEISHU_IT_CALENDAR_ID}
  * （应用为所有者的共享日历，未配置则跳过日历日程用例）、{@code FEISHU_IT_CONTACT_OPEN_ID}（用于忙闲查询与任务负责人）、
  * {@code FEISHU_IT_IM_TARGET}（消息发送目标 open_id，未配置则跳过发消息用例）、
- * {@code FEISHU_IT_MINUTES_TOKEN} / {@code FEISHU_IT_DOC_TOKEN}（真实妙记/文档 token，未配置则跳过）、
+ * {@code FEISHU_IT_DOC_TOKEN}（真实文档 token，未配置则跳过）、
  * {@code FEISHU_IT_FOLDER_TOKEN}（真实云空间文件夹 token，未配置则跳过上传用例）。</p>
  *
  * <p>所有用例只创建带「联调测试」前缀的临时数据，并在断言后立即删除/取消；不会打印任何密钥。</p>
@@ -174,16 +173,6 @@ class FeishuRealAdapterIntegrationTest {
                 "【联调测试】御助手飞书消息适配器验证消息，可忽略。", "it-im-" + System.nanoTime()));
 
         assertThat(sent.messageId()).isNotBlank();
-    }
-
-    @Test
-    void minutesTranscriptWorksWhenTokenProvided() {
-        String token = env("FEISHU_IT_MINUTES_TOKEN", "");
-        assumeTrue(!token.isEmpty(), "FEISHU_IT_MINUTES_TOKEN not set");
-
-        Transcript transcript = new RealFeishuMinutesPort(client()).getTranscript(token);
-
-        assertThat(transcript).isNotNull();
     }
 
     @Test

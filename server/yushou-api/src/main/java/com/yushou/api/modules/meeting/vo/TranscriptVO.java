@@ -13,7 +13,7 @@ import java.util.List;
 @Data
 public class TranscriptVO {
     private String transcriptionId = "";
-    /** UPLOAD / FEISHU_MINUTES */
+    /** UPLOAD（录音上传；数据库 CHECK 兼容保留历史值） */
     private String source = "";
     /** PENDING / PROCESSING / COMPLETED / FAILED */
     private String status = "";

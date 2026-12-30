@@ -248,26 +248,14 @@ public class MeetingServiceImpl implements MeetingService {
             throw BizException.of(ErrorCode.PARAM_MISSING, "request body is required");
         }
         String source = request.getSource() == null ? "" : request.getSource().trim();
-        if (!"UPLOAD".equals(source) && !"FEISHU_MINUTES".equals(source)) {
-            throw BizException.of(ErrorCode.PARAM_INVALID, "source must be UPLOAD or FEISHU_MINUTES");
+        if (!"UPLOAD".equals(source)) {
+            throw BizException.of(ErrorCode.PARAM_INVALID, "source must be UPLOAD");
         }
-        Long fileId = null;
-        String minutesToken = "";
-        if ("UPLOAD".equals(source)) {
-            if (!StringUtils.hasText(request.getFileId())) {
-                throw BizException.of(ErrorCode.PARAM_MISSING, "fileId is required when source=UPLOAD");
-            }
-            fileId = parseId(request.getFileId(), "fileId");
-            validateAudioFile(tenantIdText, fileId, request.getFileId().trim());
-        } else {
-            if (!StringUtils.hasText(request.getMinutesToken())) {
-                throw BizException.of(ErrorCode.PARAM_MISSING, "minutesToken is required when source=FEISHU_MINUTES");
-            }
-            minutesToken = request.getMinutesToken().trim();
-            if (minutesToken.length() > 256) {
-                throw BizException.of(ErrorCode.PARAM_OUT_OF_RANGE, "minutesToken must be at most 256 characters");
-            }
+        if (!StringUtils.hasText(request.getFileId())) {
+            throw BizException.of(ErrorCode.PARAM_MISSING, "fileId is required when source=UPLOAD");
         }
+        Long fileId = parseId(request.getFileId(), "fileId");
+        validateAudioFile(tenantIdText, fileId, request.getFileId().trim());
         String language = StringUtils.hasText(request.getLanguage()) ? request.getLanguage().trim() : "auto";
         if (!"auto".equals(language) && !"zh".equals(language) && !"en".equals(language)) {
             throw BizException.of(ErrorCode.PARAM_INVALID, "language must be auto, zh or en");
@@ -287,9 +275,6 @@ public class MeetingServiceImpl implements MeetingService {
         if (fileId != null) {
             taskInput.put("fileId", String.valueOf(fileId));
         }
-        if (StringUtils.hasText(minutesToken)) {
-            taskInput.put("minutesToken", minutesToken);
-        }
         taskInput.put("language", language);
         taskInput.put("hotWords", hotWords);
         TaskPort.TaskCreated task = taskPort.createTask(new TaskPort.CreateTaskCommand(
@@ -302,7 +287,7 @@ public class MeetingServiceImpl implements MeetingService {
         transcription.setMeetingId(meeting.getId());
         transcription.setSource(source);
         transcription.setFileId(fileId);
-        transcription.setMinutesToken(minutesToken);
+        transcription.setMinutesToken("");
         transcription.setLanguage(language);
         transcription.setHotWords(writeJson(hotWords));
         transcription.setTaskId(task == null ? null : parseLongOrNull(task.taskId()));

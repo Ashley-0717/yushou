@@ -1,31 +1,33 @@
-# CI/CD 与镜像部署说明（ghcr.io + 阿里云 ACR 双推）
+# CI/CD 与镜像部署说明（ghcr.io 构建 → ghcr.nju.edu.cn 镜像站拉取 → 阿里云 ACR 可选备份）
 
 > 2026-12-26 引入。目标：发版从「本地构建 + 手工传包 + 手工替换」变为
 > 「合并 master 自动出镜像 → A 机自动切换（带健康检查与自动回滚）」。
 > 触发方式为**自动 + 手动兜底**：GitHub Actions 测试并推送镜像后，`deploy` job 用一把**受限专用密钥** SSH 到 A 机触发 `deploy.sh`（见 4.1）；管理员仍可 SSH 到 A 机手动执行 `deploy.sh <sha>` / `rollback` / `status`。
 >
-> 镜像仓库：**ghcr.io 始终推送**（零配置）；**阿里云 ACR 个人版可选双推**（免费，A 机同地域拉取快）。配置了 ACR Secrets 后两者同时推送，A 机可随时在两者间切换。
+> 镜像链路（2026-12-30 定稿）：**ghcr.io 始终推送**（构建产物，零配置）；**A 机从 `ghcr.nju.edu.cn` 第三方加速站拉取**（内容即 ghcr 镜像，digest 一致；干净首次拉取实测 api 18s / web 12s；A 机直连 ghcr.io 实测仅 0.07 MB/s 不可用）；**阿里云 ACR 个人版为可选备份源**（`acr-images` job 并行、10 分钟超时、`continue-on-error`，不在 `deploy` 关键路径上）。
 
 ## 1. 流水线总览
 
 ```
 PR → dev / master：后端 mvn test + 前端 npm build（+ 构建镜像验证，不推送）
 merge / push master：测试 → 构建并推送镜像（tag = git 完整 SHA + latest）
-   ├─ ghcr.io/ashley-0717/yushou-api|yushou-web（默认，始终推送，用 GITHUB_TOKEN）
-   └─ <ACR_REGISTRY>/<ACR_NAMESPACE>/yushou-api|yushou-web（配了 ACR Secrets 才推送）
-              └─ deploy job（仅 push master）：受限 SSH 触发 A 机 deploy.sh <git-sha>
-A 机：bash /opt/yushou/deploy.sh <git-sha>   （拉镜像 → 切 api → 健康检查 → 切 web；失败自动回滚）
+   ├─ images（ghcr.io/ashley-0717/yushou-api|yushou-web，始终推送，用 GITHUB_TOKEN）
+   │        └─ deploy job（仅 push master，needs: [images]）：受限 SSH 触发 A 机 deploy.sh <git-sha>
+   └─ acr-images（可选备份，配了 ACR Secrets 才推；timeout 10min + continue-on-error，不阻塞 deploy）
+A 机：bash /opt/yushou/deploy.sh <git-sha>   （从 API_IMAGE/WEB_IMAGE 拉镜像 → 切 api → 健康检查 → 切 web；失败自动回滚）
 ```
 
 - 工作流文件：`.github/workflows/ci.yml`
 - 构建文件：`server/Dockerfile`（maven → eclipse-temurin:21-jre，内置 jar）、`web/Dockerfile`（node:22 → nginx:1.27-alpine，内置 dist 与 `deploy/server/nginx.conf`；**nginx 配置以镜像内置为唯一来源，compose 不挂载宿主机 `nginx.conf`**，见 4.2），构建上下文均为仓库根目录（见 `.dockerignore`）。
 - 权限：ghcr 推送用 workflow 内置 `GITHUB_TOKEN`（`permissions: packages: write`），无需额外 Secrets；ACR 推送用仓库 Secrets（见第 2 节），未配置时自动跳过。
 - 触发限制：只有 `refs/heads/master` 的非 PR 运行才 `push` 镜像；PR 运行只做构建校验（不推送）。
-- A 机镜像来源由 `.env` 的 `API_IMAGE` / `WEB_IMAGE` 决定：缺省 ghcr；写 ACR 地址即从 ACR 拉取。`deploy.sh` 与 compose 不变。
+- A 机镜像来源由 `.env` 的 `API_IMAGE` / `WEB_IMAGE` 决定：缺省 `ghcr.io`；**现网指向 `ghcr.nju.edu.cn/ashley-0717/yushou-api|yushou-web`**；可切换为 ACR 地址兜底（见 2.4）。`deploy.sh` 与 compose 不变。
 
-## 2. 启用阿里云 ACR（可选，个人版免费）
+## 2. 阿里云 ACR（可选备份源，个人版免费）
 
-个人版（公测）**免费**：拉取和上传镜像均不收费；限制为命名空间 3 个、公开仓库 300 个、拉取 QPS 不保障、无 SLA 承诺（官方定位个人开发者，不建议承载生产 SLA 要求）。本项目 2 个仓库、低频发版，完全够用；ghcr 继续作为备份通道。
+> 2026-12-30 起 ACR 不再是主源：GitHub runner → 阿里云 ACR 跨境推送多次卡死（最长 30 分钟超时，见 §8），且 A 机已改从 `ghcr.nju.edu.cn` 拉取（实测 18s/12s）。ACR 保留为**可选备份**：`acr-images` job 并行推送、`timeout-minutes: 10`、`continue-on-error: true`，不阻塞 `deploy` 也不拖垮 run 结论；nju 不可用时把 `.env` 两行改回 ACR 即可兜底（见 2.4）。
+
+个人版（公测）**免费**：拉取和上传镜像均不收费；限制为命名空间 3 个、公开仓库 300 个、拉取 QPS 不保障、无 SLA 承诺（官方定位个人开发者，不建议承载生产 SLA 要求）。本项目 2 个仓库、低频发版，完全够用。
 
 ### 2.1 控制台操作（一次性，约 10 分钟）
 
@@ -48,7 +50,7 @@ A 机：bash /opt/yushou/deploy.sh <git-sha>   （拉镜像 → 切 api → 健�
 | `ACR_USERNAME` | `<ACR 登录名>` | 个人版访问凭证里的登录名 |
 | `ACR_PASSWORD` | `<固定密码>` | 个人版访问凭证里的固定密码 |
 
-四项**全部**配置后，下一次 push master 的流水线会自动双推 ghcr + ACR；任一缺失则只推 ghcr，不影响现有流程。流水线 `images` job 日志里可看到 `Login to ACR` 与两个 `Build & push ... to ACR` 步骤已执行。
+四项**全部**配置后，下一次 push master 的流水线会并行触发 `acr-images` job 推 ACR（`timeout-minutes: 10`、`continue-on-error: true`），日志里可看到 `Login to ACR` 与两个 `Build & push ... to ACR` 步骤；任一缺失则跳过 ACR，不影响 `images` 与 `deploy`。**`deploy` 只依赖 `images`（ghcr），不等 `acr-images`。**
 
 ### 2.3 A 机登录并切换（一次性，可随时回切）
 
@@ -71,7 +73,30 @@ docker inspect yushou-api --format '{{.Config.Image}}'   # 应显示 ACR 地址
 
 注意：
 - **docker login 的域名必须与 `API_IMAGE` 前缀完全一致**（VPC 域名与公网域名凭据分开存）。A 机与 ACR 同地域用 VPC 域名；若 VPC 域名不可达（非杭州 ECS / 网络不符），改用公网域名并相应 `docker login crpi-<实例ID>.cn-hangzhou.personal.cr.aliyuncs.com`。
-- 回切 ghcr：注释/删除 `.env` 的 `API_IMAGE`、`WEB_IMAGE` 两行，再 `bash /opt/yushou/deploy.sh <sha>`，即按 ghcr 镜像重建。
+- 回切 nju 镜像站：把 `.env` 的 `API_IMAGE` / `WEB_IMAGE` 改回 `ghcr.nju.edu.cn/ashley-0717/yushou-api|yushou-web`，再 `bash /opt/yushou/deploy.sh <sha>`（nju 无需 `docker login`）。
+
+### 2.4 镜像源切换速查（2026-12-30 现状）
+
+A 机 `/opt/yushou/.env` 第 39/40 行 `API_IMAGE` / `WEB_IMAGE`（不含 tag，`deploy.sh` 运行时拼 `:<完整 SHA>`）：
+
+| 镜像源 | 写法（api / web） | 适用场景 | 实测 |
+|---|---|---|---|
+| `ghcr.nju.edu.cn`（**现网主源**） | `ghcr.nju.edu.cn/ashley-0717/yushou-api` / `...-web` | 默认发布路径；第三方加速站，匿名可拉 | 干净首次拉取 api 18s / web 12s（digest 与 ghcr.io 一致） |
+| 阿里云 ACR（**兜底**） | `crpi-<实例ID>-vpc.cn-hangzhou.personal.cr.aliyuncs.com/<命名空间>/yushou-api` / `...-web` | nju 不可达/挂掉；需已 `docker login` 该 VPC 域名 | 同地域秒级；但 `acr-images` 偶发卡死，最近一次成功 tag 可能落后 |
+| `ghcr.io`（应急） | `ghcr.io/ashley-0717/yushou-api` / `...-web` | 仅应急，**不建议** | A 机直连仅 0.07 MB/s，615MB 镜像拉不完（2026-12-30 实测） |
+
+切换与回滚步骤（不重启现网、下次部署才生效；`deploy.sh` 失败会自动回滚旧 tag 不动现网）：
+
+```bash
+ssh root@114.55.73.253
+cp -a /opt/yushou/.env /root/yushou-bak/env-$(date +%Y%m%d-%H%M%S).bak
+# 只改 API_IMAGE / WEB_IMAGE 两行（勿整文件覆盖），然后：
+cd /opt/yushou && docker compose config -q && grep -n -E '^(API_IMAGE|WEB_IMAGE)=' .env
+```
+
+**已知风险**：
+- nju 是第三方镜像站，可用性/同步延迟不受控；挂了就按上表把两行改回 ACR（备份文件 `/root/yushou-bak/env-before-nju-20261230-020058.bak` 即切换前 ACR 配置）。
+- 当前 ghcr 包为 **public（匿名可拉）**，nju 镜像站也依赖公开可读；**若把包转私有**，需在 A 机配 `read:packages` 的 PAT 并 `docker login ghcr.io`（nju 代理将失效，建议改回 ACR 或直连+token）；此时 `deploy` 的拉取失败会干净报错且自动回滚，不会污染现网。
 
 ## 3. A 机一次性迁移（从 jar/静态目录模式切到镜像模式）
 
@@ -132,10 +157,12 @@ bash /opt/yushou/deploy.sh rollback
 ### 4.1 自动部署（master 合并后自动执行）
 
 ```
-push master → backend-test / frontend-build → images（ghcr + ACR 双推）→ deploy
+push master → backend-test / frontend-build → images（ghcr）→ deploy（needs: [images]）
+                 └─ acr-images（可选备份，并行；timeout 10min + continue-on-error，不阻塞 deploy）
   deploy：用 Secrets 中的专用密钥 SSH 到 A 机，执行 `ssh root@<A机> <完整 40 位 SHA>`
   A 机 authorized_keys：command="/opt/yushou/deploy_hook.sh",restrict
   hook：校验 SHA → 已是线上版本且健康则跳过 → 否则 exec bash /opt/yushou/deploy.sh <SHA>
+  deploy.sh：从 .env 的 API_IMAGE/WEB_IMAGE（现为 ghcr.nju.edu.cn）拉镜像 → 重建 api/web → 健康检查 → 失败回滚旧 tag
 ```
 
 所需 GitHub Secrets（仓库 Settings → Secrets and variables → Actions）：
@@ -198,11 +225,11 @@ curl -s http://127.0.0.1/api/health
 ## 6. 权限与安全
 
 - A 机部署有两把独立密钥：管理员本机 `~/.ssh/yushou_deploy`（完整登录权限）与 GitHub Actions 专用 `~/.ssh/yushou_gh_deploy`（私钥存仓库 Secret `A_DEPLOY_SSH_KEY`，A 机 `authorized_keys` 用 `command="/opt/yushou/deploy_hook.sh",restrict` 强制限制为「只能部署 40 位 SHA」）。泄露自动部署密钥最多只能触发部署一个已推送的镜像，不能登录 shell、不能回滚、不能改配置；如需彻底吊销：从 `authorized_keys` 删除该行并删除对应 Secrets。
-- ghcr.io 登录凭据保存在 A 机 `/root/.docker/config.json`，建议使用**只读** PAT（`read:packages`），不要用带 repo 写权限的 token。切到 ACR 后 A 机不再需要登录 ghcr，可 `docker logout ghcr.io`。
-- ACR 固定密码同时保存在 GitHub Secrets（CI 推送）与 A 机 `/root/.docker/config.json`（拉取），仅此两处；个人版固定密码为账号级仓库访问密码，如后续有更细粒度需求再升级企业版 + RAM 子账号。
+- ghcr.io 登录凭据保存在 A 机 `/root/.docker/config.json`，建议使用**只读** PAT（`read:packages`），不要用带 repo 写权限的 token。当前 A 机主源是 `ghcr.nju.edu.cn` 匿名拉取、不依赖 ghcr.io 登录；仅当 ghcr 包转私有或应急直连 ghcr.io 时才需要该 PAT。
+- ACR 固定密码同时保存在 GitHub Secrets（CI 推送）与 A 机 `/root/.docker/config.json`（拉取兜底），仅此两处；个人版固定密码为账号级仓库访问密码，如后续有更细粒度需求再升级企业版 + RAM 子账号。
 - ACR 仓库类型选**私有**；镜像内不含 `.env`/密钥（`.dockerignore` 已排除 `.env`；密钥全部运行期由 A 机 `.env` 注入）。
-- ghcr 仓库私有 → 镜像默认私有（仅 `Ashley-0717` 账号及授权协作者可拉取）。
-- Actions 免费额度：私有仓库每月 2000 分钟；本流水线一次约 6~10 分钟，配置 ACR 双推后同 job 内复用 GHA 缓存约 +1 分钟。
+- ghcr 包当前为 **public**（匿名可拉，nju 镜像站亦依赖此前提）；若转私有，A 机需配 `read:packages` token（且 nju 代理失效，见 2.4）。
+- Actions 免费额度：私有仓库每月 2000 分钟；本流水线关键路径约 3~5 分钟（2026-12-30 实测：前端 13s / 后端测试 56s / ghcr 镜像 34s / deploy 98s）；`acr-images` 为并行备份 job，另计 40s~10 分钟，不影响 `deploy`。
 - `.env` 仍只在 A 机（600），不进仓库、不进镜像（`.dockerignore` 已排除 `.env`、`target`、`node_modules`）。
 
 ## 7. 后续可选项
@@ -215,6 +242,10 @@ curl -s http://127.0.0.1/api/health
 
 | 现象 | 排查 |
 |---|---|
+| 发布时 A 机 `docker pull ghcr.nju.edu.cn/...` 失败/超时 | 第三方镜像站波动：先重试一次；连续失败则按 2.4 把 `.env` 两行改回 ACR 地址（或应急 `ghcr.io` 但极慢），再 `deploy.sh <tag>`；失败不动现网 |
+| 发布后 `docker images` 看不到新 tag / deploy 日志里拉取耗时很长 | 确认 `.env` 的 `API_IMAGE/WEB_IMAGE` 是否为 `ghcr.nju.edu.cn`（误改回 `ghcr.io` 会 0.07 MB/s 拉不动）；`grep -E '^(API_IMAGE|WEB_IMAGE)=' /opt/yushou/.env` |
+| `acr-images` job 超时/失败但 `deploy` 正常 | 预期行为（ACR 是可选备份，`continue-on-error` 不影响 run 结论）；如需补推，重跑该 job 或手动推送 |
+| nju 不可用且 ACR 无新 tag | 只能走 `ghcr.io` 应急（慢），或等 ACR 推送补上；ghcr 包转私有后需 A 机 `docker login ghcr.io` + `read:packages` |
 | `docker compose pull` 报 `unauthorized` / `denied` | 对应仓库域名未登录或凭据失效：ghcr 检查 `docker login ghcr.io` 与 PAT 的 `read:packages`；ACR 检查 `docker login` 域名是否与 `API_IMAGE` 前缀一致、固定密码是否已重置 |
 | ACR 拉取超时 / connection refused | VPC 域名仅与 ACR 同地域的阿里云 ECS 内网可达；确认 ACR 实例在华东1（杭州），或改用公网域名 `crpi-<实例ID>.cn-hangzhou.personal.cr.aliyuncs.com` 并 `docker login` 同域名 |
 | ACR 推送 403 / denied（Actions 日志） | 检查四个 Secrets 是否齐全且值正确（`ACR_REGISTRY` 不带命名空间、不带协议）；核对 ACR 登录名与固定密码；确认仓库 `yushou-api`/`yushou-web` 已建在对应命名空间下 |
