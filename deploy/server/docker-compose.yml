@@ -82,7 +82,7 @@ services:
   #   通过 SSH 隧道访问：
   #   ssh -L 9090:127.0.0.1:9090 -L 3000:127.0.0.1:3000 -L 9093:127.0.0.1:9093 root@<A机>
   # - 首次部署需把仓库 deploy/monitoring/ 复制到 /opt/yushou/monitoring/（见 docs/监控告警运行手册.md）
-  # - 如暂不需要监控，可单独启动：docker compose up -d prometheus grafana alertmanager alert-relay
+  # - 如暂不需要监控，可单独启动：docker compose up -d prometheus grafana alertmanager alert-relay blackbox-exporter
   prometheus:
     image: prom/prometheus:v2.54.1
     container_name: yushou-prometheus
@@ -146,6 +146,23 @@ services:
       resources:
         limits:
           memory: 128M
+
+  # 证书/HTTPS 黑盒探测：Prometheus 的 yushou-https-cert job 经它抓取 probe_ssl_earliest_cert_expiry
+  # 仅 compose 内网（expose 9115），不映射宿主机端口；启动后主动外连 https://yushou.yanlei.fun/
+  blackbox-exporter:
+    image: prom/blackbox-exporter:v0.25.0
+    container_name: yushou-blackbox
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/blackbox_exporter/config.yml
+    volumes:
+      - ./monitoring/blackbox/blackbox.yml:/etc/blackbox_exporter/config.yml:ro
+    expose:
+      - "9115"
+    deploy:
+      resources:
+        limits:
+          memory: 64M
 
   # 飞书转发器：接收 Alertmanager Webhook，经自建应用机器人 Open API 发卡片到告警群
   # （不是群自定义机器人：复用 FEISHU_APP_ID/SECRET 换 tenant_access_token；FEISHU_ALERT_CHAT_ID 未配置时只打日志）
