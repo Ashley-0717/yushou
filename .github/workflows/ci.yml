@@ -177,14 +177,16 @@ jobs:
 
   # ===== A 机自动部署（master 镜像双推成功后，用受限 SSH 密钥触发 deploy.sh）=====
   # - 仅在 push master 且 images 成功时执行；PR / dev / workflow_dispatch 不部署
+  # - needs 同时等待 acr-images 跑完（成功/失败/跳过均可），消除 A 机按 ACR 拉镜像时的竞态：
+  #   ACR 未推完 deploy 就触发会导致 docker pull not found；ACR 真失败时 pull 会干净报错且不动现网
   # - 需配置 Secrets：A_DEPLOY_SSH_KEY / A_DEPLOY_HOST（必填）、A_DEPLOY_USER（缺省 root）、A_DEPLOY_KNOWN_HOSTS（可选）
   # - 仓库 Variable `A_DEPLOY_ENABLED=false` 可一键停用自动部署
   # - A 机 ~/.ssh/authorized_keys 对该公钥设置 command="/opt/yushou/deploy_hook.sh",restrict，
   #   私钥只能触发「部署指定 40 位 SHA」，不能执行其它任何命令；失败由 deploy.sh 自动回滚
   deploy:
     name: 自动部署到 A 机 (SSH)
-    needs: [images]
-    if: github.ref == 'refs/heads/master' && github.event_name == 'push' && vars.A_DEPLOY_ENABLED != 'false'
+    needs: [images, acr-images]
+    if: ${{ always() && github.ref == 'refs/heads/master' && github.event_name == 'push' && vars.A_DEPLOY_ENABLED != 'false' && needs.images.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     concurrency:
