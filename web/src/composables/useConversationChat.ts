@@ -36,6 +36,15 @@ export interface ChatMessage {
   /** FAILED 时给用户看的提示（error.userTip） */
   errorTip: string
   finishReason: string
+  /** A1 总调度低置信度澄清：提示问题与候选场景（仅本地展示，不落库） */
+  clarify?: ClarifyState
+}
+
+/** A1 澄清态：选中候选后带 sceneHint 重发原提问 */
+export interface ClarifyState {
+  question: string
+  candidates: string[]
+  text: string
 }
 
 export type SendOutcome = 'ok' | 'failed' | 'stale' | 'busy'
@@ -107,7 +116,7 @@ export function useConversationChat() {
   const retryableKey = computed(() => {
     const list = messages.value
     const last = list[list.length - 1]
-    return last && last.role === 'assistant' ? last.key : ''
+    return last && last.role === 'assistant' && last.status !== 'CLARIFY' ? last.key : ''
   })
 
   /** 切换会话/新对话/卸载时自增：旧流、旧请求的后续回调全部丢弃 */
@@ -265,40 +274,63 @@ export function useConversationChat() {
 
   /**
    * 发送一条文本：无会话时先 9.1 建会话（懒创建，避免首页每次进来都多一条空会话）。
-   * echoUser=false 用于「重新回答」：不再重复追加用户气泡（服务端会新建一对消息）。
+   * A1 总调度拿不准时返回澄清（不落库）：保留本次气泡并展示候选，用户选中后带 sceneHint 重发。
+   * echoUser=false 用于「重新回答」旧路径；reuseUser/reuseAssistant 用于澄清后重发复用原气泡。
    */
-  async function send(text: string, options: { echoUser?: boolean } = {}): Promise<SendOutcome> {
+  async function send(
+    text: string,
+    options: { echoUser?: boolean; sceneHint?: string; reuseUser?: ChatMessage; reuseAssistant?: ChatMessage } = {},
+  ): Promise<SendOutcome> {
     const content = (text || '').trim()
     if (!content || busy()) return 'busy'
     sending.value = true
     const gen = ++activeGeneration
     let userMsg: ChatMessage | null = null
-    const assistantMsg: ChatMessage = {
-      key: `local-assistant-${gen}`,
-      messageId: '',
-      role: 'assistant',
-      content: '',
-      status: 'GENERATING',
-      time: '',
-      citations: [],
-      taskId: '',
-      feedback: { feedbackType: '' },
-      errorTip: '',
-      finishReason: '',
+    let assistantMsg: ChatMessage
+    const prevClarify = options.reuseAssistant?.clarify
+    if (options.reuseAssistant) {
+      // A1 澄清后重发：复用原助手气泡（保留提问所在位置），清掉澄清态与上一次流状态
+      assistantMsg = options.reuseAssistant
+      userMsg = options.reuseUser ?? null
+      assistantMsg.content = ''
+      assistantMsg.status = 'GENERATING'
+      assistantMsg.clarify = undefined
+      assistantMsg.time = ''
+      assistantMsg.citations = []
+      assistantMsg.taskId = ''
+      assistantMsg.errorTip = ''
+      assistantMsg.finishReason = ''
+      assistantMsg.feedback = { feedbackType: '' }
+    } else {
+      assistantMsg = {
+        key: `local-assistant-${gen}`,
+        messageId: '',
+        role: 'assistant',
+        content: '',
+        status: 'GENERATING',
+        time: '',
+        citations: [],
+        taskId: '',
+        feedback: { feedbackType: '' },
+        errorTip: '',
+        finishReason: '',
+      }
     }
     try {
       let cid = conversationId.value
+      let createdCid = ''
       if (!cid) {
         // 用首条提问截取标题（≤30 字），避免历史列表里多条会话都叫「新对话」
         const created = await createConversation({ title: content.slice(0, 30) })
         cid = created.conversationId
+        createdCid = cid
         if (gen === activeGeneration) {
           conversationId.value = cid
           localStorage.setItem(STORAGE_KEY, cid)
         }
       }
       // 生成/发送中点「新对话」或切走会话：本次提问仍在后台完成，之后可在历史里找到
-      if (gen === activeGeneration) {
+      if (gen === activeGeneration && !options.reuseAssistant) {
         if (options.echoUser !== false) {
           userMsg = {
             key: `local-user-${gen}`,
@@ -317,10 +349,37 @@ export function useConversationChat() {
         }
         messages.value.push(assistantMsg)
       }
-      const res = await sendMessage(cid, content)
+      const res = await sendMessage(cid, content, options.sceneHint)
       if (gen !== activeGeneration) {
         void refreshHistory()
         return 'stale'
+      }
+      const needClarify =
+        Boolean(res?.needClarify) || String(res?.status || '').toUpperCase() === 'NEED_CLARIFICATION'
+      if (needClarify) {
+        // A1 低置信度：后端不写消息、不建任务，这里只在本地面板展示提示与候选，选中后带场景重发
+        const question = String(res?.clarifyQuestion || '').trim() || t('kb.clarifyFallback')
+        const candidates = Array.isArray(res?.candidates)
+          ? res.candidates.map((v: any) => String(v)).filter(Boolean)
+          : []
+        assistantMsg.content = question
+        assistantMsg.status = 'CLARIFY'
+        assistantMsg.clarify = { question, candidates, text: content }
+        assistantMsg.time = hhmm(new Date())
+        if (createdCid) {
+          // 新会话没有任何消息落库，清掉这张空会话，避免历史列表出现空对话；重发时重新建会话
+          try {
+            await deleteConversation(createdCid)
+          } catch {
+            /* 清理失败则保留空会话，下次选场景重发仍可复用 */
+          }
+          if (gen === activeGeneration && conversationId.value === createdCid) {
+            conversationId.value = ''
+            localStorage.removeItem(STORAGE_KEY)
+          }
+        }
+        void refreshHistory()
+        return 'ok'
       }
       if (userMsg) {
         userMsg.messageId = res.userMessageId
@@ -335,11 +394,34 @@ export function useConversationChat() {
       return 'ok'
     } catch {
       if (gen !== activeGeneration) return 'stale'
-      messages.value = messages.value.filter(m => m !== userMsg && m !== assistantMsg)
+      if (prevClarify) {
+        // 澄清后重发失败：恢复原澄清气泡，用户可再次选场景重试
+        assistantMsg.content = prevClarify.question
+        assistantMsg.status = 'CLARIFY'
+        assistantMsg.clarify = prevClarify
+        assistantMsg.time = hhmm(new Date())
+      } else {
+        messages.value = messages.value.filter(m => m !== userMsg && m !== assistantMsg)
+      }
       return 'failed'
     } finally {
       if (gen === activeGeneration) sending.value = false
     }
+  }
+
+  /** A1 澄清：用户点选候选场景后，带该场景重发原问题（复用原气泡） */
+  async function chooseClarify(message: ChatMessage, scene: string): Promise<SendOutcome> {
+    const state = message?.clarify
+    if (!state || !scene || busy()) return 'busy'
+    const idx = messages.value.indexOf(message)
+    let userMsg: ChatMessage | undefined
+    for (let j = idx - 1; j >= 0; j--) {
+      if (messages.value[j].role === 'user') {
+        userMsg = messages.value[j]
+        break
+      }
+    }
+    return send(state.text, { sceneHint: scene, reuseUser: userMsg, reuseAssistant: message })
   }
 
   /**
@@ -394,7 +476,7 @@ export function useConversationChat() {
     if (!message || message.role !== 'assistant') return 'failed'
     if (busy()) return 'busy'
     if (message.key !== retryableKey.value) return 'failed'
-    if (message.status === 'GENERATING' || !message.messageId) return 'failed'
+    if (message.status === 'GENERATING' || message.status === 'CLARIFY' || !message.messageId) return 'failed'
     const gen = ++activeGeneration
     const snapshot = {
       content: message.content,
@@ -571,6 +653,7 @@ export function useConversationChat() {
     init,
     refreshHistory,
     send,
+    chooseClarify,
     stop,
     retry,
     feedback,

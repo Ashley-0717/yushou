@@ -55,12 +55,16 @@ export interface ServerMessage {
   createdAt: string
 }
 
-/** 9.5 响应（HTTP 202）：用户消息与助手消息共享 taskId */
+/** 9.5 响应（HTTP 202）：用户消息与助手消息共享 taskId；A1 总调度拿不准时返回澄清（三个 ID 为空、不落库） */
 export interface SendMessageResult {
   userMessageId: string
   assistantMessageId: string
   taskId: string
   status: string
+  /** A1 低置信度澄清：需展示 clarifyQuestion 与候选场景，选中后带 sceneHint 重发 */
+  needClarify?: boolean
+  clarifyQuestion?: string
+  candidates?: string[]
 }
 
 export interface FeedbackResult {
@@ -134,11 +138,13 @@ export function listMessages(
   })
 }
 
-/** 9.5 发送消息（HTTP 202，异步生成；写接口需幂等键）。sceneHint 省略 → 后端 AUTO 路由 */
-export function sendMessage(conversationId: string, content: string): Promise<SendMessageResult> {
+/** 9.5 发送消息（HTTP 202，异步生成；写接口需幂等键）。sceneHint 省略/AUTO → 后端意图路由 */
+export function sendMessage(conversationId: string, content: string, sceneHint?: string): Promise<SendMessageResult> {
+  const body: Record<string, unknown> = { content }
+  if (sceneHint) body.sceneHint = sceneHint
   return api.post<SendMessageResult>(
     `/conversations/${encodeURIComponent(conversationId)}/messages`,
-    { content },
+    body,
     true,
   )
 }

@@ -131,15 +131,17 @@ class FeishuConversationReplyListenerTest {
     }
 
     @Test
-    void completedContentWithSourcesBlockDoesNotAppendCitationsAgain() {
+    void completedContentMentioningSourcesStillAppendsCitations() {
+        // A3 起正文不再自带参考来源块；正文里恰好出现「参考来源」字样时仍按 citations 追加，不丢引用
         ConversationAnswerFinishedEvent a3Event = new ConversationAnswerFinishedEvent(1L, 11L, 9001L, 100L,
-                "COMPLETED", "年假每年 5 天。\n\n参考来源：\n[1] 《员工手册》 第 12 页\n",
+                "COMPLETED", "回答里提到参考来源的展示方式。",
                 List.of(Map.of("documentName", "员工手册", "pageNo", 12)), "STOP", "", "trace-1");
 
         String text = FeishuConversationReplyListener.buildReplyText(a3Event);
 
-        assertThat(text).containsOnlyOnce("参考来源");
-        assertThat(text).doesNotContain("1. 《员工手册》第 12 页");
+        assertThat(text).contains("回答里提到参考来源的展示方式。");
+        assertThat(text).contains("参考来源：");
+        assertThat(text).contains("1. 《员工手册》第 12 页");
     }
 
     @Test

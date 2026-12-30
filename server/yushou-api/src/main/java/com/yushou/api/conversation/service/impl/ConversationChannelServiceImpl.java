@@ -12,6 +12,9 @@ import com.yushou.api.conversation.service.ConversationMessageService;
 import com.yushou.api.conversation.service.ConversationService;
 import com.yushou.api.framework.auth.UserPrincipal;
 import com.yushou.api.knowledge.support.KbIds;
+import com.yushou.api.modules.feishu.port.FeishuImPort;
+import com.yushou.api.modules.feishu.port.FeishuImPort.SendTextCommand;
+import com.yushou.api.supervisor.SupervisorScenes;
 import com.yushou.api.util.SnowflakeIdGenerator;
 import com.yushou.common.api.ErrorCode;
 import com.yushou.common.exception.BizException;
@@ -41,23 +44,28 @@ public class ConversationChannelServiceImpl implements ConversationChannelServic
     /** 飞书 IM 通道编码（与 conversation_channel_binding.channel 一致） */
     public static final String CHANNEL_FEISHU_IM = "FEISHU_IM";
     private static final int MAX_TEXT_CHARS = 4000;
+    /** A1 总调度拿不准且未给出澄清文案时的兜底提示 */
+    private static final String CLARIFY_FALLBACK_TEXT = "我没太确定你想办哪类事，能把话说得更具体一点吗？";
 
     private final ConversationService conversationService;
     private final ConversationMessageService messageService;
     private final ConversationMapper conversationMapper;
     private final ConversationChannelBindingMapper bindingMapper;
     private final ConversationInboundDedupeMapper dedupeMapper;
+    private final FeishuImPort feishuImPort;
 
     public ConversationChannelServiceImpl(ConversationService conversationService,
                                           ConversationMessageService messageService,
                                           ConversationMapper conversationMapper,
                                           ConversationChannelBindingMapper bindingMapper,
-                                          ConversationInboundDedupeMapper dedupeMapper) {
+                                          ConversationInboundDedupeMapper dedupeMapper,
+                                          FeishuImPort feishuImPort) {
         this.conversationService = conversationService;
         this.messageService = messageService;
         this.conversationMapper = conversationMapper;
         this.bindingMapper = bindingMapper;
         this.dedupeMapper = dedupeMapper;
+        this.feishuImPort = feishuImPort;
     }
 
     @Override
@@ -141,9 +149,46 @@ public class ConversationChannelServiceImpl implements ConversationChannelServic
         // 4) 9.5 发送消息（同一事务；异步回答在事务提交后由 afterCommit 投递）
         SendMessageResponse sent = messageService.sendAs(user, String.valueOf(conversationId),
                 new SendMessageRequest(text, List.of(), List.of(), null));
+        if (sent != null && sent.needClarify()) {
+            // A1 总调度拿不准：后端不写消息、不建任务；飞书仅支持文本，直接回澄清提示与候选场景
+            sendClarifyReply(chatId, messageId, sent);
+            if (createdConversationId != null) {
+                // 本次新建的空会话不保留；绑定保持指向它，下条消息按懒修复新建会话
+                conversationMapper.softDelete(createdConversationId, tenantId);
+            }
+            return new ChannelInboundResult("", false);
+        }
         log.info("channel inbound accepted: channel={}, tenantId={}, userId={}, conversationId={}, messageId={}, assistantMessageId={}",
                 CHANNEL_FEISHU_IM, tenantId, userId, conversationId, messageId, sent.assistantMessageId());
         return new ChannelInboundResult(String.valueOf(conversationId), false);
+    }
+
+    /**
+     * A1 低置信度澄清回复：提示文案 + 候选场景中文名（飞书当前仅处理文本）；
+     * 幂等键按外部消息 ID 生成，发送失败只记 WARN（不阻塞主流程，重推已由去重表拦下）。
+     */
+    private void sendClarifyReply(String chatId, String messageId, SendMessageResponse sent) {
+        String question = trimToEmpty(sent.clarifyQuestion());
+        if (question.isEmpty()) {
+            question = CLARIFY_FALLBACK_TEXT;
+        }
+        StringBuilder sb = new StringBuilder(question);
+        List<String> candidates = sent.candidates() == null ? List.of() : sent.candidates();
+        if (!candidates.isEmpty()) {
+            sb.append("\n可选场景：");
+            for (int i = 0; i < candidates.size(); i++) {
+                if (i > 0) {
+                    sb.append("、");
+                }
+                sb.append(SupervisorScenes.displayName(candidates.get(i)));
+            }
+            sb.append("。请把需求描述得更具体一些，例如带上具体对象或事项，我会按对应场景处理。");
+        }
+        try {
+            feishuImPort.sendText(new SendTextCommand("chat_id", chatId, sb.toString(), "clarify-" + messageId));
+        } catch (RuntimeException e) {
+            log.warn("feishu clarify reply failed: messageId={}, error={}", messageId, e.getClass().getSimpleName());
+        }
     }
 
     @Override

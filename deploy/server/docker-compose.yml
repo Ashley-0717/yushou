@@ -44,6 +44,8 @@ services:
       QWEN_API_KEY: ${QWEN_API_KEY}
       QWEN_BASE_URL: ${QWEN_BASE_URL:-https://dashscope.aliyuncs.com/compatible-mode/v1}
       QWEN_MODEL: ${QWEN_MODEL:-qwen-plus}
+      # 采样温度（A3 生成段评测取 0.2，降低发挥；.env 未设时默认 0.2）
+      QWEN_TEMPERATURE: ${QWEN_TEMPERATURE:-0.2}
       # 向量模型（09_数据库设计文档：text-embedding-v4 / 1024 维）
       EMBEDDING_MODEL: ${EMBEDDING_MODEL:-text-embedding-v4}
       EMBEDDING_DIM: ${EMBEDDING_DIM:-1024}
@@ -75,10 +77,12 @@ services:
 
   # ===== F1 监控告警（可选组件，仅内网可达）=====
   # - Prometheus 通过 compose 内网抓取 api:8080/actuator/prometheus（api 端口未映射到宿主机）
-  # - 9090 / 3000 只绑定 127.0.0.1，不暴露公网；通过 SSH 隧道访问：
-  #   ssh -L 9090:127.0.0.1:9090 -L 3000:127.0.0.1:3000 root@<A机>
+  # - 告警链路：Prometheus 规则 → alertmanager(分组/抑制) → alert-relay(转飞书卡片) → 飞书应用机器人发群（Open API）
+  # - 9090 / 3000 / 9093 只绑定 127.0.0.1，不暴露公网；alert-relay 不映射端口，仅 compose 内网
+  #   通过 SSH 隧道访问：
+  #   ssh -L 9090:127.0.0.1:9090 -L 3000:127.0.0.1:3000 -L 9093:127.0.0.1:9093 root@<A机>
   # - 首次部署需把仓库 deploy/monitoring/ 复制到 /opt/yushou/monitoring/（见 docs/监控告警运行手册.md）
-  # - 如暂不需要监控，可单独启动：docker compose up -d prometheus grafana
+  # - 如暂不需要监控，可单独启动：docker compose up -d prometheus grafana alertmanager alert-relay
   prometheus:
     image: prom/prometheus:v2.54.1
     container_name: yushou-prometheus
@@ -122,6 +126,52 @@ services:
         limits:
           memory: 256M
 
+  # 告警路由：分组/重复/恢复通知 + 抑制（见 deploy/monitoring/alertmanager/alertmanager.yml）
+  alertmanager:
+    image: prom/alertmanager:v0.27.0
+    container_name: yushou-alertmanager
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/alertmanager/alertmanager.yml
+      - --storage.path=/alertmanager
+      - --web.listen-address=:9093
+      # 单实例部署，关闭 gossip 集群监听
+      - --cluster.listen-address=
+    volumes:
+      - ./monitoring/alertmanager/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+      - alertmanager-data:/alertmanager
+    ports:
+      - "127.0.0.1:9093:9093"
+    deploy:
+      resources:
+        limits:
+          memory: 128M
+
+  # 飞书转发器：接收 Alertmanager Webhook，经自建应用机器人 Open API 发卡片到告警群
+  # （不是群自定义机器人：复用 FEISHU_APP_ID/SECRET 换 tenant_access_token；FEISHU_ALERT_CHAT_ID 未配置时只打日志）
+  alert-relay:
+    image: python:3.12-alpine
+    container_name: yushou-alert-relay
+    restart: unless-stopped
+    environment:
+      FEISHU_APP_ID: ${FEISHU_APP_ID}
+      FEISHU_APP_SECRET: ${FEISHU_APP_SECRET}
+      FEISHU_ALERT_CHAT_ID: ${FEISHU_ALERT_CHAT_ID:-}
+      FEISHU_ALERT_KEYWORD: ${FEISHU_ALERT_KEYWORD:-御助手告警}
+      FEISHU_OPEN_API_BASE: ${FEISHU_OPEN_API_BASE:-https://open.feishu.cn}
+      PYTHONIOENCODING: utf-8
+      PYTHONUNBUFFERED: "1"
+    volumes:
+      - ./monitoring/alert-relay/relay.py:/app/relay.py:ro
+    command: ["python", "-u", "/app/relay.py"]
+    expose:
+      - "9099"
+    deploy:
+      resources:
+        limits:
+          memory: 64M
+
 volumes:
   prometheus-data:
   grafana-data:
+  alertmanager-data:

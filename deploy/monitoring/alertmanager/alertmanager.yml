@@ -1,0 +1,35 @@
+# F1 告警通知路由：Prometheus 告警规则 → Alertmanager → alert-relay（飞书应用机器人群卡片）
+# relay 收到 Webhook 后经 Open API（FEISHU_APP_ID/SECRET 换 token）发到 FEISHU_ALERT_CHAT_ID 所在群；
+# 该变量未配置时 relay 只打日志、不报错。
+# 注意：本文件由 /opt/yushou/docker-compose.yml 挂载到容器，修改后执行
+#   docker compose restart alertmanager   （或在容器内 amtool check-config 校验）
+global:
+  resolve_timeout: 5m
+
+route:
+  receiver: feishu-relay
+  # 同一规则名合并成一条消息，避免一次故障刷屏
+  group_by: ['alertname']
+  group_wait: 30s
+  group_interval: 5m
+  repeat_interval: 4h
+  routes:
+    # critical（如 API 不可达）：立即发送、每小时提醒一次
+    - matchers: ['severity="critical"']
+      receiver: feishu-relay
+      group_wait: 0s
+      repeat_interval: 1h
+
+inhibit_rules:
+  # API 整体不可达时，抑制由它派生的 5xx / 延迟 / JVM / LLM 告警，避免一次故障多路刷屏
+  - source_matchers: ['alertname="YushouApiDown"']
+    target_matchers:
+      - 'alertname=~"YushouApiHigh5xxRate|YushouApiP95LatencyHigh|YushouJvmHeapHigh|YushouLlmFailureRateHigh"'
+    equal: []
+
+receivers:
+  - name: feishu-relay
+    webhook_configs:
+      - url: 'http://alert-relay:9099/webhook'
+        # 告警恢复时也推送一条"已恢复"卡片
+        send_resolved: true

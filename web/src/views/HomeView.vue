@@ -128,6 +128,7 @@ const SCENE_LABEL_KEYS: Record<string, string> = {
   SCHEDULE_MANAGEMENT: 'tasks.sceneSchedule',
   KNOWLEDGE_QA: 'tasks.sceneKb',
   TASK_COLLABORATION: 'tasks.sceneCollab',
+  GENERAL: 'tasks.sceneGeneral',
 }
 
 const TASK_STATUS_LABEL_KEYS: Record<string, string> = {
@@ -431,6 +432,12 @@ async function retryMessage(m: ChatMessage) {
   if (outcome === 'busy') toast(t('home.sending'))
 }
 
+/** A1 澄清：用户点选候选场景后，带该场景重发原问题 */
+async function chooseClarifyScene(m: ChatMessage, scene: string) {
+  const outcome = await chat.chooseClarify(m, scene)
+  if (outcome === 'busy') toast(t('home.sending'))
+}
+
 function likeMessage(m: ChatMessage) {
   void chat.feedback(m, 'LIKE')
 }
@@ -530,6 +537,19 @@ onBeforeUnmount(() => {
           <div class="msg-avatar">{{ m.role === 'user' ? avatarChar : '御' }}</div>
           <div class="msg-body">
             <div class="msg-bubble" style="white-space: pre-wrap">{{ m.content || (m.status === 'GENERATING' ? t('home.thinking') : '—') }}</div>
+
+            <div v-if="m.role === 'assistant' && m.clarify?.candidates?.length" class="home-clarify-actions">
+              <button
+                v-for="scene in m.clarify.candidates"
+                :key="scene"
+                type="button"
+                class="btn btn-ghost btn-sm home-clarify-btn"
+                :disabled="streaming"
+                @click="chooseClarifyScene(m, scene)"
+              >
+                {{ sceneLabel(scene) }}
+              </button>
+            </div>
 
             <div v-if="m.role === 'assistant' && m.citations.length" class="home-citations">
               <div class="home-citations-title">{{ t('home.sources') }}</div>
@@ -883,6 +903,20 @@ onBeforeUnmount(() => {
   background: var(--primary, #2563eb);
   border-color: var(--primary, #2563eb);
   color: #fff;
+}
+.home-clarify-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+.home-clarify-btn {
+  border: 1px solid var(--primary, #2563eb);
+  color: var(--primary, #2563eb);
+  background: var(--card, #fff);
+}
+.home-clarify-btn:hover:not(:disabled) {
+  background: var(--primary-light, #eff6ff);
 }
 .home-msg-error {
   margin-top: 4px;

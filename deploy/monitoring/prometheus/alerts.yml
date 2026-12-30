@@ -1,4 +1,4 @@
-# F1 告警规则：在 Prometheus → Alerts 页面可见；需要飞书群推送时按 docs/监控告警运行手册.md 接入 Alertmanager / Grafana Contact Point
+# F1 告警规则：在 Prometheus → Alerts / Alertmanager 页面可见；命中后经 alert-relay 推送飞书群（见 docs/监控告警运行手册.md §5）
 groups:
   - name: yushou-api-availability
     rules:

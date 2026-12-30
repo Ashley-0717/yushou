@@ -83,8 +83,8 @@ public class FeishuConversationReplyListener {
         String content = event.content() == null ? "" : event.content().trim();
         String text;
         if ("COMPLETED".equals(event.status())) {
-            // A3 大模型回答正文已自带「参考来源」块，避免飞书回复重复拼接
-            text = content.contains("参考来源") ? content : appendCitations(content, event.citations());
+            // A3 起回答正文不再自带「参考来源」文本块（来源由 citations 承载），渠道侧统一按 citations 追加
+            text = appendCitations(content, event.citations());
         } else {
             String tip = StringUtils.hasText(event.userTip()) ? event.userTip().trim() : DEFAULT_FAILED_TIP;
             text = StringUtils.hasText(content) ? content + "\n\n" + tip : tip;
