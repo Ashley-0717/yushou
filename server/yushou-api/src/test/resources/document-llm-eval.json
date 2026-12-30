@@ -1,0 +1,55 @@
+{
+  "documents": {
+    "travel": {
+      "name": "差旅管理办法",
+      "outline": "- 第一章 总则\n- 第二章 住宿标准\n- 第三章 交通标准\n- 第四章 伙食补助\n- 第五章 报销时限\n- 本制度适用于公司全体正式员工及试用期员工的国内出差活动。\n- 一线城市住宿标准为每人每晚不超过 600 元，其他城市每人每晚不超过 450 元。",
+      "blocks": [
+        {"pageNo": 1, "sectionPath": "第一章 总则", "text": "本制度适用于公司全体正式员工及试用期员工的国内出差活动。"},
+        {"pageNo": 1, "sectionPath": "第二章 住宿标准", "text": "一线城市住宿标准为每人每晚不超过 600 元，其他城市每人每晚不超过 450 元。"},
+        {"pageNo": 2, "sectionPath": "第三章 交通标准", "text": "员工出差可乘坐高铁二等座或飞机经济舱，需提前 3 个工作日报批。"},
+        {"pageNo": 2, "sectionPath": "第四章 伙食补助", "text": "出差期间伙食补助为每人每天 100 元，按实际出差天数计发。"},
+        {"pageNo": 3, "sectionPath": "第五章 报销时限", "text": "出差结束后应在 15 个工作日内提交报销申请，逾期需部门负责人审批。"}
+      ]
+    },
+    "travel_v2": {
+      "name": "差旅管理办法（2026修订版）",
+      "outline": "- 第一章 总则\n- 第二章 住宿标准\n- 第三章 交通标准\n- 第五章 报销时限\n- 本制度适用于公司全体正式员工。\n- 一线城市住宿标准为每人每晚不超过 700 元，其他城市每人每晚不超过 500 元。",
+      "blocks": [
+        {"pageNo": 1, "sectionPath": "第一章 总则", "text": "本制度适用于公司全体正式员工。"},
+        {"pageNo": 1, "sectionPath": "第二章 住宿标准", "text": "一线城市住宿标准为每人每晚不超过 700 元，其他城市每人每晚不超过 500 元。"},
+        {"pageNo": 2, "sectionPath": "第三章 交通标准", "text": "员工出差可乘坐高铁二等座或飞机经济舱，需提前 3 个工作日报批。"},
+        {"pageNo": 3, "sectionPath": "第五章 报销时限", "text": "出差结束后应在 30 个工作日内提交报销申请。"}
+      ]
+    },
+    "procurement": {
+      "name": "采购管理办法",
+      "outline": "- 第一章 采购申请\n- 第二章 审批权限\n- 第三章 供应商管理",
+      "blocks": [
+        {"pageNo": 1, "sectionPath": "第一章 采购申请", "text": "采购申请需说明采购用途、预算金额与预计交付时间。"},
+        {"pageNo": 1, "sectionPath": "第二章 审批权限", "text": "单笔采购金额 50 万元以上的须经总经理审批，50 万元以下由部门负责人审批。"},
+        {"pageNo": 2, "sectionPath": "第三章 供应商管理", "text": "采购金额 10 万元以上的须取得至少 3 家供应商报价并留存比价记录。"}
+      ]
+    },
+    "contract": {
+      "name": "合同管理办法",
+      "outline": "- 第一章 合同起草\n- 第二章 合同评审\n- 第三章 合同签署",
+      "blocks": [
+        {"pageNo": 1, "sectionPath": "第一章 合同起草", "text": "合同起草应使用公司法务部门发布的标准合同模板。"},
+        {"pageNo": 1, "sectionPath": "第二章 合同评审", "text": "所有对外合同签署前须经法务部门评审，金额超过 100 万元的合同还须经财务负责人复核。"},
+        {"pageNo": 2, "sectionPath": "第三章 合同签署", "text": "合同签署须由法定代表人或其授权代表签字并加盖公司公章。"}
+      ]
+    }
+  },
+  "cases": [
+    {"id": "S1", "type": "SUMMARY", "document": "travel", "focus": "住宿标准", "expectedAll": ["600", "450"]},
+    {"id": "S2", "type": "SUMMARY", "document": "travel", "focus": "交通标准与报销时限", "expectedAll": ["15", "二等座"]},
+    {"id": "S3", "type": "SUMMARY", "document": "procurement", "focus": "审批权限与供应商管理", "expectedAll": ["总经理", "3"]},
+    {"id": "S4", "type": "SUMMARY", "document": "contract", "focus": "合同评审要求", "expectedAll": ["法务", "100"]},
+    {"id": "D1", "type": "DRAFT", "documents": ["travel"], "instruction": "根据差旅管理办法起草一份员工出差申请说明", "lengthHint": "MEDIUM", "expectedAll": ["住宿"]},
+    {"id": "D2", "type": "DRAFT", "documents": ["travel"], "instruction": "起草一份差旅报销注意事项通知，重点说明报销时限", "lengthHint": "SHORT", "expectedAll": ["15"]},
+    {"id": "D3", "type": "DRAFT", "documents": ["contract"], "instruction": "根据合同管理办法起草一份合同评审说明", "lengthHint": "MEDIUM", "expectedAll": ["法务"]},
+    {"id": "C1", "type": "DIFFERENCE", "documents": ["travel", "travel_v2"], "dimension": "住宿标准", "expectedAny": ["700", "500", "600", "100"]},
+    {"id": "C2", "type": "DIFFERENCE", "documents": ["travel", "travel_v2"], "dimension": "报销时限", "expectedAny": ["30", "15"]},
+    {"id": "C3", "type": "DIMENSIONS", "documents": ["travel", "travel_v2"], "expectedAny": ["住宿", "交通", "报销", "伙食", "补助"]}
+  ]
+}
