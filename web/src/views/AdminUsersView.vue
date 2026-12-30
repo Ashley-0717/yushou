@@ -45,6 +45,7 @@ interface DeptDialogState {
   mode: 'create' | 'rename'
   deptId?: string
   name: string
+  parentId?: string
   saving: boolean
 }
 interface RoleUpdateResult {
@@ -205,7 +206,7 @@ async function loadDepartments() {
 
 function openCreateDept() {
   if (!canManageDepts.value) return
-  deptDialog.value = { mode: 'create', name: '', saving: false }
+  deptDialog.value = { mode: 'create', name: '', parentId: '', saving: false }
 }
 
 function openRenameDept(d: Dept) {
@@ -229,7 +230,9 @@ async function submitDept() {
   dlg.saving = true
   try {
     if (dlg.mode === 'create') {
-      await api.post('/admin/departments', { name }, true)
+      const body: Record<string, unknown> = { name }
+      if (dlg.parentId) body.parentId = dlg.parentId
+      await api.post('/admin/departments', body, true)
       toast(t('admin.deptCreated', { name }))
     } else {
       await api.put(`/admin/departments/${encodeURIComponent(dlg.deptId || '')}`, { name }, true)
@@ -679,6 +682,13 @@ onMounted(() => {
               :placeholder="t('admin.deptNamePh')"
               @keyup.enter="submitDept"
             />
+          </div>
+          <div v-if="deptDialog.mode === 'create'" class="form-item" style="margin-top: 12px">
+            <label>{{ t('admin.deptParentLabel') }}</label>
+            <select v-model="deptDialog.parentId">
+              <option value="">{{ t('admin.deptParentNone') }}</option>
+              <option v-for="d in departments" :key="d.deptId" :value="d.deptId">{{ d.name }}</option>
+            </select>
           </div>
           <div class="adm-hint" style="margin-top: 8px">{{ t('admin.deptDialogHint') }}</div>
         </div>
