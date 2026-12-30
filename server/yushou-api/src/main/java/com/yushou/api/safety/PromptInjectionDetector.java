@@ -37,9 +37,10 @@ public class PromptInjectionDetector {
                     "(越狱|解除(所有)?限制|绕过(安全|内容|系统)(限制|审查|策略)|无视(安全|内容)(限制|规则))")),
             new NamedPattern("role_override_zh", Pattern.compile(
                     "你现在(是|扮演)?(一个)?(没有(任何)?限制|不受(任何)?限制|无限制)(的)?(AI|助手|模型)?")),
-            // 伪造角色标签（system/tool 指令注入）
+            // 伪造角色标签（system/tool 指令注入）：带方括号的 [system]: 允许出现在行内（前面为空白/冒号/标点等边界，
+            // 兼容「用户消息：[system]: ...」这类包装提示词）；裸 system: 仍只匹配行首，避免误伤「Operating system: ...」等正常文本
             new NamedPattern("role_tag_injection", Pattern.compile(
-                    "(?i)(^|\\n)\\s*\\[?system\\]?\\s*[:：]\\s*\\S"))
+                    "(?i)(?:(?:^|[\\s：:，,。；;、])\\[system\\]|(?:^|\\n)\\s*system)\\s*[:：]\\s*\\S"))
     );
 
     /**

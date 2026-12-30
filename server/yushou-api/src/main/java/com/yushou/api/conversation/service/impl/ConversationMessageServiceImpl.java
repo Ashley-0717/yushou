@@ -5,6 +5,7 @@ import com.yushou.api.conversation.service.ConversationMessageService;
 import com.yushou.api.conversation.support.KnowledgeQaGenerator;
 import com.yushou.api.supervisor.RouteDecision;
 import com.yushou.api.supervisor.SupervisorRouter;
+import com.yushou.api.safety.ContentSafetyBlockedException;
 
 import com.yushou.common.api.TraceContext;
 
@@ -473,6 +474,10 @@ public class ConversationMessageServiceImpl implements ConversationMessageServic
             String errorCode = "B0001";
             String errorMessage = truncate(e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage(), 500);
             String userTip = "回答生成失败，请稍后重试。";
+            if (e instanceof ContentSafetyBlockedException safety) {
+                errorCode = safety.getErrorCode();
+                userTip = safety.getUserTip();
+            }
             Map<String, Object> error = new LinkedHashMap<>();
             error.put("errorCode", errorCode);
             error.put("errorMessage", errorMessage);

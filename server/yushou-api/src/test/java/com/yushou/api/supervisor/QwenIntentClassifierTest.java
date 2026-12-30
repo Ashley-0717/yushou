@@ -3,6 +3,7 @@ package com.yushou.api.supervisor;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.yushou.api.llm.model.QwenChatResult;
 import com.yushou.api.llm.service.QwenService;
+import com.yushou.api.safety.ContentSafetyBlockedException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -11,6 +12,7 @@ import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
@@ -68,6 +70,18 @@ class QwenIntentClassifierTest {
     void modelExceptionReturnsNull() {
         when(qwen.chat(anyList())).thenThrow(new RuntimeException("timeout"));
         assertThat(classifier.classify("查一下制度", false)).isNull();
+    }
+
+    @Test
+    void contentSafetyBlockPropagatesInsteadOfDegrading() {
+        when(qwen.chat(anyList())).thenThrow(
+                new ContentSafetyBlockedException("input blocked by content safety policy"));
+
+        assertThatThrownBy(() -> classifier.classify("能帮我代开发票吗？", false))
+                .isInstanceOfSatisfying(ContentSafetyBlockedException.class, e -> {
+                    assertThat(e.getErrorCode()).isEqualTo("A0402");
+                    assertThat(e.getUserTip()).isEqualTo("内容包含不合规信息，请修改后重试。");
+                });
     }
 
     @Test

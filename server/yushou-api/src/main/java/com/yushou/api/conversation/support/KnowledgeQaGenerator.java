@@ -4,6 +4,7 @@ import com.yushou.api.config.QwenProperties;
 import com.yushou.api.knowledge.dto.SearchChunk;
 import com.yushou.api.llm.model.QwenChatResult;
 import com.yushou.api.llm.service.QwenService;
+import com.yushou.api.safety.ContentSafetyBlockedException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -82,6 +83,9 @@ public class KnowledgeQaGenerator {
                     String validated = stripInvalidMarkers(trimmed, citations.size());
                     return new QaResult(validated, citations, modelName, "QWEN");
                 }
+            } catch (ContentSafetyBlockedException e) {
+                // B5 内容安全拦截不降级为抽取式回答，交由对话入口透出 A0402
+                throw e;
             } catch (Exception e) {
                 // 只记异常类名与 message，不含密钥与提示词
                 log.warn("knowledge qa model call failed, fallback to extractive: {}: {}",
