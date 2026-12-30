@@ -1,6 +1,7 @@
 package com.yushou.api.document.service.impl;
 
 import com.yushou.api.document.service.DocAccessService;
+import com.yushou.api.document.support.DocumentLlmGenerator;
 import com.yushou.api.document.support.SensitivityMasker;
 import com.yushou.api.document.support.DocAuditSupport;
 import com.yushou.api.document.service.DocumentTaskService;
@@ -61,7 +62,9 @@ import java.util.regex.Pattern;
  * 第八章文档 AI 任务：8.6 生成摘要、8.7 多文档比对、8.8 生成文档初稿。
  * 接口只创建 task（HTTP 202 {taskId, status=CREATED}），实际生成在后台线程池执行并把结果写入
  * task.output_refs（摘要/比对/草稿文档/导出单），任务事件写入 task_event，供任务中心与 SSE 使用。
- * 当前为本地抽取式实现（不调用外部大模型），输入不足时明确提示而不会编造内容。
+ * 生成优先调用大模型（{@link DocumentLlmGenerator}，outputRefs 标注 answerMode=QWEN 与 modelName）；
+ * 无密钥、模型调用失败或结果不可用时回落本地抽取式实现（answerMode=LOCAL，modelName=local-extractive-1.0），
+ * 输入不足时明确提示而不会编造内容。
  */
 @Service
 public class DocumentTaskServiceImpl implements DocumentTaskService {
@@ -71,6 +74,10 @@ public class DocumentTaskServiceImpl implements DocumentTaskService {
     private static final int MAX_REFERENCE_DOCS = 5;
     private static final int MAX_DIMENSIONS = 20;
     private static final int SUMMARY_MAX_CHARS = 900;
+    /** LLM 摘要送入模型的资料规模（比本地抽取更宽，便于模型归纳） */
+    private static final int LLM_SUMMARY_MAX_BLOCKS = 8;
+    private static final int LLM_SUMMARY_MAX_CHARS = 5000;
+    private static final int LLM_OUTLINE_MAX_CHARS = 800;
     private static final long PARSE_WAIT_TIMEOUT_MS = 20_000L;
     /** 摘要生成位超过该时长未完成视为失效，允许重新发起 */
     private static final long SUMMARY_GENERATING_STALE_MINUTES = 10;
@@ -89,6 +96,7 @@ public class DocumentTaskServiceImpl implements DocumentTaskService {
     private final ExportTaskMapper exportMapper;
     private final DocAuditSupport audit;
     private final DraftFileRenderer renderer;
+    private final DocumentLlmGenerator llmGenerator;
     private final ObjectMapper objectMapper;
     private final ThreadPoolTaskExecutor taskExecutor;
 
@@ -103,6 +111,7 @@ public class DocumentTaskServiceImpl implements DocumentTaskService {
                                ExportTaskMapper exportMapper,
                                DocAuditSupport audit,
                                DraftFileRenderer renderer,
+                               DocumentLlmGenerator llmGenerator,
                                ObjectMapper objectMapper,
                                @Qualifier(AsyncConfig.TASK_EXECUTOR) ThreadPoolTaskExecutor taskExecutor) {
         this.docAccess = docAccess;
@@ -116,6 +125,7 @@ public class DocumentTaskServiceImpl implements DocumentTaskService {
         this.exportMapper = exportMapper;
         this.audit = audit;
         this.renderer = renderer;
+        this.llmGenerator = llmGenerator;
         this.objectMapper = objectMapper;
         this.taskExecutor = taskExecutor;
     }
@@ -210,6 +220,8 @@ public class DocumentTaskServiceImpl implements DocumentTaskService {
             refs.put("summary", maskSensitive ? SensitivityMasker.mask(result.summary) : result.summary);
             refs.put("citations", maskSensitive
                     ? SensitivityMasker.maskCitations(result.citations()) : result.citations());
+            refs.put("answerMode", result.answerMode());
+            refs.put("modelName", result.modelName());
             if (StringUtils.hasText(templateId)) {
                 refs.put("templateId", templateId);
             }
@@ -265,7 +277,28 @@ public class DocumentTaskServiceImpl implements DocumentTaskService {
         if (textBlocks.isEmpty()) {
             String summary = "《" + nullToEmpty(doc.getName())
                     + "》未提取到可读文本（可能为扫描件或纯图片），无法生成内容摘要，请人工核对原文。";
-            return new SummaryResult(summary, List.of());
+            return new SummaryResult(summary, List.of(), "LOCAL", DocumentLlmGenerator.LOCAL_MODEL);
+        }
+        int pageCount = doc.getPageCount() == null ? 0 : doc.getPageCount();
+        // B2：优先由大模型生成摘要（按关注点挑选较多资料块送入模型）；无密钥/失败回落本地抽取式
+        if (llmGenerator != null && llmGenerator.available()) {
+            List<BlockRef> llmSelected = selectSummaryBlocks(textBlocks, focus,
+                    LLM_SUMMARY_MAX_BLOCKS, LLM_SUMMARY_MAX_CHARS);
+            if (!llmSelected.isEmpty()) {
+                List<DocumentLlmGenerator.Source> sources = new ArrayList<>();
+                int sourceIndex = 0;
+                for (BlockRef ref : llmSelected) {
+                    sourceIndex++;
+                    sources.add(new DocumentLlmGenerator.Source(sourceIndex, nullToEmpty(doc.getName()),
+                            ref.block().pageNo(), nullToEmpty(ref.block().sectionPath()), ref.text()));
+                }
+                DocumentLlmGenerator.LlmText generated = llmGenerator.summarize(nullToEmpty(doc.getName()),
+                        pageCount, Boolean.TRUE.equals(doc.getOcrUsed()), focus, sources);
+                if (generated != null && StringUtils.hasText(generated.text())) {
+                    return new SummaryResult(generated.text(), summaryCitations(doc, llmSelected), "QWEN",
+                            generated.modelName());
+                }
+            }
         }
         Set<String> focusTokens = tokens(focus);
         List<BlockRef> selected = new ArrayList<>();
@@ -316,7 +349,6 @@ public class DocumentTaskServiceImpl implements DocumentTaskService {
         StringBuilder sb = new StringBuilder();
         sb.append("《").append(nullToEmpty(doc.getName())).append("》文档摘要\n");
         sb.append("一、文档概况\n");
-        int pageCount = doc.getPageCount() == null ? 0 : doc.getPageCount();
         sb.append("文档共 ").append(pageCount > 0 ? pageCount : 1).append(" 页，包含 ")
                 .append(blocks.size()).append(" 个结构块");
         if (Boolean.TRUE.equals(doc.getOcrUsed())) {
@@ -336,17 +368,85 @@ public class DocumentTaskServiceImpl implements DocumentTaskService {
             citationIndex++;
             String snippet = truncate(normalizeSpace(ref.text()), 220);
             sb.append(citationIndex).append(". ").append(snippet).append(" [").append(citationIndex).append("]\n");
-            Map<String, Object> citation = new LinkedHashMap<>();
-            citation.put("index", citationIndex);
-            citation.put("documentId", String.valueOf(doc.getId()));
-            citation.put("documentName", nullToEmpty(doc.getName()));
-            citation.put("pageNo", ref.block().pageNo());
-            citation.put("sectionPath", nullToEmpty(ref.block().sectionPath()));
-            citation.put("quote", truncate(snippet, 180));
-            citations.add(citation);
+            citations.add(summaryCitation(doc, citationIndex, ref));
         }
         sb.append("三、说明\n以上内容均摘自文档原文，引用位置见标注；完整条款请核对原文对应页码。");
-        return new SummaryResult(sb.toString(), citations);
+        return new SummaryResult(sb.toString(), citations, "LOCAL", DocumentLlmGenerator.LOCAL_MODEL);
+    }
+
+    /** 按关注点挑选送入模型的资料块（与本地摘要同类打分，块数与字数上限更宽），按原文顺序返回。 */
+    private List<BlockRef> selectSummaryBlocks(List<BlockRef> textBlocks, String focus,
+                                               int maxBlocks, int maxChars) {
+        Set<String> focusTokens = tokens(focus);
+        List<BlockRef> selected = new ArrayList<>();
+        if (focusTokens.isEmpty()) {
+            int total = 0;
+            for (BlockRef ref : textBlocks) {
+                if (selected.size() >= maxBlocks || total >= maxChars) {
+                    break;
+                }
+                if (ref.text().length() < 8 && !"HEADING".equals(ref.block().blockType())) {
+                    continue;
+                }
+                selected.add(ref);
+                total += ref.text().length();
+            }
+            return selected;
+        }
+        List<ScoredBlock> scored = new ArrayList<>();
+        for (BlockRef ref : textBlocks) {
+            int score = overlap(focusTokens, tokens(ref.text()));
+            if (score > 0) {
+                scored.add(new ScoredBlock(ref, score));
+            }
+        }
+        scored.sort(Comparator.comparingInt(ScoredBlock::score).reversed()
+                .thenComparingInt(s -> s.ref().index()));
+        int total = 0;
+        for (ScoredBlock sb : scored) {
+            if (selected.size() >= maxBlocks || total >= maxChars) {
+                break;
+            }
+            selected.add(sb.ref());
+            total += sb.ref().text().length();
+        }
+        if (selected.isEmpty()) {
+            for (BlockRef ref : textBlocks) {
+                if (selected.size() >= Math.min(maxBlocks, 6) || total >= maxChars) {
+                    break;
+                }
+                if (ref.text().length() < 8 && !"HEADING".equals(ref.block().blockType())) {
+                    continue;
+                }
+                selected.add(ref);
+                total += ref.text().length();
+            }
+        }
+        selected.sort(Comparator.comparingInt(BlockRef::index));
+        return selected;
+    }
+
+    /** 摘要引用列表（与本地抽取式共用同一结构，序号与送入模型的资料序号一一对应）。 */
+    private List<Map<String, Object>> summaryCitations(Document doc, List<BlockRef> selected) {
+        List<Map<String, Object>> citations = new ArrayList<>();
+        int index = 0;
+        for (BlockRef ref : selected) {
+            index++;
+            citations.add(summaryCitation(doc, index, ref));
+        }
+        return citations;
+    }
+
+    private static Map<String, Object> summaryCitation(Document doc, int index, BlockRef ref) {
+        String snippet = truncate(normalizeSpace(ref.text()), 220);
+        Map<String, Object> citation = new LinkedHashMap<>();
+        citation.put("index", index);
+        citation.put("documentId", String.valueOf(doc.getId()));
+        citation.put("documentName", nullToEmpty(doc.getName()));
+        citation.put("pageNo", ref.block().pageNo());
+        citation.put("sectionPath", nullToEmpty(ref.block().sectionPath()));
+        citation.put("quote", truncate(snippet, 180));
+        return citation;
     }
 
     // ================================================================== 8.7 多文档比对
@@ -429,11 +529,28 @@ public class DocumentTaskServiceImpl implements DocumentTaskService {
                 }
                 docs.add(doc);
             }
-            List<String> dims = dimensions.isEmpty() ? autoDimensions(docs, maskByDocId) : dimensions;
+            String answerMode = "LOCAL";
+            String modelName = DocumentLlmGenerator.LOCAL_MODEL;
+            List<String> dims;
+            if (!dimensions.isEmpty()) {
+                dims = dimensions;
+            } else {
+                // B2：未指定维度时优先由模型提炼要点维度，不可用/失败回落标题维度
+                DocumentLlmGenerator.LlmDimensions suggested = llmGenerator == null ? null
+                        : llmGenerator.suggestDimensions(buildDocOutlines(docs, maskByDocId));
+                if (suggested != null && !suggested.dimensions().isEmpty()) {
+                    dims = suggested.dimensions();
+                    answerMode = "QWEN";
+                    modelName = suggested.modelName();
+                } else {
+                    dims = autoDimensions(docs, maskByDocId);
+                }
+            }
             List<Map<String, Object>> items = new ArrayList<>();
             for (String dim : dims) {
                 Set<String> dimTokens = tokens(dim);
                 List<Map<String, Object>> findings = new ArrayList<>();
+                List<DocumentLlmGenerator.Finding> findingInputs = new ArrayList<>();
                 int matched = 0;
                 for (Document doc : docs) {
                     boolean mask = Boolean.TRUE.equals(maskByDocId.get(doc.getId()));
@@ -450,11 +567,25 @@ public class DocumentTaskServiceImpl implements DocumentTaskService {
                         matched++;
                     }
                     findings.add(finding);
+                    findingInputs.add(new DocumentLlmGenerator.Finding(nullToEmpty(doc.getName()),
+                            match.quote(), match.matched()));
+                }
+                String difference = null;
+                if (llmGenerator != null && llmGenerator.available()) {
+                    DocumentLlmGenerator.LlmText generated = llmGenerator.differenceSummary(dim, findingInputs);
+                    if (generated != null && StringUtils.hasText(generated.text())) {
+                        difference = generated.text();
+                        answerMode = "QWEN";
+                        modelName = generated.modelName();
+                    }
+                }
+                if (difference == null) {
+                    difference = differenceSummary(matched, docs.size());
                 }
                 Map<String, Object> item = new LinkedHashMap<>();
                 item.put("dimension", dim);
                 item.put("findings", findings);
-                item.put("differenceSummary", differenceSummary(matched, docs.size()));
+                item.put("differenceSummary", difference);
                 items.add(item);
             }
 
@@ -465,6 +596,8 @@ public class DocumentTaskServiceImpl implements DocumentTaskService {
             Map<String, Object> refs = new LinkedHashMap<>();
             refs.put("documentIds", documentIds.stream().map(String::valueOf).toList());
             refs.put("comparison", comparison);
+            refs.put("answerMode", answerMode);
+            refs.put("modelName", modelName);
             if (StringUtils.hasText(instruction)) {
                 refs.put("instruction", instruction);
             }
@@ -529,6 +662,41 @@ public class DocumentTaskServiceImpl implements DocumentTaskService {
             return List.of("主要内容");
         }
         return new ArrayList<>(headings);
+    }
+
+    /** 模型提炼比对维度的输入：每份文档取标题与少量正文片段（按查看者权限脱敏后）。 */
+    private List<DocumentLlmGenerator.DocOutline> buildDocOutlines(List<Document> docs,
+                                                                   Map<Long, Boolean> maskByDocId) {
+        List<DocumentLlmGenerator.DocOutline> outlines = new ArrayList<>();
+        for (Document doc : docs) {
+            boolean mask = Boolean.TRUE.equals(maskByDocId.get(doc.getId()));
+            List<ParseBlock> masked = SensitivityMasker.maskBlocks(readBlocks(doc.getParseBlocks()), mask);
+            StringBuilder outline = new StringBuilder();
+            int headings = 0;
+            int excerpts = 0;
+            for (ParseBlock block : masked) {
+                if (block == null || !StringUtils.hasText(block.text())) {
+                    continue;
+                }
+                String type = block.blockType() == null ? "" : block.blockType();
+                String text = normalizeSpace(block.text());
+                if ("TITLE".equals(type) || "HEADING".equals(type)) {
+                    if (headings < 8) {
+                        outline.append("- ").append(truncate(text, 60)).append("\n");
+                        headings++;
+                    }
+                } else if (excerpts < 3 && text.length() >= 8) {
+                    outline.append("- ").append(truncate(text, 160)).append("\n");
+                    excerpts++;
+                }
+                if (headings >= 8 && excerpts >= 3) {
+                    break;
+                }
+            }
+            outlines.add(new DocumentLlmGenerator.DocOutline(nullToEmpty(doc.getName()),
+                    truncate(outline.toString(), LLM_OUTLINE_MAX_CHARS)));
+        }
+        return outlines;
     }
 
     private BlockMatch bestMatch(List<ParseBlock> blocks, String dimension, Set<String> dimTokens) {
@@ -760,6 +928,8 @@ public class DocumentTaskServiceImpl implements DocumentTaskService {
             outRefs.put("formatFallback", rendered.fallback()
                     || ("PDF".equals(outputFormat) && !"PDF".equals(rendered.format())));
             outRefs.put("citations", content.citations());
+            outRefs.put("answerMode", content.answerMode());
+            outRefs.put("modelName", content.modelName());
             if (StringUtils.hasText(templateId)) {
                 outRefs.put("templateId", templateId);
             }
@@ -783,6 +953,7 @@ public class DocumentTaskServiceImpl implements DocumentTaskService {
                                            String templateId, Map<Long, Boolean> maskByDocId) {
         Set<String> instructionTokens = tokens(instruction);
         List<Map<String, Object>> citations = new ArrayList<>();
+        List<DocumentLlmGenerator.Source> sources = new ArrayList<>();
         List<String> excerpts = new ArrayList<>();
         int citationIndex = 0;
         for (Document doc : refs) {
@@ -823,9 +994,21 @@ public class DocumentTaskServiceImpl implements DocumentTaskService {
                 citation.put("sectionPath", nullToEmpty(ref.block().sectionPath()));
                 citation.put("quote", quote);
                 citations.add(citation);
+                sources.add(new DocumentLlmGenerator.Source(citationIndex, nullToEmpty(doc.getName()),
+                        ref.block().pageNo(), nullToEmpty(ref.block().sectionPath()),
+                        truncate(normalizeSpace(ref.text()), 600)));
                 excerpts.add("根据《" + nullToEmpty(doc.getName()) + "》（第 " + ref.block().pageNo() + " 页）："
                         + quote + "（来源 [" + citationIndex + "]）");
                 picked++;
+            }
+        }
+
+        // B2：优先由大模型按写作指令与参考资料生成初稿；无密钥/失败回落本地模板化初稿
+        if (llmGenerator != null && llmGenerator.available()) {
+            DocumentLlmGenerator.LlmDraft generated = llmGenerator.generateDraft(instruction, sources,
+                    lengthHint, templateId);
+            if (generated != null && generated.paragraphs() != null && !generated.paragraphs().isEmpty()) {
+                return new DraftContent(generated.paragraphs(), citations, "QWEN", generated.modelName());
             }
         }
 
@@ -866,7 +1049,7 @@ public class DocumentTaskServiceImpl implements DocumentTaskService {
                 paragraphs.add("以上初稿供进一步修改完善，请结合反馈调整后定稿。");
             }
         }
-        return new DraftContent(paragraphs, citations);
+        return new DraftContent(paragraphs, citations, "LOCAL", DocumentLlmGenerator.LOCAL_MODEL);
     }
 
     private static String ensureSentence(String text) {
@@ -1070,10 +1253,12 @@ public class DocumentTaskServiceImpl implements DocumentTaskService {
     private record BlockMatch(int pageNo, String sectionPath, String quote, boolean matched) {
     }
 
-    private record SummaryResult(String summary, List<Map<String, Object>> citations) {
+    private record SummaryResult(String summary, List<Map<String, Object>> citations,
+                                 String answerMode, String modelName) {
     }
 
-    private record DraftContent(List<String> paragraphs, List<Map<String, Object>> citations) {
+    private record DraftContent(List<String> paragraphs, List<Map<String, Object>> citations,
+                                String answerMode, String modelName) {
     }
 
     private static final class AiTaskException extends RuntimeException {

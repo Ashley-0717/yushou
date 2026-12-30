@@ -73,7 +73,8 @@ class DocumentPermissionTest {
         taskService = new DocumentTaskServiceImpl(docAccess, mock(KbAccessService.class), documentMapper,
                 mock(DocumentSummaryMapper.class), mock(FileObjectMapper.class), mock(FileStorageService.class),
                 new StorageProperties(), taskExecution, mock(ExportTaskMapper.class), mock(DocAuditSupport.class),
-                mock(DraftFileRenderer.class), new ObjectMapper(), mock(ThreadPoolTaskExecutor.class));
+                mock(DraftFileRenderer.class), mock(com.yushou.api.document.support.DocumentLlmGenerator.class),
+                new ObjectMapper(), mock(ThreadPoolTaskExecutor.class));
 
         user = new UserPrincipal(USER, TENANT, "300", "林晓彤", "a@example.com",
                 Set.of("EMPLOYEE"), Set.of("document:read"), 1);
