@@ -7,10 +7,10 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.yushou.api.config.QwenProperties;
+import com.yushou.api.safety.ContentSafetyBlockedException;
 import com.yushou.api.safety.ContentSafetyDecision;
 import com.yushou.api.safety.ContentSafetyGuard;
 import com.yushou.api.safety.ContentSafetyVerdict;
-import com.yushou.common.api.ErrorCode;
 import com.yushou.common.exception.BizException;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
@@ -685,9 +685,7 @@ public class QwenServiceImpl implements QwenService {
         }
         ContentSafetyDecision decision = contentSafetyGuard.checkInput("llm", userText);
         if (decision.verdict() == ContentSafetyVerdict.BLOCK) {
-            throw BizException.of(ErrorCode.PARAM_INVALID,
-                    "input blocked by content safety policy",
-                    "内容包含不合规信息，请修改后重试。");
+            throw new ContentSafetyBlockedException("input blocked by content safety policy");
         }
     }
 
