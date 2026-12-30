@@ -1,0 +1,15 @@
+# F1 证书到期探测：Blackbox Exporter 配置（A 机 compose 内网，无宿主机端口）
+# Prometheus 以 /probe?module=http_2xx&target=https://yushou.yanlei.fun/ 方式调用，
+# 产出 probe_success 与 probe_ssl_earliest_cert_expiry 指标（见 prometheus.yml 的 yushou-https-cert job）。
+modules:
+  http_2xx:
+    prober: http
+    timeout: 10s
+    http:
+      method: GET
+      valid_http_versions: ["HTTP/1.1", "HTTP/2.0"]
+      preferred_ip_protocol: ip4
+      # 跟随 301/302（Cloudflare HTTP→HTTPS 跳转等），探测最终 2xx 页面与链上证书
+      follow_redirects: true
+      # 证书有效性保持默认校验：证书过期时 probe_success 置 0（YushouHttpsProbeFailed），
+      # 同时 probe_ssl_earliest_cert_expiry 仍用于到期前预警（YushouHttpsCertExpiring*）

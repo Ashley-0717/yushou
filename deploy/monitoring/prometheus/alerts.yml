@@ -71,3 +71,102 @@ groups:
         annotations:
           summary: "大模型调用失败率超过 20%（持续 5 分钟）"
           description: "Qwen/DashScope 调用失败率异常。检查 QWEN_API_KEY 额度、上游状态与熔断日志（qwen chat failed / circuit open）；知识库问答与任务中心会走 LOCAL 降级。"
+
+  - name: yushou-queue-backlog
+    rules:
+      - alert: YushouExecutorQueueHigh
+        expr: |
+          (
+            yushou_executor_queue_size{job="yushou-api"}
+            /
+            clamp_min(yushou_executor_queue_capacity{job="yushou-api"}, 1)
+          ) > 0.8
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "御助手线程池排队接近打满（executor={{ $labels.executor }}，{{ $value | humanizePercentage }}）"
+          description: "{{ $labels.executor }} 线程池排队任务数超过队列容量 80% 并持续 5 分钟。task 池满会触发 CallerRunsPolicy 拖慢接口，sse 池满会拒绝任务 SSE 连接，export 池满会阻塞导出。检查任务中心、文档解析、知识库重建是否堆积。"
+
+      - alert: YushouWebhookEventBacklogHigh
+        expr: yushou_webhook_event_backlog{job="yushou-api"} > 100
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "飞书回调事件待处理积压（{{ $value }} 条，持续 5 分钟）"
+          description: "webhook_event 中 RECEIVED/PROCESSING 事件超过 100 条。检查 FEISHU_WEBHOOK_CONSUMER_ENABLED=true、yushou-api 日志中的 webhook stream poll error 与消费组状态（Redis Stream yushou:webhook:events）。"
+
+      - alert: YushouWebhookEventFailedRetryable
+        expr: yushou_webhook_event_failed{job="yushou-api"} > 0
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "飞书回调事件重试中仍未成功（{{ $value }} 条，持续 10 分钟）"
+          description: "webhook_event 中 FAILED 且未到终态（processed_at 为空）的事件超过 10 分钟仍在重试。检查 yushou-api 日志 feishu webhook event process failed 与 webhook_event.error_message。"
+
+      - alert: YushouWebhookStreamPendingHigh
+        expr: yushou_webhook_stream_pending{job="yushou-api"} > 100
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "飞书回调消费组未 ACK 积压（{{ $value }} 条，持续 5 分钟）"
+          description: "Redis Stream 消费组 yushou:webhook:consumers 的 PEL 未确认数超过 100。多为消费处理异常/超时；查看 yushou-api 日志与 webhook_event FAILED 记录，必要时按运行手册 §6 排查消费组。"
+
+      - alert: YushouWebhookDeadLetterPresent
+        expr: yushou_webhook_dead_letter{job="yushou-api"} > 0
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "飞书回调死信队列非空（{{ $value }} 条）"
+          description: "Redis Stream yushou:webhook:dead 中存在重试耗尽的事件。用 XRANGE yushou:webhook:dead - + COUNT 10 查看 errorMessage；处理完成（或确认可忽略）后执行 DEL yushou:webhook:dead 清空死信流，告警随之恢复。"
+
+      - alert: YushouKbReindexBacklogHigh
+        expr: yushou_kb_reindex_pending{job="yushou-api"} > 10
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "知识库重建任务积压（PENDING {{ $value }} 个，持续 10 分钟）"
+          description: "knowledge_base_reindex_job 中 PENDING 任务超过 10 个。检查 KbReindexJobWorker 轮询日志与 yushouTaskExecutor 是否被占满；重建超时/失败的任务会留在 RUNNING/FAILED，需人工确认。"
+
+      - alert: YushouExportTaskBacklogHigh
+        expr: yushou_export_task_pending{job="yushou-api"} > 20
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "导出任务积压（PENDING {{ $value }} 个，持续 10 分钟）"
+          description: "export_task 中 PENDING 任务超过 20 个。检查 exportExecutor 线程池与对象存储（MinIO）可用性，查看 yushou-api 日志 export task failed。"
+
+  - name: yushou-tls-cert
+    rules:
+      - alert: YushouHttpsProbeFailed
+        expr: probe_success{job="yushou-https-cert"} == 0 or up{job="yushou-https-cert"} == 0
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "御助手 HTTPS 探测失败（持续 10 分钟，证书到期监控同时失效）"
+          description: "Blackbox 探测 https://yushou.yanlei.fun/ 失败或 blackbox-exporter 不可达。检查域名解析、Cloudflare 状态、A 机出网与 yushou-blackbox 容器。"
+
+      - alert: YushouHttpsCertExpiringSoon
+        expr: probe_ssl_earliest_cert_expiry{job="yushou-https-cert"} - time() < 30 * 24 * 3600
+        for: 1h
+        labels:
+          severity: warning
+        annotations:
+          summary: "御助手 HTTPS 证书 30 天内到期（剩余 {{ $value | humanizeDuration }}）"
+          description: "yushou.yanlei.fun 证书链上最早到期证书不足 30 天。当前由 Cloudflare 边缘证书提供（自动续期），若持续下降请检查 Cloudflare SSL/TLS 证书状态与自定义证书。"
+
+      - alert: YushouHttpsCertExpiringCritical
+        expr: probe_ssl_earliest_cert_expiry{job="yushou-https-cert"} - time() < 7 * 24 * 3600
+        for: 30m
+        labels:
+          severity: critical
+        annotations:
+          summary: "御助手 HTTPS 证书 7 天内到期（剩余 {{ $value | humanizeDuration }}）"
+          description: "yushou.yanlei.fun 证书不足 7 天到期，浏览器即将拒绝访问。立即检查 Cloudflare 证书续期/替换，或临时切换源站证书方案。"
