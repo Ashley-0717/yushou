@@ -3,6 +3,8 @@ package com.yushou.api.controller;
 import com.yushou.api.config.GlobalExceptionHandler;
 import com.yushou.api.conversation.controller.ChatMessageController;
 import com.yushou.api.conversation.dto.FeedbackResponse;
+import com.yushou.api.conversation.dto.SendMessageResponse;
+import com.yushou.api.conversation.service.ConversationMessageService;
 import com.yushou.api.conversation.service.ConversationService;
 import com.yushou.common.api.ErrorCode;
 import com.yushou.common.exception.BizException;
@@ -23,12 +25,14 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class ChatMessageControllerTest {
 
     private ConversationService conversationService;
+    private ConversationMessageService messageService;
     private MockMvc mockMvc;
 
     @BeforeEach
     void setUp() {
         conversationService = mock(ConversationService.class);
-        mockMvc = MockMvcBuilders.standaloneSetup(new ChatMessageController(conversationService))
+        messageService = mock(ConversationMessageService.class);
+        mockMvc = MockMvcBuilders.standaloneSetup(new ChatMessageController(conversationService, messageService))
                 .setControllerAdvice(new GlobalExceptionHandler())
                 .build();
     }
@@ -78,5 +82,37 @@ class ChatMessageControllerTest {
                         .content("{\"feedbackType\":\"BAD\"}"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.errorCode").value("A0402"));
+    }
+
+    @Test
+    void regenerateReturns202WithSameMessageIds() throws Exception {
+        when(messageService.regenerate("m2"))
+                .thenReturn(new SendMessageResponse("u1", "m2", "t9", "CREATED"));
+        mockMvc.perform(post("/api/messages/m2/regenerations"))
+                .andExpect(status().isAccepted())
+                .andExpect(jsonPath("$.errorCode").value("00000"))
+                .andExpect(jsonPath("$.traceId").isNotEmpty())
+                .andExpect(jsonPath("$.data.userMessageId").value("u1"))
+                .andExpect(jsonPath("$.data.assistantMessageId").value("m2"))
+                .andExpect(jsonPath("$.data.taskId").value("t9"))
+                .andExpect(jsonPath("$.data.status").value("CREATED"));
+    }
+
+    @Test
+    void regenerateNonLastOrGeneratingReturnsA0430() throws Exception {
+        when(messageService.regenerate("m2"))
+                .thenThrow(new BizException(ErrorCode.STATE_CONFLICT, "only the last message of the conversation can be regenerated"));
+        mockMvc.perform(post("/api/messages/m2/regenerations"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.errorCode").value("A0430"));
+    }
+
+    @Test
+    void regenerateMissingMessageReturnsA0420() throws Exception {
+        when(messageService.regenerate("m404"))
+                .thenThrow(new BizException(ErrorCode.NOT_FOUND, "message not found: m404"));
+        mockMvc.perform(post("/api/messages/m404/regenerations"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.errorCode").value("A0420"));
     }
 }

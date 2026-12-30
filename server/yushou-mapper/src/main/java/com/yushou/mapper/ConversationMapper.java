@@ -98,4 +98,14 @@ public interface ConversationMapper {
              WHERE id = #{id} AND tenant_id = #{tenantId} AND deleted_at IS NULL
             """)
     int softDelete(@Param("id") long id, @Param("tenantId") long tenantId);
+
+    /** 重新回答后刷新会话预览/场景与时间（不新增消息数，message_count 保持不变） */
+    @Update("""
+            UPDATE conversation
+               SET last_message_preview = #{preview}, primary_scene = #{scene},
+                   last_message_at = now(), version = version + 1, updated_at = now()
+             WHERE id = #{id} AND tenant_id = #{tenantId} AND deleted_at IS NULL
+            """)
+    int touchAfterRegenerate(@Param("id") long id, @Param("tenantId") long tenantId,
+                             @Param("preview") String preview, @Param("scene") String scene);
 }

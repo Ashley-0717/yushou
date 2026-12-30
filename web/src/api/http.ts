@@ -141,7 +141,9 @@ http.interceptors.response.use(
       if (!redirectToLogin(body.errorCode, cfg.__skipRedirect) && !cfg.__silent) {
         toast(body.userTip || body.errorMessage || t('http.requestFailed'))
       }
-      return Promise.reject(new Error(body.errorMessage))
+      const bizErr = new Error(body.errorMessage || t('http.requestFailed'))
+      ;(bizErr as any).errorCode = body.errorCode
+      return Promise.reject(bizErr)
     }
     record(method, path, '00000', 'success', ms)
     // 统一响应体解包：业务侧直接拿 data
@@ -165,6 +167,11 @@ http.interceptors.response.use(
     }
     if (!redirectToLogin(String(code), cfg?.__skipRedirect) && !cfg?.__silent) {
       toast(body?.userTip || body?.errorMessage || err.message || t('http.networkError'))
+    }
+    try {
+      ;(err as any).errorCode = String(code)
+    } catch {
+      /* 只读错误对象时忽略 */
     }
     return Promise.reject(err)
   },

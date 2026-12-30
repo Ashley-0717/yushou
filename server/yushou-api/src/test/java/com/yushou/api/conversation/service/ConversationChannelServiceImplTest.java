@@ -7,6 +7,8 @@ import com.yushou.api.conversation.dto.ConversationView;
 import com.yushou.api.conversation.dto.SendMessageResponse;
 import com.yushou.api.conversation.service.impl.ConversationChannelServiceImpl;
 import com.yushou.api.framework.auth.UserPrincipal;
+import com.yushou.api.modules.feishu.port.FeishuImPort;
+import com.yushou.api.modules.feishu.port.FeishuImPort.SendTextCommand;
 import com.yushou.common.exception.BizException;
 import com.yushou.mapper.ConversationChannelBindingMapper;
 import com.yushou.mapper.ConversationInboundDedupeMapper;
@@ -15,6 +17,7 @@ import com.yushou.model.entity.Conversation;
 import com.yushou.model.entity.ConversationChannelBinding;
 import com.yushou.model.entity.ConversationInboundDedupe;
 import org.junit.jupiter.api.BeforeEach;
+import org.mockito.ArgumentCaptor;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -40,6 +43,7 @@ class ConversationChannelServiceImplTest {
     private ConversationMapper conversationMapper;
     private ConversationChannelBindingMapper bindingMapper;
     private ConversationInboundDedupeMapper dedupeMapper;
+    private FeishuImPort feishuImPort;
     private ConversationChannelServiceImpl service;
 
     private final UserPrincipal user = new UserPrincipal("11", "1", "", "张三", "zhangsan@example.com",
@@ -54,8 +58,9 @@ class ConversationChannelServiceImplTest {
         conversationMapper = mock(ConversationMapper.class);
         bindingMapper = mock(ConversationChannelBindingMapper.class);
         dedupeMapper = mock(ConversationInboundDedupeMapper.class);
+        feishuImPort = mock(FeishuImPort.class);
         service = new ConversationChannelServiceImpl(conversationService, messageService,
-                conversationMapper, bindingMapper, dedupeMapper);
+                conversationMapper, bindingMapper, dedupeMapper, feishuImPort);
     }
 
     private static ConversationView view(String id) {
@@ -239,5 +244,69 @@ class ConversationChannelServiceImplTest {
                 .isInstanceOf(BizException.class)
                 .satisfies(e -> assertThat(((BizException) e).getErrorCode()).isEqualTo("A0401"));
         verifyNoInteractions(dedupeMapper, bindingMapper, conversationService, messageService);
+    }
+
+    // ------------------------------------------------------------------ A1 澄清
+
+    @Test
+    void clarifyRepliesInFeishuAndDropsNewEmptyConversation() {
+        when(conversationService.createAs(any(), any())).thenReturn(view("9001"));
+        when(bindingMapper.insertIfAbsent(anyLong(), eq(1L), eq("FEISHU_IM"), eq(11L),
+                eq("oc_chat_1"), eq("p2p"), eq(9001L))).thenReturn(1);
+        when(dedupeMapper.insertIfAbsent(anyLong(), eq(1L), eq("FEISHU_IM"), eq("om_1"), eq(9001L))).thenReturn(1);
+        when(messageService.sendAs(any(), eq("9001"), any())).thenReturn(SendMessageResponse.clarification(
+                "我没太确定你想办哪类事，选一个我好接着办：", List.of("KNOWLEDGE_QA", "MEETING_MINUTES")));
+
+        ChannelInboundResult result = service.submitInbound(user, message);
+
+        assertThat(result.duplicate()).isFalse();
+        assertThat(result.conversationId()).isEmpty();
+        ArgumentCaptor<SendTextCommand> captor = ArgumentCaptor.forClass(SendTextCommand.class);
+        verify(feishuImPort).sendText(captor.capture());
+        SendTextCommand sent = captor.getValue();
+        assertThat(sent.receiveIdType()).isEqualTo("chat_id");
+        assertThat(sent.receiveId()).isEqualTo("oc_chat_1");
+        assertThat(sent.idempotencyKey()).isEqualTo("clarify-om_1");
+        assertThat(sent.text()).contains("我没太确定你想办哪类事")
+                .contains("知识问答")
+                .contains("会议纪要");
+        // 新的空会话软删；绑定保留，下次消息走懒修复新建
+        verify(conversationMapper).softDelete(9001L, 1L);
+    }
+
+    @Test
+    void clarifyOnExistingConversationKeepsConversation() {
+        ConversationChannelBinding binding = new ConversationChannelBinding();
+        binding.setId(77L);
+        binding.setConversationId(9001L);
+        when(bindingMapper.selectByKey(1L, "FEISHU_IM", 11L, "oc_chat_1")).thenReturn(binding);
+        when(conversationMapper.selectActive(9001L, 1L)).thenReturn(new Conversation());
+        when(dedupeMapper.insertIfAbsent(anyLong(), eq(1L), eq("FEISHU_IM"), eq("om_1"), eq(9001L))).thenReturn(1);
+        when(messageService.sendAs(any(), eq("9001"), any()))
+                .thenReturn(SendMessageResponse.clarification("", List.of("GENERAL")));
+
+        ChannelInboundResult result = service.submitInbound(user, message);
+
+        assertThat(result.duplicate()).isFalse();
+        verify(conversationMapper, never()).softDelete(anyLong(), anyLong());
+        ArgumentCaptor<SendTextCommand> captor = ArgumentCaptor.forClass(SendTextCommand.class);
+        verify(feishuImPort).sendText(captor.capture());
+        assertThat(captor.getValue().text()).contains("日常对话");
+    }
+
+    @Test
+    void clarifyReplyFailureIsSwallowed() {
+        when(conversationService.createAs(any(), any())).thenReturn(view("9001"));
+        when(bindingMapper.insertIfAbsent(anyLong(), eq(1L), eq("FEISHU_IM"), eq(11L),
+                eq("oc_chat_1"), eq("p2p"), eq(9001L))).thenReturn(1);
+        when(dedupeMapper.insertIfAbsent(anyLong(), eq(1L), eq("FEISHU_IM"), eq("om_1"), eq(9001L))).thenReturn(1);
+        when(messageService.sendAs(any(), eq("9001"), any()))
+                .thenReturn(SendMessageResponse.clarification("请说得更具体些", List.of()));
+        org.mockito.Mockito.doThrow(new RuntimeException("feishu down")).when(feishuImPort).sendText(any());
+
+        ChannelInboundResult result = service.submitInbound(user, message);
+
+        assertThat(result.duplicate()).isFalse();
+        verify(conversationMapper).softDelete(9001L, 1L);
     }
 }

@@ -9,6 +9,7 @@ import { priorityClass, priorityLabel, workStatusLabel } from '../utils/labels'
 import { useConversationChat, type ChatMessage } from '../composables/useConversationChat'
 import { formatLocalTime } from '../utils/time'
 import { useI18n } from '../composables/useI18n'
+import ConfirmDialog from '../components/ConfirmDialog.vue'
 
 const router = useRouter()
 const { t } = useI18n()
@@ -46,7 +47,10 @@ const hasMore = chat.hasMore
 const loadingOlder = chat.loadingOlder
 const activeConversationId = chat.conversationId
 const activeMessageId = chat.activeMessageId
+const retryableKey = chat.retryableKey
 const chatScrollEl = ref<HTMLElement | null>(null)
+/** 待确认删除的历史会话（应用内确认弹窗，替代原生 confirm） */
+const deleteTarget = ref<{ conversationId: string; title: string } | null>(null)
 const avatarChar = computed(() => (rawName.value || t('home.me')).slice(0, 1))
 
 const recentTasks = ref<Array<{ taskId: string; name: string; scene: string; sceneClass: string; status: string; statusClass: string }>>([])
@@ -124,6 +128,7 @@ const SCENE_LABEL_KEYS: Record<string, string> = {
   SCHEDULE_MANAGEMENT: 'tasks.sceneSchedule',
   KNOWLEDGE_QA: 'tasks.sceneKb',
   TASK_COLLABORATION: 'tasks.sceneCollab',
+  GENERAL: 'tasks.sceneGeneral',
 }
 
 const TASK_STATUS_LABEL_KEYS: Record<string, string> = {
@@ -390,8 +395,8 @@ async function sendChat() {
   scrollChatBottom()
 }
 
+/** 新对话：生成中也可随时开始新对话；未完成的回答在后台继续，之后可在历史/知识问答页找到 */
 function clearChat() {
-  if (streaming.value) return
   chat.newConversation()
 }
 
@@ -403,8 +408,19 @@ function openHistory(cid: string) {
   void chat.openConversation(cid)
 }
 
-function deleteHistory(cid: string) {
-  void chat.removeConversation(cid)
+function askDeleteHistory(c: { conversationId: string; title?: string }) {
+  if (!c?.conversationId) return
+  deleteTarget.value = { conversationId: c.conversationId, title: c.title || t('home.newChat') }
+}
+
+function cancelDeleteHistory() {
+  deleteTarget.value = null
+}
+
+function confirmDeleteHistory() {
+  const target = deleteTarget.value
+  deleteTarget.value = null
+  if (target) void chat.removeConversation(target.conversationId)
 }
 
 async function stopGenerating() {
@@ -413,6 +429,12 @@ async function stopGenerating() {
 
 async function retryMessage(m: ChatMessage) {
   const outcome = await chat.retry(m)
+  if (outcome === 'busy') toast(t('home.sending'))
+}
+
+/** A1 澄清：用户点选候选场景后，带该场景重发原问题 */
+async function chooseClarifyScene(m: ChatMessage, scene: string) {
+  const outcome = await chat.chooseClarify(m, scene)
   if (outcome === 'busy') toast(t('home.sending'))
 }
 
@@ -495,7 +517,7 @@ onBeforeUnmount(() => {
           <span class="home-history-title">{{ c.title || t('home.newChat') }}</span>
           <span class="home-history-preview">{{ c.lastMessagePreview || t('home.emptyPreview') }}</span>
           <span class="home-history-time">{{ formatLocalTime(c.updatedAt) }}</span>
-          <span class="home-history-del" :title="t('common.delete')" @click.stop="deleteHistory(c.conversationId)">×</span>
+          <span class="home-history-del" :title="t('common.delete')" @click.stop="askDeleteHistory(c)">×</span>
         </button>
         <div v-if="!conversations.length" class="empty-hint">{{ t('home.noHistory') }}</div>
       </div>
@@ -515,6 +537,19 @@ onBeforeUnmount(() => {
           <div class="msg-avatar">{{ m.role === 'user' ? avatarChar : '御' }}</div>
           <div class="msg-body">
             <div class="msg-bubble" style="white-space: pre-wrap">{{ m.content || (m.status === 'GENERATING' ? t('home.thinking') : '—') }}</div>
+
+            <div v-if="m.role === 'assistant' && m.clarify?.candidates?.length" class="home-clarify-actions">
+              <button
+                v-for="scene in m.clarify.candidates"
+                :key="scene"
+                type="button"
+                class="btn btn-ghost btn-sm home-clarify-btn"
+                :disabled="streaming"
+                @click="chooseClarifyScene(m, scene)"
+              >
+                {{ sceneLabel(scene) }}
+              </button>
+            </div>
 
             <div v-if="m.role === 'assistant' && m.citations.length" class="home-citations">
               <div class="home-citations-title">{{ t('home.sources') }}</div>
@@ -542,7 +577,12 @@ onBeforeUnmount(() => {
                   :class="{ active: m.feedback.feedbackType === 'DISLIKE' }"
                   @click="dislikeMessage(m)"
                 >{{ t('home.dislike') }}</button>
-                <button type="button" class="home-msg-act" @click="retryMessage(m)">{{ t('home.retry') }}</button>
+                <button
+                  v-if="m.key === retryableKey"
+                  type="button"
+                  class="home-msg-act"
+                  @click="retryMessage(m)"
+                >{{ t('home.retry') }}</button>
               </template>
             </div>
 
@@ -700,6 +740,15 @@ onBeforeUnmount(() => {
         </div>
       </motion.div>
     </div>
+    <ConfirmDialog
+      :open="!!deleteTarget"
+      :title="t('home.deleteTitle')"
+      :message="t('home.deleteConfirm', { title: deleteTarget?.title || '' })"
+      :confirm-text="t('common.delete')"
+      danger
+      @confirm="confirmDeleteHistory"
+      @cancel="cancelDeleteHistory"
+    />
   </section>
 </template>
 
@@ -854,6 +903,20 @@ onBeforeUnmount(() => {
   background: var(--primary, #2563eb);
   border-color: var(--primary, #2563eb);
   color: #fff;
+}
+.home-clarify-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+.home-clarify-btn {
+  border: 1px solid var(--primary, #2563eb);
+  color: var(--primary, #2563eb);
+  background: var(--card, #fff);
+}
+.home-clarify-btn:hover:not(:disabled) {
+  background: var(--primary-light, #eff6ff);
 }
 .home-msg-error {
   margin-top: 4px;

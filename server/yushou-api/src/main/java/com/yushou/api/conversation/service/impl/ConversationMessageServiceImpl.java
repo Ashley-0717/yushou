@@ -186,9 +186,21 @@ public class ConversationMessageServiceImpl implements ConversationMessageServic
 
         List<Long> requestKbIds = chatAccess.validateKbs(tenantId, user, request == null ? null : request.knowledgeBaseIds());
         List<Long> kbScope = requestKbIds.isEmpty() ? parseKbIds(conversation.getKbIds()) : requestKbIds;
+        // 本会话上一轮用户问题（当前消息尚未落库，查到的是更早的 USER 消息，时间倒序取最近一条）
+        List<String> priorUserContents = messageMapper.selectRecentUserContents(
+                tenantId, conversation.getId(), PREVIOUS_USER_QUERY_LIMIT);
+        String previousUserContent = priorUserContents == null ? "" : priorUserContents.stream()
+                .filter(StringUtils::hasText).map(String::trim).findFirst().orElse("");
         // A1 总调度接线点：显式场景优先，其余由模型结构化输出 + 规则兜底判定；拿不准先澄清，不建任务、不写消息
         String sceneHint = chatAccess.normalizeScene(request == null ? null : request.sceneHint(), true);
-        RouteDecision decision = supervisorRouter.route(content, !attachmentsMeta.isEmpty(), sceneHint);
+        // A1 路由器只看当前输入：追问（「那它呢/继续」等）脱离上文容易被判为拿不准而澄清，
+        // 追问且无显式场景时把上一轮问题并入路由输入（只影响场景判定，不改落库内容/检索/生成输入）
+        String routeInput = content;
+        if (!StringUtils.hasText(sceneHint) && StringUtils.hasText(previousUserContent)
+                && ConversationQuerySupport.isFollowUpQuery(content)) {
+            routeInput = previousUserContent + " " + content;
+        }
+        RouteDecision decision = supervisorRouter.route(routeInput, !attachmentsMeta.isEmpty(), sceneHint);
         if (decision.needClarify()) {
             return SendMessageResponse.clarification(decision.clarifyQuestion(), decision.candidates());
         }
@@ -198,12 +210,6 @@ public class ConversationMessageServiceImpl implements ConversationMessageServic
         long taskId = SnowflakeIdGenerator.nextId();
         long userMessageId = SnowflakeIdGenerator.nextId();
         long assistantMessageId = SnowflakeIdGenerator.nextId();
-
-        // 本会话上一轮用户问题（当前消息尚未落库，查到的是更早的 USER 消息，时间倒序取最近一条）
-        List<String> priorUserContents = messageMapper.selectRecentUserContents(
-                tenantId, conversation.getId(), PREVIOUS_USER_QUERY_LIMIT);
-        String previousUserContent = priorUserContents == null ? "" : priorUserContents.stream()
-                .filter(StringUtils::hasText).map(String::trim).findFirst().orElse("");
 
         String preview = truncate(content.isEmpty() && !attachmentsMeta.isEmpty()
                 ? "[附件] " + attachmentsMeta.get(0).get("name") : content, PREVIEW_CHARS);
@@ -261,6 +267,113 @@ public class ConversationMessageServiceImpl implements ConversationMessageServic
 
         return new SendMessageResponse(String.valueOf(userMessageId), String.valueOf(assistantMessageId),
                 String.valueOf(taskId), "CREATED");
+    }
+
+    // ------------------------------------------------------------------ 9.8 重新生成回答
+
+    @Override
+    @Transactional
+    public SendMessageResponse regenerate(String messageIdRaw) {
+        UserPrincipal user = chatAccess.requireUser();
+        long tenantId = KbIds.parseId(user.tenantId(), "tenantId");
+        long userId = KbIds.parseId(user.userId(), "userId");
+        long assistantMessageId = chatAccess.parseId(messageIdRaw, "messageId");
+        ConversationMessage assistant = messageMapper.selectById(assistantMessageId, tenantId);
+        if (assistant == null) {
+            throw new BizException(ErrorCode.NOT_FOUND, "message not found: " + assistantMessageId);
+        }
+        Conversation conversation = chatAccess.requireOwned(tenantId, userId,
+                String.valueOf(assistant.getConversationId()));
+        if (!"ASSISTANT".equals(assistant.getRole())) {
+            throw new BizException(ErrorCode.STATE_CONFLICT, "only ASSISTANT messages can be regenerated");
+        }
+        if ("GENERATING".equals(assistant.getStatus())) {
+            throw new BizException(ErrorCode.STATE_CONFLICT, "message is still generating");
+        }
+        // 只有会话最后一条消息可重新生成：已出现更新提问/回答后，旧回答不再允许
+        ConversationMessage last = messageMapper.selectLastMessage(tenantId, conversation.getId());
+        if (last == null || last.getId() == null || last.getId() != assistantMessageId) {
+            throw new BizException(ErrorCode.STATE_CONFLICT,
+                    "only the last message of the conversation can be regenerated");
+        }
+        ConversationMessage userMessage = messageMapper.selectPreviousUserMessage(
+                tenantId, conversation.getId(), assistantMessageId);
+        if (userMessage == null) {
+            throw new BizException(ErrorCode.STATE_CONFLICT, "no user message found for regeneration");
+        }
+
+        // 复用原提问：不新建用户/助手消息，仅重置原助手消息（messageId 不变）
+        long userMessageId = userMessage.getId();
+        String content = nullToEmpty(userMessage.getContent()).trim();
+        List<Map<String, Object>> attachmentsMeta = parseAttachments(userMessage.getAttachments());
+        if (content.isEmpty() && attachmentsMeta.isEmpty()) {
+            throw new BizException(ErrorCode.STATE_CONFLICT, "user message content is empty");
+        }
+        List<Long> kbScope = parseKbIds(conversation.getKbIds());
+        // 沿用首次回答的场景（如页面显式 sceneHint 或 A1 总调度判定）；旧任务查不到时由 A1 路由器兜底，
+        // 重新生成不再走澄清（无澄清交互），拿不准时按知识问答回答
+        String scene = null;
+        if (assistant.getTaskId() != null) {
+            Task oldTask = taskMapper.selectTaskById(assistant.getTaskId(), tenantId);
+            if (oldTask != null && StringUtils.hasText(oldTask.getScene())) {
+                scene = oldTask.getScene();
+            }
+        }
+        if (!StringUtils.hasText(scene)) {
+            RouteDecision fallback = supervisorRouter.route(content, !attachmentsMeta.isEmpty(), null);
+            scene = StringUtils.hasText(fallback.scene()) ? fallback.scene() : "KNOWLEDGE_QA";
+        }
+        String agentCode = agentCodeOf(scene);
+        String preview = truncate(content.isEmpty()
+                ? "[附件] " + attachmentsMeta.get(0).get("name") : content, PREVIEW_CHARS);
+
+        long taskId = SnowflakeIdGenerator.nextId();
+        int reset = messageMapper.resetAssistantForRegenerate(assistantMessageId, tenantId, taskId);
+        if (reset == 0) {
+            throw new BizException(ErrorCode.STATE_CONFLICT, "message is still generating");
+        }
+        messageMapper.updateTaskId(userMessageId, tenantId, taskId);
+
+        Map<String, Object> input = new LinkedHashMap<>();
+        input.put("text", content);
+        List<String> attachmentIds = new ArrayList<>();
+        for (Map<String, Object> meta : attachmentsMeta) {
+            Object fileId = meta == null ? null : meta.get("fileId");
+            if (fileId != null && StringUtils.hasText(String.valueOf(fileId))) {
+                attachmentIds.add(String.valueOf(fileId));
+            }
+        }
+        input.put("attachments", attachmentIds);
+        input.put("sceneHint", scene);
+        taskExecution.createTask(taskId, tenantId, userId, scene, truncate("对话回答：" + preview, 128),
+                conversation.getId(), userMessageId, input, List.of("SUPERVISOR", agentCode));
+        conversationMapper.touchAfterRegenerate(conversation.getId(), tenantId, preview, scene);
+
+        String previousUserContent = nullToEmpty(messageMapper.selectPreviousUserContent(
+                tenantId, conversation.getId(), userMessageId)).trim();
+        String traceId = TraceContext.currentOrNew();
+        AnswerContext ctx = new AnswerContext(taskId, tenantId, userId, conversation.getId(),
+                userMessageId, assistantMessageId, scene, content, previousUserContent,
+                new ArrayList<>(attachmentsMeta), kbScope, user, traceId);
+        boolean docScene = "DOCUMENT_PROCESSING".equals(scene);
+        submitAfterCommit(traceId, () -> runAnswer(ctx, docScene));
+
+        return new SendMessageResponse(String.valueOf(userMessageId), String.valueOf(assistantMessageId),
+                String.valueOf(taskId), "CREATED");
+    }
+
+    private List<Map<String, Object>> parseAttachments(String json) {
+        if (!StringUtils.hasText(json)) {
+            return new ArrayList<>();
+        }
+        try {
+            List<Map<String, Object>> list = objectMapper.readValue(json,
+                    new TypeReference<List<Map<String, Object>>>() {
+                    });
+            return list == null ? new ArrayList<>() : new ArrayList<>(list);
+        } catch (Exception e) {
+            return new ArrayList<>();
+        }
     }
 
     // ------------------------------------------------------------------ 异步回答生成
@@ -351,6 +464,12 @@ public class ConversationMessageServiceImpl implements ConversationMessageServic
         } catch (Exception e) {
             log.warn("generate chat answer failed, taskId={}", taskId, e);
             long elapsed = elapsedMs(startNanos);
+            // 取消/完成瞬间的竞态：回答已完整落库时，不再被失败分支覆盖成 FAILED
+            ConversationMessage current = messageMapper.selectById(ctx.assistantMessageId(), tenantId);
+            if (current != null && "COMPLETED".equals(current.getStatus())) {
+                log.info("message already completed, skip fail marking: messageId={}", ctx.assistantMessageId());
+                return;
+            }
             String errorCode = "B0001";
             String errorMessage = truncate(e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage(), 500);
             String userTip = "回答生成失败，请稍后重试。";

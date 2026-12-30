@@ -83,6 +83,7 @@ public class FeishuConversationReplyListener {
         String content = event.content() == null ? "" : event.content().trim();
         String text;
         if ("COMPLETED".equals(event.status())) {
+            // A3 起回答正文不再自带「参考来源」文本块（来源由 citations 承载），渠道侧统一按 citations 追加
             text = appendCitations(content, event.citations());
         } else {
             String tip = StringUtils.hasText(event.userTip()) ? event.userTip().trim() : DEFAULT_FAILED_TIP;

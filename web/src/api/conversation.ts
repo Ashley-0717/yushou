@@ -55,12 +55,16 @@ export interface ServerMessage {
   createdAt: string
 }
 
-/** 9.5 响应（HTTP 202）：用户消息与助手消息共享 taskId */
+/** 9.5 响应（HTTP 202）：用户消息与助手消息共享 taskId；A1 总调度拿不准时返回澄清（三个 ID 为空、不落库） */
 export interface SendMessageResult {
   userMessageId: string
   assistantMessageId: string
   taskId: string
   status: string
+  /** A1 低置信度澄清：需展示 clarifyQuestion 与候选场景，选中后带 sceneHint 重发 */
+  needClarify?: boolean
+  clarifyQuestion?: string
+  candidates?: string[]
 }
 
 export interface FeedbackResult {
@@ -134,11 +138,13 @@ export function listMessages(
   })
 }
 
-/** 9.5 发送消息（HTTP 202，异步生成；写接口需幂等键）。sceneHint 省略 → 后端 AUTO 路由 */
-export function sendMessage(conversationId: string, content: string): Promise<SendMessageResult> {
+/** 9.5 发送消息（HTTP 202，异步生成；写接口需幂等键）。sceneHint 省略/AUTO → 后端意图路由 */
+export function sendMessage(conversationId: string, content: string, sceneHint?: string): Promise<SendMessageResult> {
+  const body: Record<string, unknown> = { content }
+  if (sceneHint) body.sceneHint = sceneHint
   return api.post<SendMessageResult>(
     `/conversations/${encodeURIComponent(conversationId)}/messages`,
-    { content },
+    body,
     true,
   )
 }
@@ -148,11 +154,22 @@ export function submitFeedback(messageId: string, payload: FeedbackPayload): Pro
   return api.post<FeedbackResult>(`/messages/${encodeURIComponent(messageId)}/feedbacks`, payload, true)
 }
 
-/** 13.7 停止生成：任务状态流转到 CANCELLED（写接口需幂等键） */
-export function cancelTask(taskId: string): Promise<Record<string, any>> {
+/** 9.8 重新生成最后一条助手回答（HTTP 202，异步生成；messageId 不变，复用原提问） */
+export function regenerateMessage(messageId: string): Promise<SendMessageResult> {
+  return api.post<SendMessageResult>(
+    `/messages/${encodeURIComponent(messageId)}/regenerations`,
+    {},
+    true,
+  )
+}
+
+/** 13.7 停止生成：任务状态流转到 CANCELLED（写接口需幂等键）；silent=true 时不弹全局错误提示 */
+export function cancelTask(taskId: string, silent = false): Promise<Record<string, any>> {
   return api.post<Record<string, any>>(
     `/tasks/${encodeURIComponent(taskId)}/status_transitions`,
     { targetStatus: 'CANCELLED', reason: 'user_stop' },
     true,
+    undefined,
+    silent ? { silent: true } : undefined,
   )
 }

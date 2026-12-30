@@ -118,4 +118,52 @@ public interface ConversationMessageMapper {
             """)
     int updateFeedback(@Param("id") long id, @Param("tenantId") long tenantId,
                        @Param("feedbackId") long feedbackId);
+
+    /** 会话最后一条消息（用于校验「重新回答」只能针对最后一个回答） */
+    @Select("SELECT " + COLUMNS + " FROM conversation_message"
+            + " WHERE tenant_id = #{tenantId} AND conversation_id = #{conversationId}"
+            + " ORDER BY created_at DESC, id DESC LIMIT 1")
+    ConversationMessage selectLastMessage(@Param("tenantId") long tenantId,
+                                          @Param("conversationId") long conversationId);
+
+    /** 某条助手消息之前最近一条用户消息（重新回答时复用该提问） */
+    @Select("SELECT " + COLUMNS + " FROM conversation_message"
+            + " WHERE tenant_id = #{tenantId} AND conversation_id = #{conversationId} AND role = 'USER'"
+            + " AND (created_at, id) < (SELECT created_at, id FROM conversation_message"
+            + " WHERE id = #{assistantMessageId} AND tenant_id = #{tenantId})"
+            + " ORDER BY created_at DESC, id DESC LIMIT 1")
+    ConversationMessage selectPreviousUserMessage(@Param("tenantId") long tenantId,
+                                                  @Param("conversationId") long conversationId,
+                                                  @Param("assistantMessageId") long assistantMessageId);
+
+    /** 重新回答时当前提问之前最近一条用户消息内容（追问上文，排除当前这一轮提问） */
+    @Select("SELECT content FROM conversation_message"
+            + " WHERE tenant_id = #{tenantId} AND conversation_id = #{conversationId}"
+            + " AND role = 'USER' AND status = 'COMPLETED'"
+            + " AND (created_at, id) < (SELECT created_at, id FROM conversation_message"
+            + " WHERE id = #{beforeMessageId} AND tenant_id = #{tenantId})"
+            + " ORDER BY created_at DESC, id DESC LIMIT 1")
+    String selectPreviousUserContent(@Param("tenantId") long tenantId,
+                                     @Param("conversationId") long conversationId,
+                                     @Param("beforeMessageId") long beforeMessageId);
+
+    /** 重新回答：重置助手消息为 GENERATING 并绑定新任务（生成中的消息不可重置） */
+    @Update("""
+            UPDATE conversation_message
+               SET status = 'GENERATING', content = '', citations = CAST('[]' AS jsonb),
+                   error = CAST('{}' AS jsonb), finish_reason = '', elapsed_ms = 0, model_name = '',
+                   task_id = #{taskId}, feedback_id = NULL, updated_at = now()
+             WHERE id = #{id} AND tenant_id = #{tenantId} AND status <> 'GENERATING'
+            """)
+    int resetAssistantForRegenerate(@Param("id") long id, @Param("tenantId") long tenantId,
+                                    @Param("taskId") long taskId);
+
+    /** 重新回答：用户消息与新任务共享 taskId */
+    @Update("""
+            UPDATE conversation_message
+               SET task_id = #{taskId}, updated_at = now()
+             WHERE id = #{id} AND tenant_id = #{tenantId}
+            """)
+    int updateTaskId(@Param("id") long id, @Param("tenantId") long tenantId,
+                     @Param("taskId") long taskId);
 }
