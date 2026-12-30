@@ -5,11 +5,13 @@ import com.yushou.common.exception.BizException;
 import com.yushou.api.conversation.dto.SendMessageRequest;
 import com.yushou.api.conversation.dto.SendMessageResponse;
 import com.yushou.api.conversation.event.ConversationAnswerEventPublisher;
+import com.yushou.api.conversation.event.ConversationAnswerFinishedEvent;
 import com.yushou.api.conversation.service.impl.ConversationMessageServiceImpl;
 import com.yushou.api.conversation.support.KnowledgeQaGenerator;
 import com.yushou.api.framework.auth.UserPrincipal;
 import com.yushou.api.knowledge.dto.SearchChunk;
 import com.yushou.api.knowledge.service.KbSearchService;
+import com.yushou.api.safety.ContentSafetyBlockedException;
 import com.yushou.api.llm.model.QwenChatResult;
 import com.yushou.api.supervisor.RouteDecision;
 import com.yushou.api.supervisor.SupervisorRouter;
@@ -303,6 +305,41 @@ class ConversationMessageServiceImplTest {
         service.send("900", new SendMessageRequest("会议室怎么预约", null, null, null));
 
         verify(supervisorRouter).route(eq("会议室怎么预约"), anyBoolean(), any());
+    }
+
+    @Test
+    void contentSafetyBlockPropagatesFromSupervisorWithoutWriting() {
+        when(supervisorRouter.route(anyString(), anyBoolean(), any()))
+                .thenThrow(new ContentSafetyBlockedException("input blocked by content safety policy"));
+
+        assertThatThrownBy(() -> service.send("900", new SendMessageRequest("能帮我代开发票吗", null, null, null)))
+                .isInstanceOfSatisfying(ContentSafetyBlockedException.class, e -> {
+                    assertThat(e.getErrorCode()).isEqualTo("A0402");
+                    assertThat(e.getUserTip()).isEqualTo("内容包含不合规信息，请修改后重试。");
+                });
+        verify(messageMapper, never()).insertMessage(any());
+        verify(taskExecution, never()).createTask(anyLong(), anyLong(), anyLong(), anyString(), anyString(),
+                any(), any(), any(), any());
+    }
+
+    @Test
+    void contentSafetyBlockDuringGenerationFailsWithA0402Tip() {
+        stubSearchHit();
+        when(qwenService.chat(any())).thenThrow(
+                new ContentSafetyBlockedException("input blocked by content safety policy"));
+
+        sendAndRun();
+
+        ArgumentCaptor<String> errorCaptor = ArgumentCaptor.forClass(String.class);
+        verify(messageMapper).failMessage(anyLong(), eq(TENANT_ID), errorCaptor.capture(), anyLong());
+        assertThat(errorCaptor.getValue()).contains("A0402").contains("内容包含不合规信息，请修改后重试。");
+        verify(taskExecution).failTask(anyLong(), eq(TENANT_ID), anyString(), anyString(),
+                eq(ContentSafetyBlockedException.USER_TIP), anyBoolean());
+        ArgumentCaptor<ConversationAnswerFinishedEvent> eventCaptor =
+                ArgumentCaptor.forClass(ConversationAnswerFinishedEvent.class);
+        verify(answerEventPublisher).publish(eventCaptor.capture());
+        assertThat(eventCaptor.getValue().status()).isEqualTo("FAILED");
+        assertThat(eventCaptor.getValue().userTip()).isEqualTo(ContentSafetyBlockedException.USER_TIP);
     }
 
     // ------------------------------------------------------------------ 9.8 重新生成回答

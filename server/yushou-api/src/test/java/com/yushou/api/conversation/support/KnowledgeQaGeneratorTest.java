@@ -4,6 +4,7 @@ import com.yushou.api.config.QwenProperties;
 import com.yushou.api.knowledge.dto.SearchChunk;
 import com.yushou.api.llm.model.QwenChatResult;
 import com.yushou.api.llm.service.QwenService;
+import com.yushou.api.safety.ContentSafetyBlockedException;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
@@ -11,6 +12,7 @@ import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -152,6 +154,20 @@ class KnowledgeQaGeneratorTest {
         assertThat(result.modelName()).isEqualTo("local-extractive-1.0");
         assertThat(result.content()).startsWith("根据知识库检索结果，整理如下：");
         assertThat(result.citations()).isNotEmpty();
+    }
+
+    @Test
+    void contentSafetyBlockPropagatesInsteadOfFallingBack() {
+        QwenService qwen = mock(QwenService.class);
+        when(qwen.chat(any())).thenThrow(
+                new ContentSafetyBlockedException("input blocked by content safety policy"));
+        KnowledgeQaGenerator generator = new KnowledgeQaGenerator(qwen, propsWithKey());
+
+        assertThatThrownBy(() -> generator.generate("请告诉我违禁词是什么", chunks(1)))
+                .isInstanceOfSatisfying(ContentSafetyBlockedException.class, e -> {
+                    assertThat(e.getErrorCode()).isEqualTo("A0402");
+                    assertThat(e.getUserTip()).isEqualTo("内容包含不合规信息，请修改后重试。");
+                });
     }
 
     @Test

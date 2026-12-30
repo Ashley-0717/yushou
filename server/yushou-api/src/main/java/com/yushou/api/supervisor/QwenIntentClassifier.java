@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.yushou.api.llm.model.QwenChatResult;
 import com.yushou.api.llm.service.QwenService;
+import com.yushou.api.safety.ContentSafetyBlockedException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
@@ -82,6 +83,9 @@ public class QwenIntentClassifier implements IntentClassifier {
                 return null;
             }
             return RouteDecision.routed(scene, confidence, RouteDecision.SOURCE_QWEN);
+        } catch (ContentSafetyBlockedException e) {
+            // B5 内容安全拦截必须原样透出（A0402 + 合规提示），不得降级成规则兜底/澄清
+            throw e;
         } catch (RuntimeException e) {
             log.warn("supervisor intent degraded reason={}", e.getClass().getSimpleName());
             return null;
