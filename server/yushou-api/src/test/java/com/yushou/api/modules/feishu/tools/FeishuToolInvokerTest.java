@@ -147,8 +147,7 @@ class FeishuToolInvokerTest {
     void v11ContractPlaceholdersAreNotInvokable() {
         FeishuToolInvoker invoker = invoker();
 
-        for (String name : List.of("feishu_approval_*", "feishu_minutes_get_transcript",
-                "feishu_docs_upload_file")) {
+        for (String name : List.of("feishu_approval_*", "feishu_docs_upload_file")) {
             FeishuToolResult result = invoker.invoke(name, Map.of(),
                     FeishuToolContext.confirmationExecutor(100L, 200L, 1L));
             assertThat(result.success()).as(name).isFalse();

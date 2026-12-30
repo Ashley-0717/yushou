@@ -2038,7 +2038,7 @@ components:
           type: "string"
         source:
           type: "string"
-          description: "UPLOAD / FEISHU_MINUTES"
+          description: "UPLOAD（录音上传；数据库 CHECK 兼容保留历史值）"
         status:
           type: "string"
           description: "PENDING / PROCESSING / COMPLETED / FAILED"
@@ -2071,18 +2071,17 @@ components:
       properties:
         source:
           type: "string"
-          description: "UPLOAD（上传录音）/ FEISHU_MINUTES（飞书妙记转写产物）"
+          enum: ["UPLOAD"]
+          description: "固定 UPLOAD（上传录音），其他值返回 A0402"
         fileId:
           type: "string"
-          description: "UPLOAD 必填：平台文件 ID（AVAILABLE 且为 MEETING_AUDIO，≤200MB）"
-        minutesToken:
-          type: "string"
-          description: "FEISHU_MINUTES 必填：飞书妙记标识或链接 token"
+          description: "必填：平台文件 ID（AVAILABLE 且为 MEETING_AUDIO，≤200MB）"
         language:
           type: "string"
           description: "识别语言：auto（默认）/ zh / en"
       required:
         - "source"
+        - "fileId"
     TranscriptionAcceptedVO:
       type: "object"
       properties:
@@ -2100,7 +2099,7 @@ components:
           type: "string"
         source:
           type: "string"
-          description: "UPLOAD / FEISHU_MINUTES"
+          description: "UPLOAD（录音上传；数据库 CHECK 兼容保留历史值）"
         status:
           type: "string"
           description: "PENDING / PROCESSING / COMPLETED / FAILED"

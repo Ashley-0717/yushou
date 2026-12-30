@@ -6,7 +6,6 @@ import com.yushou.api.modules.feishu.port.FeishuCalendarPort;
 import com.yushou.api.modules.feishu.port.FeishuContactPort;
 import com.yushou.api.modules.feishu.port.FeishuDocsPort;
 import com.yushou.api.modules.feishu.port.FeishuImPort;
-import com.yushou.api.modules.feishu.port.FeishuMinutesPort;
 import com.yushou.api.modules.feishu.port.FeishuTaskPort;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
@@ -75,12 +74,6 @@ public class FeishuRealPortConfiguration {
     @ConditionalOnMissingBean(FeishuImPort.class)
     public FeishuImPort realFeishuImPort(FeishuOpenApiClient client, ObjectMapper objectMapper) {
         return new RealFeishuImPort(client, objectMapper);
-    }
-
-    @Bean
-    @ConditionalOnMissingBean(FeishuMinutesPort.class)
-    public FeishuMinutesPort realFeishuMinutesPort(FeishuOpenApiClient client) {
-        return new RealFeishuMinutesPort(client);
     }
 
     @Bean

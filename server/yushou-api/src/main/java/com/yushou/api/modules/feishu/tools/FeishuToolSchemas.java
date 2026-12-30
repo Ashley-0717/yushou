@@ -5,9 +5,8 @@ import java.util.List;
 /**
  * 16.2 MCP 工具注册契约与 JSON Schema（接口文档 16.2 + 回执 Q8）。
  *
- * <p>V1.0 注册 11 个工具；另 2 个工具（{@code feishu_minutes_get_transcript} /
- * {@code feishu_docs_upload_file}）适配器已实现但按 Q8 仅保留契约占位（enabled=false）：
- * 妙记/云文档真实 token 6.6 未联调，且 10.4 / 10.11 已分别由 {@code FeishuMinutesPort} /
+ * <p>V1.0 注册 11 个工具；另 1 个工具（{@code feishu_docs_upload_file}）适配器已实现但按 Q8
+ * 仅保留契约占位（enabled=false）：云文档真实 token 6.6 未联调，且 10.11 已由
  * {@code FeishuDocsPort} 直接支撑，V1.0 不暴露给工具网关。
  * {@code feishu_approval_*} 为 V1.1 仅契约占位（见第十七章），无适配器、不可调用。</p>
  *
@@ -133,13 +132,6 @@ public final class FeishuToolSchemas {
                            "docUrl":{"type":"string","minLength":1,"maxLength":512}
                          }}"""),
                 // ==== Q8：V1.1 契约占位（适配器已实现，V1.0 不注册给网关） ====
-                def("feishu_minutes_get_transcript", "获取妙记转写产物", "获取妙记转写产物（ASR 首选路径；V1.1 网关暴露）",
-                        FeishuToolDefinition.RISK_READ, false, false, false, """
-                        {"type":"object","additionalProperties":false,"minProperties":1,"maxProperties":1,
-                         "properties":{
-                           "minutesToken":{"type":"string","minLength":1,"maxLength":256},
-                           "minutesUrl":{"type":"string","minLength":1,"maxLength":512}
-                         }}"""),
                 def("feishu_docs_upload_file", "上传/归档文件到云文档", "上传平台文件到飞书云文档（V1.1 网关暴露）",
                         FeishuToolDefinition.RISK_WRITE, true, false, false, """
                         {"type":"object","additionalProperties":false,

@@ -103,7 +103,7 @@ class FeishuToolSchemaValidatorTest {
 
     @Test
     void allSchemasAreValidJson() {
-        assertThat(FeishuToolSchemas.definitions()).hasSize(14);
+        assertThat(FeishuToolSchemas.definitions()).hasSize(13);
         for (FeishuToolDefinition definition : FeishuToolSchemas.definitions()) {
             assertThatCode(() -> new ObjectMapper().readTree(definition.inputSchema()))
                     .as(definition.name()).doesNotThrowAnyException();
