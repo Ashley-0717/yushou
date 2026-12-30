@@ -33,8 +33,9 @@ public class RuleIntentClassifier implements IntentClassifier {
                 "定个时间", "开会时间", "冲突检测", "约会议");
         register(SupervisorScenes.KNOWLEDGE_QA, 2,
                 "制度", "规定", "标准", "政策", "知识库", "报销", "补贴", "流程", "依据", "引用", "差旅", "手册", "规范");
-        register(SupervisorScenes.KNOWLEDGE_QA, 1,
-                "怎么", "为什么", "是什么", "多少", "哪些", "请问", "查一下", "有没有", "能不能", "谁", "吗", "？", "?");
+        // 弱特征（怎么/为什么/是什么/多少…）不再单独给知识问答加分：
+        // 这类词几乎任何句子都带、没有区分度，会把「这个怎么弄」「帮我看看怎么整」这种求办事的
+        // 半模糊句误判成知识问答。知识问答靠「制度/报销/流程/规定」等强特征已足够判准。
         register(SupervisorScenes.TASK_COLLABORATION, 2,
                 "待办", "任务分派", "指派", "拆解", "看板", "负责人", "跟进", "同步飞书任务", "分配", "任务协同", "进度");
         register(SupervisorScenes.TASK_COLLABORATION, 1, "截止", "清单");
@@ -128,8 +129,11 @@ public class RuleIntentClassifier implements IntentClassifier {
             }
         }
         if (result.isEmpty()) {
-            result.add(SupervisorScenes.KNOWLEDGE_QA);
-            result.add(SupervisorScenes.GENERAL);
+            // 完全听不出要办哪类事（如「帮我弄一下」）时，给出最常见的「办事」场景供用户选，
+            // 而不是塞给知识问答/日常对话这种偏聊天查资料的入口——客户说「弄一下」多半是想办具体的办公事。
+            result.add(SupervisorScenes.MEETING_MINUTES);
+            result.add(SupervisorScenes.DOCUMENT_PROCESSING);
+            result.add(SupervisorScenes.SCHEDULE_MANAGEMENT);
         }
         return List.copyOf(result);
     }
