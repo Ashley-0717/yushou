@@ -7,12 +7,14 @@
 - 前端构建：`cd web && npm.cmd run build`（vue-tsc 类型检查 + vite build；PowerShell 用 `npm.cmd` 不用 `npm`）
 - 本地依赖：`cd deploy && docker compose up -d`（PG:5432 / Redis:6379，密码均为 `yushou`）
 
-## CI 与发布（ghcr.io / 阿里云 ACR 镜像 + A 机自动部署）
+## CI 与发布（ghcr.io 构建 → ghcr.nju.edu.cn 镜像站拉取 → A 机自动部署；ACR 可选备份）
 
-- CI：`.github/workflows/ci.yml`（PR 到 dev/master 跑 `mvn test` + `npm run build` 并验证镜像构建；合并 master 后推送 `ghcr.io/ashley-0717/yushou-api|yushou-web:<git-sha>`，用内置 `GITHUB_TOKEN`，无需额外 Secrets；若配置了 `ACR_REGISTRY` / `ACR_NAMESPACE` / `ACR_USERNAME` / `ACR_PASSWORD` 四个 Secrets 则同时推阿里云 ACR，未配置自动跳过）
+- CI：`.github/workflows/ci.yml`（PR 到 dev/master 跑 `mvn test` + `npm run build` 并验证镜像构建；合并 master 后 `images` job 推送 `ghcr.io/ashley-0717/yushou-api|yushou-web:<git-sha>`，用内置 `GITHUB_TOKEN`，无需额外 Secrets）
+- `acr-images` job 是**可选备份源**（配了 `ACR_REGISTRY` / `ACR_NAMESPACE` / `ACR_USERNAME` / `ACR_PASSWORD` 四个 Secrets 才推阿里云 ACR；`timeout-minutes: 10` + `continue-on-error: true`，失败/超时不阻塞 `deploy`，也不改变整条 run 结论）。`deploy` 的 `needs` 只有 `[images]`，**关键路径上不依赖 ACR**（GitHub runner → 阿里云 ACR 跨境推送偶发卡死 20~30 分钟，2026-12-30 起降级）
 - 镜像文件：`server/Dockerfile`、`web/Dockerfile`（构建上下文为仓库根目录，`.dockerignore` 已排除 `target/`、`node_modules/`、`.env`）
-- A 机发布：**推送 master 后由 CI `deploy` job 自动执行**（`images` 双推成功后，用 `A_DEPLOY_SSH_KEY` 受限 SSH 触发 A 机 `/opt/yushou/deploy_hook.sh` → `deploy.sh <sha>`；仓库 Variable `A_DEPLOY_ENABLED=false` 可停用；Secrets：`A_DEPLOY_SSH_KEY`/`A_DEPLOY_HOST`/`A_DEPLOY_USER`/`A_DEPLOY_KNOWN_HOSTS`）；手动兜底：`bash /opt/yushou/deploy.sh <master-git-sha>`（拉镜像 → 重建 api → 健康检查 → 重建 web；失败自动回滚旧 tag）、`deploy.sh rollback` / `deploy.sh status`；公网经 HK nginx 反代到 A 机（2026-12-26 13:58 静态收口，HK 不再保存前端文件），发版只跟 A 机自动部署；web nginx 配置以 `deploy/server/nginx.conf` 打进镜像为唯一来源（compose 不再挂载宿主机 nginx.conf）
-- A 机 compose（镜像模式）：`deploy/server/docker-compose.yml`，`.env` 中 `IMAGE_TAG` 由 `deploy.sh` 维护；镜像来源由 `.env` 的 `API_IMAGE` / `WEB_IMAGE` 决定（缺省 ghcr，可切 ACR）
+- A 机发布：**推送 master 后由 CI `deploy` job 自动执行**（`images` 成功后，用 `A_DEPLOY_SSH_KEY` 受限 SSH 触发 A 机 `/opt/yushou/deploy_hook.sh` → `deploy.sh <sha>`；仓库 Variable `A_DEPLOY_ENABLED=false` 可停用；Secrets：`A_DEPLOY_SSH_KEY`/`A_DEPLOY_HOST`/`A_DEPLOY_USER`/`A_DEPLOY_KNOWN_HOSTS`）；手动兜底：`bash /opt/yushou/deploy.sh <master-git-sha>`（拉镜像 → 重建 api → 健康检查 → 重建 web；失败自动回滚旧 tag）、`deploy.sh rollback` / `deploy.sh status`；公网经 HK nginx 反代到 A 机（2026-12-26 13:58 静态收口，HK 不再保存前端文件），发版只跟 A 机自动部署；web nginx 配置以 `deploy/server/nginx.conf` 打进镜像为唯一来源（compose 不再挂载宿主机 nginx.conf）
+- A 机 compose（镜像模式）：`deploy/server/docker-compose.yml`，`.env` 中 `IMAGE_TAG` 由 `deploy.sh` 维护；镜像来源由 `.env` 的 `API_IMAGE` / `WEB_IMAGE` 决定。**现网指向第三方加速站 `ghcr.nju.edu.cn/ashley-0717/yushou-api|yushou-web`**（内容即 ghcr 镜像，digest 一致；干净首次拉取实测 api 18s / web 12s）
+- 镜像源注意（2026-12-30 实测）：A 机直连 `ghcr.io` 仅 **0.07 MB/s**（615MB 的 api 镜像拉不完），不可用；阿里云 ACR 同地域拉取快但 GitHub→ACR 推送不稳，只作兜底。**nju 是第三方镜像站，挂了/不可达时的兜底**：把 A 机 `/opt/yushou/.env` 第 39/40 行改回 ACR 地址（备份在 `/root/yushou-bak/env-before-nju-*.bak`）或改回 `ghcr.io/ashley-0717/...`，再 `deploy.sh <tag>`（失败不会动现网）。当前 ghcr 包为 public 可匿名拉取，**若转私有**需在 A 机 `docker login ghcr.io` 配 `read:packages` token（nju 代理也依赖公开可读）
 - 详细迁移、自动部署（4.1）、回滚、故障排查见 `docs/CI_CD_与镜像部署说明.md`；自动部署 hook 脚本：`deploy/server/deploy_hook.sh`
 
 ## 数据库约定（唯一基线）
